@@ -1,0 +1,27 @@
+name: ci-steps/static-analysis/docker
+description: Check an image against CIS Docker benchmark and best-practice rules with dockle.
+inputs:
+  image:
+    description: Image to check, e.g. build/docker's image output.
+    required: true
+  exit-level:
+    description: Lowest level that fails, one of info, warn or fatal.
+    required: false
+    default: warn
+  ignore:
+    description: Comma-separated dockle check IDs to accept, e.g. CIS-DI-0005.
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        LEVEL: ${{ inputs.exit-level }}
+        IGNORE: ${{ inputs.ignore }}
+      run: |
+        set -euo pipefail
+        docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -e "DOCKLE_IGNORES=$IGNORE" \
+          goodwithtech/dockle:v0.4.15@sha256:eade932f793742de0aa8755406c7677cd7696f8675b6180926f7eeffa7abe6b9 \
+          --exit-code 1 --exit-level "$LEVEL" "$IMAGE"

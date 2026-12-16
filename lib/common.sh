@@ -44,3 +44,19 @@ oidc_token() {
   [[ -n $OIDC_TOKEN ]] || die "OIDC token request returned no token"
   mask "$OIDC_TOKEN"
 }
+
+# node_pm: print npm | pnpm | yarn | yarn-berry for the current directory, from its lockfile.
+node_pm() {
+  if [[ -f pnpm-lock.yaml ]]; then echo pnpm
+  elif [[ -f yarn.lock && -f .yarnrc.yml ]]; then echo yarn-berry
+  elif [[ -f yarn.lock ]]; then echo yarn
+  elif [[ -f package-lock.json || -f npm-shrinkwrap.json ]]; then echo npm
+  else die "no lockfile in $(pwd): commit package-lock.json, pnpm-lock.yaml or yarn.lock"
+  fi
+}
+
+# Pinned scanner images (shared by vuln-scan/*).
+# shellcheck disable=SC2034
+TRIVY_IMAGE=aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+# shellcheck disable=SC2034
+GITLEAKS_IMAGE=ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f

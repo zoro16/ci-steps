@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Undo what ci-steps auth actions did in this job: revoke Vault/OpenBao tokens, blank exported env vars, wipe state.
+# Undo what ci-steps auth actions did in this job: revoke Vault/OpenBao tokens, docker logout, az logout,
+# blank exported env vars (incl. AWS/ARM/GCP ones), wipe state.
 # Never fails the job: problems are reported as warnings.
 # shellcheck source=lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../lib/common.sh"
@@ -13,6 +14,18 @@ if [[ -f $dir/vault-tokens ]]; then
     code=$(curl "${args[@]}" "$url/v1/auth/token/revoke-self") || code=000
     if [[ $code == 204 ]]; then echo "Revoked token at $url"; else echo "::warning::could not revoke token at $url (HTTP $code)"; fi
   done <"$dir/vault-tokens"
+fi
+
+if [[ -f $dir/docker-registries ]]; then
+  sort -u "$dir/docker-registries" | while IFS= read -r host; do
+    if docker logout "$host" >/dev/null 2>&1; then echo "Logged out of $host"; else echo "::warning::docker logout $host failed"; fi
+  done
+fi
+
+if [[ -f $dir/azure ]]; then
+  az logout >/dev/null 2>&1 || true
+  az account clear >/dev/null 2>&1 || true
+  echo "Logged out of Azure"
 fi
 
 if [[ -f $dir/exported ]]; then

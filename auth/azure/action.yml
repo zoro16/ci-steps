@@ -1,0 +1,40 @@
+name: ci-steps/auth/azure
+description: >
+  Log in to Azure (Entra ID) with a GitHub OIDC federated credential (no stored secret). Needs id-token write.
+  Also exports ARM_* for Terraform's azurerm provider. auth/cleanup runs az logout.
+inputs:
+  client-id:
+    description: App registration / managed identity client ID with a federated credential for this repo.
+    required: true
+  tenant-id:
+    description: Entra ID tenant ID.
+    required: true
+  subscription-id:
+    description: Subscription ID. Empty only with allow-no-subscriptions.
+    required: false
+    default: ''
+  allow-no-subscriptions:
+    description: Allow tenant-level login (e.g. Microsoft Graph only).
+    required: false
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+      with:
+        client-id: ${{ inputs.client-id }}
+        tenant-id: ${{ inputs.tenant-id }}
+        subscription-id: ${{ inputs.subscription-id }}
+        allow-no-subscriptions: ${{ inputs.allow-no-subscriptions }}
+    - shell: bash
+      env:
+        CLIENT_ID: ${{ inputs.client-id }}
+        TENANT_ID: ${{ inputs.tenant-id }}
+        SUBSCRIPTION_ID: ${{ inputs.subscription-id }}
+      run: |
+        source "$GITHUB_ACTION_PATH/../../lib/common.sh"
+        printf 'ARM_CLIENT_ID=%s\nARM_TENANT_ID=%s\nARM_SUBSCRIPTION_ID=%s\nARM_USE_OIDC=true\n' \
+          "$CLIENT_ID" "$TENANT_ID" "$SUBSCRIPTION_ID" >>"$GITHUB_ENV"
+        dir=$(state_dir)
+        printf '%s\n' ARM_CLIENT_ID ARM_TENANT_ID ARM_SUBSCRIPTION_ID ARM_USE_OIDC >>"$dir/exported"
+        touch "$dir/azure"

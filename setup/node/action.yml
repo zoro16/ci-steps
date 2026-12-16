@@ -1,0 +1,70 @@
+name: ci-steps/setup/node
+description: Install Node.js and the project's dependencies (npm, pnpm or yarn, detected from the lockfile).
+inputs:
+  node-version:
+    description: Node version. Empty = .nvmrc / .node-version if present, else the latest LTS.
+    required: false
+    default: ''
+  working-directory:
+    description: Directory containing package.json.
+    required: false
+    default: .
+  install-command:
+    description: Replaces the default install (npm ci / pnpm install --frozen-lockfile / yarn install --immutable).
+    required: false
+    default: ''
+  registry-url:
+    description: Private registry for installs, e.g. https://npm.pkg.github.com. Set NODE_AUTH_TOKEN in the env (e.g. via auth/vault).
+    required: false
+    default: ''
+outputs:
+  package-manager:
+    description: npm | pnpm | yarn | yarn-berry
+    value: ${{ steps.detect.outputs.pm }}
+runs:
+  using: composite
+  steps:
+    - id: detect
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        NODE_VERSION: ${{ inputs.node-version }}
+      run: |
+        source "$GITHUB_ACTION_PATH/../../lib/common.sh"
+        pm=$(node_pm)
+        echo "pm=$pm" >>"$GITHUB_OUTPUT"
+        for lock in package-lock.json npm-shrinkwrap.json pnpm-lock.yaml yarn.lock; do
+          if [[ -f $lock ]]; then echo "lockfile=$(pwd)/$lock" >>"$GITHUB_OUTPUT"; break; fi
+        done
+        if [[ -z $NODE_VERSION ]]; then
+          for f in .nvmrc .node-version; do
+            if [[ -f $f ]]; then echo "version-file=$(pwd)/$f" >>"$GITHUB_OUTPUT"; exit 0; fi
+          done
+          echo "version=lts/*" >>"$GITHUB_OUTPUT"
+        else
+          echo "version=$NODE_VERSION" >>"$GITHUB_OUTPUT"
+        fi
+    # ponytail: dependency cache for npm only; pnpm/yarn would need the package manager installed before setup-node.
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: ${{ steps.detect.outputs.version }}
+        node-version-file: ${{ steps.detect.outputs.version-file }}
+        cache: ${{ steps.detect.outputs.pm == 'npm' && 'npm' || '' }}
+        cache-dependency-path: ${{ steps.detect.outputs.lockfile }}
+        registry-url: ${{ inputs.registry-url }}
+        package-manager-cache: 'false'
+    - shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        PM: ${{ steps.detect.outputs.pm }}
+        INSTALL_COMMAND: ${{ inputs.install-command }}
+      run: |
+        set -euo pipefail
+        if [[ -n $INSTALL_COMMAND ]]; then exec bash -euo pipefail -c "$INSTALL_COMMAND"; fi
+        if [[ $PM != npm ]]; then npm install -g --silent corepack@latest && corepack enable; fi
+        case $PM in
+          npm) npm ci ;;
+          pnpm) pnpm install --frozen-lockfile ;;
+          yarn) yarn install --frozen-lockfile ;;
+          yarn-berry) yarn install --immutable ;;
+        esac

@@ -1,0 +1,33 @@
+name: ci-steps/vuln-scan/docker
+description: Scan an image's OS packages and libraries with Trivy; SARIF to code scanning.
+inputs:
+  image:
+    description: Image to scan, e.g. build/docker's image output.
+    required: true
+  severity:
+    description: Severities that fail the step.
+    required: false
+    default: CRITICAL,HIGH
+  ignore-unfixed:
+    description: Ignore vulnerabilities with no fixed version.
+    required: false
+    default: 'true'
+  upload-sarif:
+    description: Upload results to GitHub code scanning (needs security-events write).
+    required: false
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - id: scan
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        SEVERITY: ${{ inputs.severity }}
+        IGNORE_UNFIXED: ${{ inputs.ignore-unfixed }}
+      run: '"$GITHUB_ACTION_PATH/scan.sh"'
+    - if: always() && inputs.upload-sarif == 'true' && steps.scan.outputs.sarif != ''
+      uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+      with:
+        sarif_file: ${{ steps.scan.outputs.sarif }}
+        category: trivy-image

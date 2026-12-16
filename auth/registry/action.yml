@@ -1,0 +1,30 @@
+name: ci-steps/auth/registry
+description: >
+  Log Docker in to a registry. ECR, ACR and Artifact Registry/GCR use the session from auth/aws, auth/azure or auth/gcp;
+  ghcr.io uses the job token; anything else (Docker Hub, Harbor, Quay, …) takes username/password. auth/cleanup logs out.
+inputs:
+  registry:
+    description: Registry host, e.g. ghcr.io, 123456789012.dkr.ecr.eu-west-1.amazonaws.com, myreg.azurecr.io, europe-docker.pkg.dev
+    required: true
+  username:
+    description: Username (overrides the automatic one).
+    required: false
+    default: ''
+  password:
+    description: Password or token (pass a secret; overrides the automatic one).
+    required: false
+    default: ''
+  github-token:
+    description: Token for ghcr.io (needs packages write to push).
+    required: false
+    default: ${{ github.token }}
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        REGISTRY: ${{ inputs.registry }}
+        USERNAME: ${{ inputs.username }}
+        PASSWORD: ${{ inputs.password }}
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: '"$GITHUB_ACTION_PATH/login.sh"'

@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # OIDC and code scanning exist on GitHub, but not on fork PRs or under nektos/act.
+  ON_GITHUB: ${{ github.actor != 'nektos/act' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+
 jobs:
   lint:
     runs-on: ubuntu-latest
@@ -18,7 +22,7 @@ jobs:
       - name: actionlint
         run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
       - name: shellcheck
-        run: docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.12.0@sha256:58f379f5dc85dd049c9795f66706745f7cf9c8638f5149f4a5b87c0d42de4149 -x lib/*.sh ./*/*/*.sh
+        run: docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.12.0@sha256:58f379f5dc85dd049c9795f66706745f7cf9c8638f5149f4a5b87c0d42de4149 -x lib/*.sh test/*.sh ./*/*/*.sh
 
   version:
     runs-on: ubuntu-latest
@@ -29,6 +33,9 @@ jobs:
           persist-credentials: false
       - id: v
         uses: ./version
+        with:
+          # act runs on the local clone, which may have no remote; GitVersion's normalization requires one.
+          disable-normalization: ${{ github.actor == 'nektos/act' }}
       - env:
           SEMVER: ${{ steps.v.outputs.semVer }}
         run: '[[ $SEMVER =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || { echo "bad semVer: $SEMVER"; exit 1; }'
@@ -40,28 +47,31 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: drop bad fixtures left by an earlier local (act --bind) run
+        run: rm -rf .ci-steps-fixtures
       - name: this repo, with history, must be clean
         uses: ./vuln-scan/common
         with:
           upload-sarif: 'false'
       # Bad fixtures are generated at runtime so the repo never contains a secret or a vulnerable lockfile.
+      # They live in the workspace (gitignored) so docker-in-docker runners can mount them too.
       - name: make bad fixtures
         run: |
-          mkdir -p "$RUNNER_TEMP/vuln" "$RUNNER_TEMP/leak"
-          echo 'django==2.0.0' >"$RUNNER_TEMP/vuln/requirements.txt"
-          echo "aws_access_key_id = AKIA$(tr -dc 'A-Z2-7' </dev/urandom | head -c 16)" >"$RUNNER_TEMP/leak/config.ini"
+          mkdir -p .ci-steps-fixtures/vuln .ci-steps-fixtures/leak
+          echo 'django==2.0.0' >.ci-steps-fixtures/vuln/requirements.txt
+          echo "aws_access_key_id = AKIA$(tr -dc 'A-Z2-7' </dev/urandom | head -c 16)" >.ci-steps-fixtures/leak/config.ini
       - id: vuln
         continue-on-error: true
         uses: ./vuln-scan/common
         with:
-          path: ${{ runner.temp }}/vuln
+          path: .ci-steps-fixtures/vuln
           history: 'false'
           upload-sarif: 'false'
       - id: leak
         continue-on-error: true
         uses: ./vuln-scan/common
         with:
-          path: ${{ runner.temp }}/leak
+          path: .ci-steps-fixtures/leak
           history: 'false'
           upload-sarif: 'false'
       - name: both gates must have failed
@@ -69,6 +79,59 @@ jobs:
           VULN: ${{ steps.vuln.outcome }}
           LEAK: ${{ steps.leak.outcome }}
         run: '[[ $VULN == failure && $LEAK == failure ]] || { echo "vuln=$VULN leak=$LEAK"; exit 1; }'
+
+  release-github:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: stub gh (never creates real releases)
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin" dist && echo asset >dist/app.tgz
+          cat >"$RUNNER_TEMP/bin/gh" <<'EOF'
+          #!/usr/bin/env bash
+          echo "$*" >>"$RUNNER_TEMP/gh.log"
+          case "$1 $2" in
+            "release view") [[ -f $RUNNER_TEMP/gh-exists ]] && { echo https://example.test/existing; exit 0; }; exit 1 ;;
+            "release create") echo "https://example.test/releases/$3" ;;
+          esac
+          EOF
+          chmod +x "$RUNNER_TEMP/bin/gh" && echo "$RUNNER_TEMP/bin" >>"$GITHUB_PATH"
+      - id: pre
+        uses: ./release/github
+        with:
+          version: 1.2.3-rc.1
+          token: fake
+          files: dist/*.tgz
+      - name: pre-release created with asset
+        env:
+          URL: ${{ steps.pre.outputs.url }}
+          TAG: ${{ steps.pre.outputs.tag }}
+        run: |
+          cat "$RUNNER_TEMP/gh.log"
+          [[ $TAG == v1.2.3-rc.1 && $URL == https://example.test/releases/v1.2.3-rc.1 ]]
+          grep -q -- '--prerelease' "$RUNNER_TEMP/gh.log" && grep -q 'dist/app.tgz' "$RUNNER_TEMP/gh.log"
+          touch "$RUNNER_TEMP/gh-exists"
+      - id: again
+        uses: ./release/github
+        with:
+          version: 1.2.3-rc.1
+          token: fake
+      - name: re-run skips existing release
+        env:
+          URL: ${{ steps.again.outputs.url }}
+        run: '[[ $URL == https://example.test/existing ]] && [[ $(grep -c "release create" "$RUNNER_TEMP/gh.log") == 1 ]]'
+      - id: bad
+        continue-on-error: true
+        uses: ./release/github
+        with:
+          version: not-a-version
+          token: fake
+      - name: invalid version refused
+        env:
+          OUTCOME: ${{ steps.bad.outcome }}
+        run: '[[ $OUTCOME == failure ]]'
 
   auth:
     strategy:
@@ -83,7 +146,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write # jwt login and auth/oidc-token; forked PRs don't get it and skip those checks
+      id-token: write # jwt login and auth/oidc-token
     services:
       server:
         image: ${{ matrix.image }}
@@ -95,7 +158,6 @@ jobs:
           VAULT_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
     env:
       VAULT_ADDR: http://127.0.0.1:8200
-      HAS_OIDC: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -116,7 +178,7 @@ jobs:
         with:
           run: "jq -n '{WIRED_CMD: \"cmd-ok\"}'"
       - id: oidc
-        if: env.HAS_OIDC == 'true'
+        if: env.ON_GITHUB == 'true'
         uses: ./auth/oidc-token
         with:
           audience: ci-steps-test
@@ -125,7 +187,7 @@ jobs:
           TOKEN: ${{ steps.oidc.outputs.token }}
         run: |
           [[ $WIRED_VAULT == s3cr3t-api-key && $WIRED_CMD == cmd-ok ]] || { echo "env not exported"; exit 1; }
-          if [[ $HAS_OIDC == true ]]; then
+          if [[ $ON_GITHUB == true ]]; then
             p=$(cut -d. -f2 <<<"$TOKEN" | tr '_-' '/+'); while (( ${#p} % 4 )); do p+='='; done
             base64 -d <<<"$p" | jq -e '.aud == "ci-steps-test"' >/dev/null || { echo "bad OIDC audience"; exit 1; }
           fi
@@ -133,3 +195,161 @@ jobs:
         if: always()
       - name: check cleanup
         run: '[[ -z $WIRED_VAULT && -z $WIRED_CMD ]] || { echo "vars not blanked"; exit 1; }'
+
+  node:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: setup
+        uses: ./setup/node
+        with:
+          working-directory: test/fixtures/node
+      - uses: ./lint/node
+        with:
+          working-directory: test/fixtures/node
+      - uses: ./unit-test/node
+        with:
+          working-directory: test/fixtures/node
+      - uses: ./integration-test/node
+        with:
+          working-directory: test/fixtures/node
+      - uses: ./static-analysis/node
+        with:
+          working-directory: test/fixtures/node
+          codeql: 'false'
+      - uses: ./vuln-scan/node
+        with:
+          working-directory: test/fixtures/node
+      - id: missing
+        continue-on-error: true
+        uses: ./lint/node
+        with:
+          working-directory: test/fixtures/node
+          script: no-such-script
+      - id: bad
+        continue-on-error: true
+        uses: ./unit-test/node
+        with:
+          working-directory: test/fixtures/node
+          command: exit 3
+      # release/npm rewrites package.json: publish from a copy so local (act --bind) runs leave the fixture alone.
+      - run: rm -rf .ci-steps-fixtures/npm && mkdir -p .ci-steps-fixtures && cp -r test/fixtures/node .ci-steps-fixtures/npm
+      - id: pub
+        uses: ./release/npm
+        with:
+          working-directory: .ci-steps-fixtures/npm
+          version: 1.2.3-rc.1
+          dry-run: 'true'
+      - name: check
+        env:
+          PM: ${{ steps.setup.outputs.package-manager }}
+          MISSING: ${{ steps.missing.outcome }}
+          BAD: ${{ steps.bad.outcome }}
+          PKG: ${{ steps.pub.outputs.package }}
+        run: |
+          [[ $PM == npm ]] || { echo "pm=$PM"; exit 1; }
+          [[ $MISSING == failure && $BAD == failure ]] || { echo "missing=$MISSING bad=$BAD"; exit 1; }
+          [[ $PKG == @ci-steps/fixture-node@1.2.3-rc.1 ]] || { echo "pkg=$PKG"; exit 1; }
+          [[ $(jq -r .version .ci-steps-fixtures/npm/package.json) == 1.2.3-rc.1 ]]
+
+  codeql-node:
+    if: github.actor != 'nektos/act' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./setup/node
+        with:
+          working-directory: test/fixtures/node
+      - uses: ./static-analysis/node
+        with:
+          working-directory: test/fixtures/node
+
+  docker:
+    runs-on: ubuntu-latest
+    services:
+      registry:
+        image: registry:3@sha256:41d26afe8fcc6a4207477775043700b6a3af939268b9d5b44b8af9bd6aeef2c0
+        ports: ['5000:5000']
+    env:
+      REPO: localhost:5000/ci-steps/fixture
+      CTX: test/fixtures/docker
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./setup/docker
+        with:
+          driver-opts: network=host
+          buildkitd-config-inline: |
+            [registry."localhost:5000"]
+              http = true
+      - uses: ./lint/docker
+        with:
+          dockerfiles: test/fixtures/docker/Dockerfile
+      - id: build
+        uses: ./build/docker
+        with:
+          context: test/fixtures/docker
+          image: ci-steps/fixture:test
+      - uses: ./unit-test/docker
+        with:
+          image: ${{ steps.build.outputs.image }}
+          config: test/fixtures/docker/container-structure-test.yaml
+      - uses: ./integration-test/docker
+        with:
+          image: ${{ steps.build.outputs.image }}
+          compose-file: test/fixtures/docker/compose.yaml
+          command: curl -fsS http://127.0.0.1:18081/ | grep -q 'ci-steps fixture'
+      - uses: ./static-analysis/docker
+        with:
+          image: ${{ steps.build.outputs.image }}
+      - uses: ./vuln-scan/docker
+        with:
+          image: ${{ steps.build.outputs.image }}
+          upload-sarif: 'false'
+      - uses: ./auth/registry
+        with:
+          registry: localhost:5000
+          username: ci
+          password: unused-by-test-registry
+      - id: stable
+        uses: ./release/docker
+        with:
+          image: ${{ env.REPO }}
+          version: 1.2.3
+          context: test/fixtures/docker
+          platforms: linux/amd64
+          sign: 'false'
+      - id: pre
+        uses: ./release/docker
+        with:
+          image: ${{ env.REPO }}
+          version: 1.3.0-rc.1
+          context: test/fixtures/docker
+          platforms: linux/amd64
+          sign: 'false'
+      - name: tags point at the right digests
+        env:
+          STABLE: ${{ steps.stable.outputs.digest }}
+          PRE: ${{ steps.pre.outputs.digest }}
+          PRE_TAGS: ${{ steps.pre.outputs.tags }}
+        run: |
+          digest() {
+            curl -fsSI -H 'Accept: application/vnd.oci.image.index.v1+json' \
+              "http://localhost:5000/v2/ci-steps/fixture/manifests/$1" | tr -d '\r' | awk -F': ' 'tolower($1)=="docker-content-digest"{print $2}'
+          }
+          for t in 1.2.3 1.2 1 latest; do [[ $(digest "$t") == "$STABLE" ]] || { echo "tag $t != $STABLE"; exit 1; }; done
+          [[ $(digest 1.3.0-rc.1) == "$PRE" ]] || { echo "pre-release tag wrong"; exit 1; }
+          ! grep -q ':latest$' <<<"$PRE_TAGS" || { echo "pre-release must not move latest"; exit 1; }
+      - uses: ./auth/cleanup
+        if: always()
+      - name: logged out
+        run: '! grep -q "localhost:5000" ~/.docker/config.json 2>/dev/null'

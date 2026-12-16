@@ -1,0 +1,33 @@
+name: ci-steps/lint/docker
+description: Lint Dockerfiles with hadolint (uses .hadolint.yaml in the working directory if present).
+inputs:
+  dockerfiles:
+    description: Newline-separated Dockerfile paths.
+    required: false
+    default: Dockerfile
+  failure-threshold:
+    description: error | warning | info | style
+    required: false
+    default: warning
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        DOCKERFILES: ${{ inputs.dockerfiles }}
+        THRESHOLD: ${{ inputs.failure-threshold }}
+      run: |
+        set -euo pipefail
+        HADOLINT=hadolint/hadolint:v2.16.1@sha256:e34c5043282e5d76212d5aff8e0cf002fb9348d6ccf19bd487b4a4675a16ff6d
+        # Dockerfile and config go in on stdin/env, not bind mounts, so this also works with docker-in-docker runners.
+        cfg=()
+        if [[ -f .hadolint.yaml ]]; then cfg=(-e "HADOLINT_CONFIG_INLINE=$(cat .hadolint.yaml)"); fi
+        rc=0
+        while IFS= read -r f; do
+          [[ -z $f ]] && continue
+          echo "::group::hadolint $f"
+          docker run --rm -i "${cfg[@]}" "$HADOLINT" hadolint --failure-threshold "$THRESHOLD" --format tty - <"$f" \
+            | sed "s|^-:|$f:|" || rc=1
+          echo "::endgroup::"
+        done <<<"$DOCKERFILES"
+        exit $rc

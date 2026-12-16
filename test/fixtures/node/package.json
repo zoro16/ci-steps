@@ -1,0 +1,16 @@
+{
+  "name": "@ci-steps/fixture-node",
+  "version": "0.0.0",
+  "description": "ci-steps self-test fixture",
+  "type": "module",
+  "main": "index.js",
+  "files": [
+    "index.js"
+  ],
+  "scripts": {
+    "lint": "node --check index.js",
+    "test": "node --test test/unit.test.js",
+    "test:integration": "node --test test/integration.test.js",
+    "typecheck": "node --check index.js"
+  }
+}

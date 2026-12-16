@@ -2,7 +2,7 @@
 
 Reusable GitHub Actions **composite actions**, one per CI step. You choose which steps run and in what order. See [PLAN.md](PLAN.md) for the full roadmap.
 
-## Available (phase 1)
+## Available
 
 | Action | What it does |
 |---|---|
@@ -13,8 +13,25 @@ Reusable GitHub Actions **composite actions**, one per CI step. You choose which
 | `version` | GitVersion 7 → `semVer`, `majorMinorPatch`, `major`, `sha`, … |
 | `vuln-scan/common` | Trivy (dependencies + IaC misconfig) and gitleaks (secrets), SARIF to code scanning. Linux runners |
 | `release/github` | Tag and GitHub release for a version; re-runs skip an existing release |
+| `auth/aws` · `auth/azure` · `auth/gcp` | Cloud login with GitHub OIDC (IAM role · Entra ID federated credential, which also exports `ARM_*` for Terraform · Workload Identity Federation) |
+| `auth/registry` | `docker login`: ECR/ACR/Artifact Registry use the cloud session, ghcr.io the job token, others username/password |
+| **Node.js** | |
+| `setup/node` | Node (from `.nvmrc`/`.node-version` or LTS) and install via npm/pnpm/yarn, detected from the lockfile |
+| `lint/node` · `unit-test/node` · `integration-test/node` | Run `lint` / `test` / `test:integration` scripts (or a `command`) |
+| `static-analysis/node` | `typecheck` script (or `tsc --noEmit`) + CodeQL |
+| `vuln-scan/node` | `npm`/`pnpm`/`yarn audit`, gated at `high` |
+| `release/npm` | Set version, publish with trusted publishing (OIDC) or a token, provenance, `next` tag for pre-releases |
+| **Docker** | |
+| `setup/docker` | Buildx (+ QEMU for other architectures) |
+| `build/docker` | Build once and load locally: the image the next four steps test |
+| `lint/docker` | hadolint |
+| `unit-test/docker` | container-structure-test |
+| `integration-test/docker` | Compose up `--wait`, run a test command, always tear down |
+| `static-analysis/docker` | dockle |
+| `vuln-scan/docker` | Trivy image scan, SARIF |
+| `release/docker` | Multi-arch push tagged `1.2.3`/`1.2`/`1`/`latest`/`sha-…`, SBOM + provenance, cosign keyless signing |
 
-Runner requirements: bash, curl and jq for every action, plus docker for `vuln-scan/common`. GitHub-hosted Ubuntu runners have all four.
+Runner requirements: bash, curl and jq for every action, plus docker (with compose) for `vuln-scan/*` and the Docker steps. GitHub-hosted Ubuntu runners have all of these.
 
 ## Example
 
@@ -72,10 +89,33 @@ For deploy roles, bind `environment` too (`bound_claims='{"repository":"your-org
 
 Use the server's `ldap` auth method (`method: ldap`, `username`, `password`). Or, better, have the LDAP secrets engine issue rotated service-account credentials and read them through `secrets:`.
 
+### Docker pipeline
+
+```yaml
+      - uses: your-org/ci-steps/setup/docker@v1
+        with: { platforms: linux/arm64 }
+      - uses: your-org/ci-steps/lint/docker@v1
+      - id: img
+        uses: your-org/ci-steps/build/docker@v1
+      - uses: your-org/ci-steps/unit-test/docker@v1
+        with: { image: '${{ steps.img.outputs.image }}' }
+      - uses: your-org/ci-steps/integration-test/docker@v1
+        with: { image: '${{ steps.img.outputs.image }}', command: 'curl -fsS localhost:8080/health' }
+      - uses: your-org/ci-steps/static-analysis/docker@v1
+        with: { image: '${{ steps.img.outputs.image }}' }
+      - uses: your-org/ci-steps/vuln-scan/docker@v1
+        with: { image: '${{ steps.img.outputs.image }}' }
+      - uses: your-org/ci-steps/auth/registry@v1
+        with: { registry: ghcr.io }
+      - uses: your-org/ci-steps/release/docker@v1   # needs packages write + id-token write (signing)
+        with: { image: 'ghcr.io/${{ github.repository }}', version: '${{ steps.v.outputs.semVer }}' }
+```
+
 ## Notes
 
 - Secrets go to env vars only. Composite actions can't declare dynamic outputs, and outputs that contain secrets don't cross jobs.
 - `auth/vault` reads each path once, so a dynamic engine (database, ldap, aws) gives a matching username/password pair.
+- Set `CI_STEPS_CACHE` to a persistent directory (for example on self-hosted runners) to keep the Trivy DB and tool binaries between runs. Unset, they go to `RUNNER_TEMP`.
 - Env names like `PATH`, `LD_*`, `GITHUB_*` and `NODE_OPTIONS` are refused.
 
 ## Development
@@ -85,4 +125,12 @@ bao server -dev -dev-root-token-id=root &         # or: vault server -dev
 VAULT_ADDR=http://127.0.0.1:8200 ROOT_TOKEN=root test/auth.sh
 ```
 
-CI (`.github/workflows/self-test.yml`) runs actionlint, shellcheck, the auth tests against OpenBao **and** Vault, GitVersion, and vuln-scan against generated bad fixtures (the gates must fail). `release.yml` (manual) releases this repo with its own actions and moves the `v1` tag.
+Run the whole self-test locally as GitHub Actions with [nektos/act](https://github.com/nektos/act):
+
+```sh
+test/act.sh                # every job; or: test/act.sh node docker
+```
+
+Everything is downloaded once and reused: action repos (act offline mode), the Trivy DB, tool binaries and the .NET SDK (in `~/.cache/ci-steps`), Node and GitVersion (act's `act-toolcache` volume), and the npm and buildx caches (act's cache server). Logs go to `~/.cache/ci-steps/logs/`. Under act, OIDC, CodeQL and SARIF upload don't exist; the workflow skips those checks there.
+
+CI (`.github/workflows/self-test.yml`) runs actionlint and shellcheck, the auth tests against OpenBao **and** Vault, GitVersion, vuln-scan against generated bad fixtures (the gates must fail), `release/github` against a stub `gh`, the full Node stage set on a fixture package (publish as a dry run), and the full Docker stage set, pushing to a throwaway local registry and checking every tag's digest. `release.yml` (manual) releases this repo with its own actions and moves the `v1` tag.

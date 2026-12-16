@@ -1,0 +1,34 @@
+name: ci-steps/vuln-scan/node
+description: Audit dependencies with the project's package manager (npm / pnpm / yarn audit).
+inputs:
+  working-directory:
+    description: Directory containing package.json.
+    required: false
+    default: .
+  audit-level:
+    description: Lowest severity that fails, one of low, moderate, high or critical.
+    required: false
+    default: high
+  production-only:
+    description: Ignore devDependencies.
+    required: false
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        LEVEL: ${{ inputs.audit-level }}
+        PROD: ${{ inputs.production-only }}
+      run: |
+        source "$GITHUB_ACTION_PATH/../../lib/common.sh"
+        [[ $LEVEL =~ ^(low|moderate|high|critical)$ ]] || die "audit-level must be low|moderate|high|critical"
+        case $(node_pm) in
+          npm) args=(npm audit --audit-level="$LEVEL"); [[ $PROD == true ]] && args+=(--omit=dev) ;;
+          pnpm) args=(pnpm audit --audit-level "$LEVEL"); [[ $PROD == true ]] && args+=(--prod) ;;
+          yarn) args=(yarn audit --level "$LEVEL"); [[ $PROD == true ]] && args+=(--groups dependencies) ;;
+          yarn-berry) args=(yarn npm audit --recursive --severity "$LEVEL"); [[ $PROD == true ]] && args+=(--environment production) ;;
+        esac
+        echo "+ ${args[*]}"
+        "${args[@]}"

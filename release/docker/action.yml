@@ -1,0 +1,106 @@
+name: ci-steps/release/docker
+description: >
+  Build (from the shared cache) and push a multi-platform image tagged from the version, with SBOM and SLSA provenance
+  attestations, then sign it with cosign keyless (needs id-token write). Log in first with auth/registry.
+inputs:
+  image:
+    description: Image name without tag, e.g. ghcr.io/org/app
+    required: true
+  version:
+    description: SemVer, e.g. steps.version.outputs.semVer. 1.2.3 is tagged 1.2.3, 1.2, 1 and latest; pre-releases only get their own tag.
+    required: true
+  context:
+    description: Build context.
+    required: false
+    default: .
+  file:
+    description: Dockerfile path. Empty = <context>/Dockerfile.
+    required: false
+    default: ''
+  target:
+    description: Multi-stage target.
+    required: false
+    default: ''
+  build-args:
+    description: Newline-separated KEY=value.
+    required: false
+    default: ''
+  platforms:
+    description: Target platforms (non-native ones need setup/docker with platforms).
+    required: false
+    default: linux/amd64,linux/arm64
+  latest:
+    description: auto (stable versions only) | true | false
+    required: false
+    default: auto
+  sign:
+    description: Sign with cosign keyless (Sigstore public good; the signature is recorded in the public Rekor log).
+    required: false
+    default: 'true'
+  cache:
+    description: gha (shared with build/docker) or empty.
+    required: false
+    default: gha
+outputs:
+  digest:
+    description: Pushed manifest digest (sha256:…).
+    value: ${{ steps.build.outputs.digest }}
+  tags:
+    description: Newline-separated pushed tags.
+    value: ${{ steps.meta.outputs.tags }}
+runs:
+  using: composite
+  steps:
+    - id: meta
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        VERSION: ${{ inputs.version }}
+        LATEST: ${{ inputs.latest }}
+        SHA: ${{ github.sha }}
+        SOURCE: ${{ github.server_url }}/${{ github.repository }}
+      run: |
+        source "$GITHUB_ACTION_PATH/../../lib/common.sh"
+        [[ $VERSION =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?(\+.*)?$ ]] || die "not a semver: '$VERSION'"
+        major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]} pre=${BASH_REMATCH[4]}
+        v=${VERSION//+/_}   # '+' is not allowed in docker tags
+        tags=("$IMAGE:$v" "$IMAGE:sha-${SHA:0:7}")
+        if [[ -z $pre ]]; then tags+=("$IMAGE:$major.$minor" "$IMAGE:$major"); fi
+        if [[ $LATEST == true || ($LATEST == auto && -z $pre) ]]; then tags+=("$IMAGE:latest"); fi
+        {
+          echo "tags<<EOF"; printf '%s\n' "${tags[@]}"; echo EOF
+          echo "labels<<EOF"
+          echo "org.opencontainers.image.version=$VERSION"
+          echo "org.opencontainers.image.revision=$SHA"
+          echo "org.opencontainers.image.source=$SOURCE"
+          echo "org.opencontainers.image.created=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo EOF
+        } >>"$GITHUB_OUTPUT"
+    - id: build
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: ${{ inputs.context }}
+        file: ${{ inputs.file }}
+        target: ${{ inputs.target }}
+        build-args: ${{ inputs.build-args }}
+        platforms: ${{ inputs.platforms }}
+        tags: ${{ steps.meta.outputs.tags }}
+        labels: ${{ steps.meta.outputs.labels }}
+        push: true
+        sbom: true
+        provenance: mode=max
+        cache-from: ${{ inputs.cache == 'gha' && 'type=gha' || '' }}
+        cache-to: ${{ inputs.cache == 'gha' && 'type=gha,mode=max,ignore-error=true' || '' }}
+    - if: inputs.sign == 'true'
+      uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+    - if: inputs.sign == 'true'
+      shell: bash
+      env:
+        REF: ${{ inputs.image }}@${{ steps.build.outputs.digest }}
+      run: cosign sign --yes "$REF"
+    - shell: bash
+      env:
+        TAGS: ${{ steps.meta.outputs.tags }}
+        DIGEST: ${{ steps.build.outputs.digest }}
+      run: |
+        { echo "### Image \`$DIGEST\`"; sed 's/^/- `/; s/$/`/' <<<"$TAGS"; } >>"$GITHUB_STEP_SUMMARY"

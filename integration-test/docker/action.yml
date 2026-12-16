@@ -1,0 +1,49 @@
+name: ci-steps/integration-test/docker
+description: >
+  Start a Compose stack (the image under test is passed as $IMAGE), wait until healthy, run the test command,
+  and always tear the stack down. Logs are printed when anything fails.
+inputs:
+  image:
+    description: Image under test; available to the compose file as ${IMAGE}.
+    required: true
+  command:
+    description: Test command run on the runner once the stack is healthy, e.g. curl -fsS localhost:8080/health
+    required: true
+  compose-file:
+    description: Compose file.
+    required: false
+    default: compose.yaml
+  wait-timeout:
+    description: Seconds to wait for services to become healthy.
+    required: false
+    default: '120'
+runs:
+  using: composite
+  steps:
+    - id: up
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        COMPOSE_FILE: ${{ inputs.compose-file }}
+        COMPOSE_PROJECT_NAME: ci-steps-${{ github.run_id }}-${{ github.job }}
+        WAIT: ${{ inputs.wait-timeout }}
+      run: docker compose up --detach --wait --wait-timeout "$WAIT"
+    - shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        COMMAND: ${{ inputs.command }}
+      run: bash -euo pipefail -c "$COMMAND"
+    - if: failure()
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        COMPOSE_FILE: ${{ inputs.compose-file }}
+        COMPOSE_PROJECT_NAME: ci-steps-${{ github.run_id }}-${{ github.job }}
+      run: docker compose ps --all; docker compose logs --no-color --tail 200
+    - if: always()
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        COMPOSE_FILE: ${{ inputs.compose-file }}
+        COMPOSE_PROJECT_NAME: ci-steps-${{ github.run_id }}-${{ github.job }}
+      run: docker compose down --volumes --remove-orphans

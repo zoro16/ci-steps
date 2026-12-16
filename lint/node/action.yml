@@ -1,0 +1,24 @@
+name: ci-steps/lint/node
+description: Run the project's lint script (eslint, prettier --check, …). Run setup/node first.
+inputs:
+  working-directory:
+    description: Directory containing package.json.
+    required: false
+    default: .
+  script:
+    description: package.json script to run.
+    required: false
+    default: lint
+  command:
+    description: Shell command to run instead of the script.
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        SCRIPT: ${{ inputs.script }}
+        COMMAND: ${{ inputs.command }}
+      run: '"$GITHUB_ACTION_PATH/../../lib/run-script.sh"'

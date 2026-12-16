@@ -278,7 +278,7 @@ jobs:
 | Phase | Scope | Done when |
 |---|---|---|
 | 1 ✅ | `version`, `vuln-scan/common`, `release/github`, `auth/vault` (+OpenBao), `auth/oidc-token`, `auth/command`, `auth/cleanup`, self-test harness | One real repo uses them |
-| 2 | Full stage set for the **two most-used languages**, plus `auth/registry` and the cloud auth (aws/azure/gcp) you actually use | Two real repos migrated |
+| 2 ✅ | Full stage set for the **two most-used languages** (Node.js + Docker), plus `auth/registry` and the cloud auth (aws/azure/gcp) you actually use | Two real repos migrated |
 | 3 | Fix the input conventions from phase 2 pain points; tag `v1` | Conventions frozen |
 | 4 | Remaining languages (mostly copy-and-adapt), Docker, `auth/kerberos`, `auth/ldap`, `auth/oidc-exchange`, `auth/kubernetes` | All matrix cells that apply are filled |
 | 5 | Optional golden-path reusable workflows per language | |
@@ -286,6 +286,17 @@ jobs:
 Not every cell of the 8 languages × 9 stages matrix applies (e.g. deploy for a Terraform module or library crate). Build only the cells someone needs.
 
 ---
+
+**Phase 2 (done, 2026-12-16):** Node.js and Docker stage sets, `auth/aws`, `auth/azure`, `auth/gcp`, `auth/registry`. The whole `self-test.yml` also runs locally under nektos/act. Changes from the plan:
+- New `build/docker` step: build once and load locally, so unit, integration, static and vuln steps test the same image.
+- `release/docker` rebuilds from the shared GHA layer cache, so it does not push the exact scanned image. Upgrade path: push by digest to a staging tag, scan it, then retag.
+- `version` has no `apply` input. Each release action writes the version where it's used (`npm version` in `release/npm`, tags and labels in `release/docker`).
+- `auth/registry` covers container registries only. npm auth lives in `setup/node` (`registry-url` + `NODE_AUTH_TOKEN`) and `release/npm` (token or trusted publishing).
+- SBOMs come from BuildKit attestations at release, not syft in vuln-scan.
+- container-structure-test has no checksum upstream, so its SHA-256s were recorded on first download.
+- `version` pins GitVersion 7.0.2 and installs the .NET 10 SDK only when the runner lacks it.
+- `test/act.sh` runs the whole self-test locally as GitHub Actions under nektos/act. Everything is fetched once: action repos (offline mode), Trivy DB and tool binaries (`CI_STEPS_CACHE`), and act's tool-cache volume and cache server. A full local run takes about 3 minutes.
+- Cloud auth actions are thin wrappers and are only lint-tested. They need real cloud accounts for an end-to-end test (planned: sandbox accounts on `main`).
 
 ## 12. Risks and gotchas
 

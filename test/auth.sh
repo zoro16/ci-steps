@@ -3,6 +3,7 @@
 #   VAULT_ADDR=http://127.0.0.1:8200 ROOT_TOKEN=root test/auth.sh
 # jwt is tested when a GitHub OIDC token is available (CI), or locally when JWT_PUBKEY_FILE + JWT_ISSUER
 # point at a fake issuer (ACTIONS_ID_TOKEN_REQUEST_URL serving {"value": "<jwt>"}).
+# shellcheck disable=SC2015 # "check && ok || fail": ok always succeeds, so fail only runs when the check fails
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 : "${VAULT_ADDR:?}" "${ROOT_TOKEN:?}"
@@ -51,7 +52,7 @@ vault_run METHOD=approle ROLE_ID="$role_id" SECRET_ID="$secret_id" EXPORT_TOKEN=
 [[ $(env_get PORT) == 5432 ]] && ok "non-string value exported as JSON" || fail "PORT"
 grep -qx '::add-mask::line-two-secret' "$RUNNER_TEMP/log" && ok "every line of a multi-line secret masked" || fail "mask"
 grep -qx '::add-mask::s3cr3t-api-key' "$RUNNER_TEMP/log" && ok "secret masked" || fail "mask"
-! grep -v '^::add-mask::' "$RUNNER_TEMP/log" | grep -q s3cr3t && ok "secret never printed unmasked" || fail "leak"
+! grep -q s3cr3t < <(grep -v '^::add-mask::' "$RUNNER_TEMP/log") && ok "secret never printed unmasked" || fail "leak"
 token=$(env_get VAULT_TOKEN)
 [[ -n $token && $(env_get BAO_ADDR) == "$VAULT_ADDR" ]] && ok "export-token" || fail "export-token"
 

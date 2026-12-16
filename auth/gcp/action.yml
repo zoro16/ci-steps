@@ -1,0 +1,28 @@
+name: ci-steps/auth/gcp
+description: >
+  Authenticate to Google Cloud with Workload Identity Federation (no stored key). Needs id-token write.
+  gcloud, client libraries and Terraform pick up the credentials file; it is deleted at job end.
+inputs:
+  workload-identity-provider:
+    description: projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>
+    required: true
+  service-account:
+    description: Service account to impersonate. Empty = direct WIF access granted to the principal.
+    required: false
+    default: ''
+  project-id:
+    description: Default project.
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+      with:
+        workload_identity_provider: ${{ inputs.workload-identity-provider }}
+        service_account: ${{ inputs.service-account }}
+        project_id: ${{ inputs.project-id }}
+    - shell: bash
+      run: |
+        source "$GITHUB_ACTION_PATH/../../lib/common.sh"
+        printf '%s\n' GOOGLE_APPLICATION_CREDENTIALS CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE GOOGLE_GHA_CREDS_PATH >>"$(state_dir)/exported"

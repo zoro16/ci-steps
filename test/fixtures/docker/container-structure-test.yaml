@@ -1,0 +1,18 @@
+schemaVersion: 2.0.0
+fileExistenceTests:
+  - name: page is present
+    path: /www/index.html
+    shouldExist: true
+fileContentTests:
+  - name: page content
+    path: /www/index.html
+    expectedContents: ['ci-steps fixture']
+metadataTest:
+  user: '10001'
+  exposedPorts: ['8080']
+  cmd: [httpd, -f, -p, '8080', -h, /www]
+commandTests:
+  - name: runs as unprivileged user
+    command: id
+    args: [-u]
+    expectedOutput: ['10001']

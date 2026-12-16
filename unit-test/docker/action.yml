@@ -1,0 +1,36 @@
+name: ci-steps/unit-test/docker
+description: Test an image's contents and metadata with container-structure-test.
+inputs:
+  image:
+    description: Image to test, e.g. build/docker's image output.
+    required: true
+  config:
+    description: Newline-separated container-structure-test config files.
+    required: false
+    default: container-structure-test.yaml
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        CONFIG: ${{ inputs.config }}
+      run: |
+        source "$GITHUB_ACTION_PATH/../../lib/common.sh"
+        # Upstream publishes no checksums; these were recorded from the v1.22.1 release.
+        case $(uname -m) in
+          x86_64) arch=amd64 sum=fa35e89512a8978585f76cf41397956d2e3a30c62c2ad3fb857b1597074d14ca ;;
+          aarch64|arm64) arch=arm64 sum=801826ed107222120eb6df8c143b7de752cfebbe3aebfeea576e7098486917c2 ;;
+          *) die "unsupported architecture $(uname -m)" ;;
+        esac
+        bin="${CI_STEPS_CACHE:-$RUNNER_TEMP}/bin/container-structure-test-1.22.1"
+        mkdir -p "${bin%/*}"
+        if [[ ! -f $bin ]]; then
+          curl -fsSL --retry 3 -o "$bin" "https://github.com/GoogleContainerTools/container-structure-test/releases/download/v1.22.1/container-structure-test-linux-$arch"
+        fi
+        # Verified on every run, so a tampered cached copy is caught too.
+        echo "$sum  $bin" | sha256sum -c --quiet - || { rm -f "$bin"; die "container-structure-test checksum mismatch"; }
+        chmod +x "$bin"
+        args=(test --image "$IMAGE")
+        while IFS= read -r c; do if [[ -n $c ]]; then args+=(--config "$c"); fi; done <<<"$CONFIG"
+        "$bin" "${args[@]}"

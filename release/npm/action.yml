@@ -1,0 +1,73 @@
+name: ci-steps/release/npm
+description: >
+  Set the package version and publish to npm. With no token it uses npm trusted publishing (OIDC, needs id-token write
+  and the package configured on npmjs.com); provenance is attached whenever an OIDC token is available.
+inputs:
+  version:
+    description: SemVer, e.g. steps.version.outputs.semVer
+    required: true
+  working-directory:
+    description: Directory containing package.json.
+    required: false
+    default: .
+  token:
+    description: npm token (pass a secret). Empty = trusted publishing.
+    required: false
+    default: ''
+  registry:
+    description: Registry URL.
+    required: false
+    default: https://registry.npmjs.org
+  dist-tag:
+    description: auto (next for pre-releases, else latest) or an explicit tag.
+    required: false
+    default: auto
+  access:
+    description: public | restricted
+    required: false
+    default: public
+  dry-run:
+    description: Pack and validate without publishing.
+    required: false
+    default: 'false'
+outputs:
+  package:
+    description: name@version published.
+    value: ${{ steps.p.outputs.package }}
+runs:
+  using: composite
+  steps:
+    - id: p
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        VERSION: ${{ inputs.version }}
+        TOKEN: ${{ inputs.token }}
+        REGISTRY: ${{ inputs.registry }}
+        DIST_TAG: ${{ inputs.dist-tag }}
+        ACCESS: ${{ inputs.access }}
+        DRY_RUN: ${{ inputs.dry-run }}
+      run: |
+        source "$GITHUB_ACTION_PATH/../../lib/common.sh"
+        [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]] || die "not a semver: '$VERSION'"
+        npm version "$VERSION" --no-git-tag-version --allow-same-version >/dev/null
+        tag=$DIST_TAG
+        if [[ $tag == auto ]]; then if [[ $VERSION == *-* ]]; then tag=next; else tag=latest; fi; fi
+        args=(publish --registry "$REGISTRY" --access "$ACCESS" --tag "$tag")
+        [[ $DRY_RUN == true ]] && args+=(--dry-run)
+        if [[ -n $TOKEN ]]; then
+          # Private userconfig so the token never lands in the repo's .npmrc.
+          npmrc="$(state_dir)/npmrc"
+          host=${REGISTRY#*://}
+          echo "//${host%/}/:_authToken=\${NODE_AUTH_TOKEN}" >"$npmrc"
+          export NPM_CONFIG_USERCONFIG=$npmrc NODE_AUTH_TOKEN=$TOKEN
+        elif [[ $DRY_RUN != true ]]; then
+          # Trusted publishing needs npm >= 11.5.1.
+          [[ $(printf '%s\n' 11.5.1 "$(npm -v)" | sort -V | head -1) == 11.5.1 ]] || npm install -g --silent npm@^11.5.1
+        fi
+        [[ $DRY_RUN != true && -n ${ACTIONS_ID_TOKEN_REQUEST_URL:-} ]] && args+=(--provenance)
+        echo "+ npm ${args[*]}"
+        npm "${args[@]}"
+        pkg="$(jq -r .name package.json)@$VERSION"
+        echo "package=$pkg" >>"$GITHUB_OUTPUT"
+        echo "### npm $pkg ($tag)$([[ $DRY_RUN == true ]] && echo ' — dry run')" >>"$GITHUB_STEP_SUMMARY"
