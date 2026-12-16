@@ -10,7 +10,7 @@ Reusable GitHub Actions **composite actions**, one per CI step. You choose which
 | `auth/oidc-token` | Get the job's GitHub OIDC JWT for any audience (custom STS, IdP token exchange) |
 | `auth/command` | Escape hatch: any command that prints `{"ENV": "value"}`, e.g. 1Password, Doppler, Infisical, your own script |
 | `auth/cleanup` | Revoke tokens and blank exported vars. **Run last with `if: always()`** |
-| `version` | GitVersion 7 → `semVer`, `majorMinorPatch`, `major`, `sha`, … |
+| `version` | GitVersion 7 → `semver`, `major-minor-patch`, `major`, `sha`, … |
 | `vuln-scan/common` | Trivy (dependencies + IaC misconfig) and gitleaks (secrets), SARIF to code scanning. Linux runners |
 | `release/github` | Tag and GitHub release for a version; re-runs skip an existing release |
 | `auth/aws` · `auth/azure` · `auth/gcp` | Cloud login with GitHub OIDC (IAM role · Entra ID federated credential, which also exports `ARM_*` for Terraform · Workload Identity Federation) |
@@ -64,7 +64,7 @@ jobs:
       - uses: your-org/ci-steps/release/github@v1
         if: github.ref == 'refs/heads/main'
         with:
-          version: ${{ steps.v.outputs.semVer }}
+          version: ${{ steps.v.outputs.semver }}
 
       - uses: your-org/ci-steps/auth/cleanup@v1
         if: always()
@@ -108,8 +108,28 @@ Use the server's `ldap` auth method (`method: ldap`, `username`, `password`). Or
       - uses: your-org/ci-steps/auth/registry@v1
         with: { registry: ghcr.io }
       - uses: your-org/ci-steps/release/docker@v1   # needs packages write + id-token write (signing)
-        with: { image: 'ghcr.io/${{ github.repository }}', version: '${{ steps.v.outputs.semVer }}' }
+        with: { image: 'ghcr.io/${{ github.repository }}', version: '${{ steps.v.outputs.semver }}' }
 ```
+
+## Conventions (frozen at v1)
+
+`test/conventions.sh` enforces the mechanical rules in CI. Breaking any rule below means `v2`.
+
+- **One action per step**, at `<stage>/<language>` (or `auth/<provider>`, `version`, `vuln-scan/common`, `release/<target>`). Each is a composite action named `ci-steps/<path>`, with a description.
+- **Names are kebab-case**, for inputs and outputs alike.
+- **Every input has a description.** Required inputs have no default; optional ones have an explicit default.
+- **Booleans are the strings `'true'` and `'false'`.** List inputs are plural and newline-separated (`files`, `configs`, `secrets`, `build-args`). `platforms` is comma-separated, following Docker.
+- **Shared input names:**
+  - `working-directory`: the project directory, default `.`.
+  - `version`: the SemVer to release, from `version`'s `semver` output.
+  - `image`: the image under test, from `build/docker`'s `image` output.
+  - `fail-on`: the gate threshold, using the tool's own levels.
+  - `upload-sarif`: send scanner results to code scanning; scanners also output the SARIF path.
+  - `token`: a registry or API token.
+- **Two kinds of stage steps.** Steps that run your project's own commands take `script` (a `package.json` script name) and `command` (an override). Steps that wrap a tool take that tool's config instead (`configs`, `compose-file`, `ignore`, …).
+- **Secrets never go into outputs.** They are masked env vars, and `auth/cleanup` blanks them.
+- **No `${{ }}` inside `run:`.** Values reach scripts through `env:`, which prevents script injection.
+- **Everything is pinned.** Third-party actions use full commit SHAs and container images use digests. Downloaded binaries are checksum-verified on every run.
 
 ## Notes
 

@@ -4,7 +4,7 @@ description: >
   and the package configured on npmjs.com); provenance is attached whenever an OIDC token is available.
 inputs:
   version:
-    description: SemVer, e.g. steps.version.outputs.semVer
+    description: SemVer, e.g. steps.version.outputs.semver
     required: true
   working-directory:
     description: Directory containing package.json.

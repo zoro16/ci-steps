@@ -1,11 +1,11 @@
 name: ci-steps/vuln-scan/common
 description: Language-agnostic scan, Trivy for dependencies and IaC misconfig plus gitleaks for secrets. Linux runners (uses docker).
 inputs:
-  path:
+  working-directory:
     description: Directory to scan.
     required: false
     default: .
-  severity:
+  fail-on:
     description: Trivy severities that fail the step.
     required: false
     default: CRITICAL,HIGH
@@ -25,14 +25,21 @@ inputs:
     description: Upload results to GitHub code scanning (needs security-events write; private repos need GitHub Code Security).
     required: false
     default: 'true'
+outputs:
+  trivy-sarif:
+    description: Path of the Trivy SARIF report (for upload elsewhere when code scanning is unavailable).
+    value: ${{ steps.scan.outputs.trivy-sarif }}
+  gitleaks-sarif:
+    description: Path of the gitleaks SARIF report.
+    value: ${{ steps.scan.outputs.gitleaks-sarif }}
 runs:
   using: composite
   steps:
     - id: scan
       shell: bash
       env:
-        SCAN_PATH: ${{ inputs.path }}
-        SEVERITY: ${{ inputs.severity }}
+        SCAN_PATH: ${{ inputs.working-directory }}
+        SEVERITY: ${{ inputs.fail-on }}
         SCANNERS: ${{ inputs.scanners }}
         IGNORE_UNFIXED: ${{ inputs.ignore-unfixed }}
         HISTORY: ${{ inputs.history }}

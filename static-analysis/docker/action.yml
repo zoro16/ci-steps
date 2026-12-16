@@ -4,8 +4,8 @@ inputs:
   image:
     description: Image to check, e.g. build/docker's image output.
     required: true
-  exit-level:
-    description: Lowest level that fails, one of info, warn or fatal.
+  fail-on:
+    description: Lowest dockle level that fails, one of info, warn or fatal.
     required: false
     default: warn
   ignore:
@@ -18,7 +18,7 @@ runs:
     - shell: bash
       env:
         IMAGE: ${{ inputs.image }}
-        LEVEL: ${{ inputs.exit-level }}
+        LEVEL: ${{ inputs.fail-on }}
         IGNORE: ${{ inputs.ignore }}
       run: |
         set -euo pipefail

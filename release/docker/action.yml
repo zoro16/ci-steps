@@ -7,7 +7,7 @@ inputs:
     description: Image name without tag, e.g. ghcr.io/org/app
     required: true
   version:
-    description: SemVer, e.g. steps.version.outputs.semVer. 1.2.3 is tagged 1.2.3, 1.2, 1 and latest; pre-releases only get their own tag.
+    description: SemVer, e.g. steps.version.outputs.semver. 1.2.3 is tagged 1.2.3, 1.2, 1 and latest; pre-releases only get their own tag.
     required: true
   context:
     description: Build context.

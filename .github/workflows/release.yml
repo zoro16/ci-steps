@@ -19,9 +19,9 @@ jobs:
         uses: ./version
       - uses: ./release/github
         with:
-          version: ${{ steps.v.outputs.semVer }}
+          version: ${{ steps.v.outputs.semver }}
       - name: move major tag
-        if: steps.v.outputs.preReleaseLabel == ''
+        if: steps.v.outputs.prerelease-label == ''
         env:
           GH_TOKEN: ${{ github.token }}
           REF: tags/v${{ steps.v.outputs.major }}

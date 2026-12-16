@@ -2,7 +2,7 @@ name: ci-steps/release/github
 description: Create a git tag and GitHub release for a version (e.g. from ci-steps/version). Re-runs skip an existing release.
 inputs:
   version:
-    description: SemVer, e.g. steps.version.outputs.semVer
+    description: SemVer, e.g. steps.version.outputs.semver
     required: true
   token:
     description: Token with contents write.

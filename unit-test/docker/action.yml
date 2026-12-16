@@ -4,7 +4,7 @@ inputs:
   image:
     description: Image to test, e.g. build/docker's image output.
     required: true
-  config:
+  configs:
     description: Newline-separated container-structure-test config files.
     required: false
     default: container-structure-test.yaml
@@ -14,7 +14,7 @@ runs:
     - shell: bash
       env:
         IMAGE: ${{ inputs.image }}
-        CONFIG: ${{ inputs.config }}
+        CONFIG: ${{ inputs.configs }}
       run: |
         source "$GITHUB_ACTION_PATH/../../lib/common.sh"
         # Upstream publishes no checksums; these were recorded from the v1.22.1 release.

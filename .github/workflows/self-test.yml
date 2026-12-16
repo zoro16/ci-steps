@@ -21,6 +21,8 @@ jobs:
           persist-credentials: false
       - name: actionlint
         run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
+      - name: conventions
+        run: test/conventions.sh
       - name: shellcheck
         run: docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.12.0@sha256:58f379f5dc85dd049c9795f66706745f7cf9c8638f5149f4a5b87c0d42de4149 -x lib/*.sh test/*.sh ./*/*/*.sh
 
@@ -37,8 +39,8 @@ jobs:
           # act runs on the local clone, which may have no remote; GitVersion's normalization requires one.
           disable-normalization: ${{ github.actor == 'nektos/act' }}
       - env:
-          SEMVER: ${{ steps.v.outputs.semVer }}
-        run: '[[ $SEMVER =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || { echo "bad semVer: $SEMVER"; exit 1; }'
+          SEMVER: ${{ steps.v.outputs.semver }}
+        run: '[[ $SEMVER =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || { echo "bad semver: $SEMVER"; exit 1; }'
 
   vuln-scan:
     runs-on: ubuntu-latest
@@ -64,14 +66,14 @@ jobs:
         continue-on-error: true
         uses: ./vuln-scan/common
         with:
-          path: .ci-steps-fixtures/vuln
+          working-directory: .ci-steps-fixtures/vuln
           history: 'false'
           upload-sarif: 'false'
       - id: leak
         continue-on-error: true
         uses: ./vuln-scan/common
         with:
-          path: .ci-steps-fixtures/leak
+          working-directory: .ci-steps-fixtures/leak
           history: 'false'
           upload-sarif: 'false'
       - name: both gates must have failed
@@ -302,7 +304,7 @@ jobs:
       - uses: ./unit-test/docker
         with:
           image: ${{ steps.build.outputs.image }}
-          config: test/fixtures/docker/container-structure-test.yaml
+          configs: test/fixtures/docker/container-structure-test.yaml
       - uses: ./integration-test/docker
         with:
           image: ${{ steps.build.outputs.image }}

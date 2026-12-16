@@ -5,8 +5,8 @@ inputs:
     description: Newline-separated Dockerfile paths.
     required: false
     default: Dockerfile
-  failure-threshold:
-    description: error | warning | info | style
+  fail-on:
+    description: Lowest hadolint level that fails, one of error, warning, info or style.
     required: false
     default: warning
 runs:
@@ -15,7 +15,7 @@ runs:
     - shell: bash
       env:
         DOCKERFILES: ${{ inputs.dockerfiles }}
-        THRESHOLD: ${{ inputs.failure-threshold }}
+        THRESHOLD: ${{ inputs.fail-on }}
       run: |
         set -euo pipefail
         HADOLINT=hadolint/hadolint:v2.16.1@sha256:e34c5043282e5d76212d5aff8e0cf002fb9348d6ccf19bd487b4a4675a16ff6d

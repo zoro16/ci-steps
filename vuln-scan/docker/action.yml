@@ -4,8 +4,8 @@ inputs:
   image:
     description: Image to scan, e.g. build/docker's image output.
     required: true
-  severity:
-    description: Severities that fail the step.
+  fail-on:
+    description: Trivy severities that fail the step.
     required: false
     default: CRITICAL,HIGH
   ignore-unfixed:
@@ -16,6 +16,10 @@ inputs:
     description: Upload results to GitHub code scanning (needs security-events write).
     required: false
     default: 'true'
+outputs:
+  sarif:
+    description: Path of the Trivy SARIF report (for upload elsewhere when code scanning is unavailable).
+    value: ${{ steps.scan.outputs.sarif }}
 runs:
   using: composite
   steps:
@@ -23,7 +27,7 @@ runs:
       shell: bash
       env:
         IMAGE: ${{ inputs.image }}
-        SEVERITY: ${{ inputs.severity }}
+        SEVERITY: ${{ inputs.fail-on }}
         IGNORE_UNFIXED: ${{ inputs.ignore-unfixed }}
       run: '"$GITHUB_ACTION_PATH/scan.sh"'
     - if: always() && inputs.upload-sarif == 'true' && steps.scan.outputs.sarif != ''

@@ -65,7 +65,7 @@ Usage looks like `uses: your-org/ci-steps/lint/go@v1`. Each language gets its ow
   - `working-directory`: for monorepos.
   - `command`: replaces the default command. This is the escape hatch.
   - `args`: extra flags.
-- **Outputs.** Anything an action produces is exposed as an output (`semVer`, `image-digest`, `url`, …). Secrets are the exception: they go to env vars only, because composite outputs can't be dynamic and outputs holding secrets are dropped between jobs.
+- **Outputs.** Anything an action produces is exposed as an output (`semver`, `digest`, `url`, …). Secrets are the exception: they go to env vars only, because composite outputs can't be dynamic and outputs holding secrets are dropped between jobs.
 - **SARIF.** Static-analysis and vuln-scan actions upload SARIF to GitHub code scanning (`upload-sarif: true` by default).
 - **Pinned dependencies.** Third-party actions are pinned by commit SHA. Renovate or Dependabot bumps them.
 - **Secrets as inputs.** Secrets are always passed in as inputs and are never echoed. Any secret an action fetches at runtime is masked with `::add-mask::` before it is used.
@@ -129,7 +129,7 @@ CI jobs have no browser, so interactive SSO (a SAML or OIDC login page) cannot r
 
 - Uses `gittools/actions/gitversion/setup` and `gitversion/execute`.
 - Needs the full history (`fetch-depth: 0`). The action fails with a clear message when the clone is shallow.
-- Outputs use GitVersion's names: `semVer`, `majorMinorPatch`, `fullSemVer`, `major`, `preReleaseLabel`, `informationalVersion`, `sha`, …
+- Outputs: `semver`, `major-minor-patch`, `full-semver`, `major`, `prerelease-label`, `informational-version`, `sha`, … (GitVersion's values, kebab-case names)
 - `apply: true` lands in phase 2, together with the language actions it writes into.
 - With `apply: true` it writes the version into the project:
 
@@ -236,11 +236,11 @@ jobs:
         if: github.ref == 'refs/heads/main'
         with:
           image: 123456789012.dkr.ecr.eu-west-1.amazonaws.com/api
-          version: ${{ steps.v.outputs.semVer }}
+          version: ${{ steps.v.outputs.semver }}
 
       - uses: your-org/ci-steps/release/github@v1
         if: github.ref == 'refs/heads/main'
-        with: { version: ${{ steps.v.outputs.semVer }}, token: ${{ github.token }} }
+        with: { version: ${{ steps.v.outputs.semver }}, token: ${{ github.token }} }
 
       - uses: your-org/ci-steps/auth/cleanup@v1
         if: always()
@@ -279,7 +279,7 @@ jobs:
 |---|---|---|
 | 1 ✅ | `version`, `vuln-scan/common`, `release/github`, `auth/vault` (+OpenBao), `auth/oidc-token`, `auth/command`, `auth/cleanup`, self-test harness | One real repo uses them |
 | 2 ✅ | Full stage set for the **two most-used languages** (Node.js + Docker), plus `auth/registry` and the cloud auth (aws/azure/gcp) you actually use | Two real repos migrated |
-| 3 | Fix the input conventions from phase 2 pain points; tag `v1` | Conventions frozen |
+| 3 ✅ | Fix the input conventions from phase 2 pain points; tag `v1` | Conventions frozen |
 | 4 | Remaining languages (mostly copy-and-adapt), Docker, `auth/kerberos`, `auth/ldap`, `auth/oidc-exchange`, `auth/kubernetes` | All matrix cells that apply are filled |
 | 5 | Optional golden-path reusable workflows per language | |
 
@@ -297,6 +297,15 @@ Not every cell of the 8 languages × 9 stages matrix applies (e.g. deploy for a 
 - `version` pins GitVersion 7.0.2 and installs the .NET 10 SDK only when the runner lacks it.
 - `test/act.sh` runs the whole self-test locally as GitHub Actions under nektos/act. Everything is fetched once: action repos (offline mode), Trivy DB and tool binaries (`CI_STEPS_CACHE`), and act's tool-cache volume and cache server. A full local run takes about 3 minutes.
 - Cloud auth actions are thin wrappers and are only lint-tested. They need real cloud accounts for an end-to-end test (planned: sandbox accounts on `main`).
+
+**Phase 3 (done, 2026-12-16):** the conventions are frozen and documented in the README's "Conventions" section, and `test/conventions.sh` enforces them in CI. It checks names, kebab-case, descriptions and defaults, SHA pinning, and that no `${{ }}` appears inside `run:`. Renames made before v1:
+- `version` outputs are now kebab-case: `semver`, `major-minor-patch`, `prerelease-label`, …
+- `vuln-scan/common` `path` → `working-directory`.
+- Every gate threshold is now `fail-on` (it replaces `severity`, `audit-level`, `exit-level` and `failure-threshold`).
+- `unit-test/docker` `config` → `configs`.
+- Scanners now output their SARIF paths.
+
+There are no generated per-action READMEs: each `action.yml` description plus the README table is the reference. Tagged `v1.0.0` and `v1`.
 
 ## 12. Risks and gotchas
 
