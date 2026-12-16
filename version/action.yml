@@ -1,0 +1,61 @@
+name: ci-steps/version
+description: Compute the version with GitVersion. Needs actions/checkout with fetch-depth 0.
+inputs:
+  gitversion-version:
+    description: GitVersion version spec.
+    required: false
+    default: 7.0.x
+  config-file:
+    description: Path to GitVersion.yml. Empty = GitVersion's default lookup.
+    required: false
+    default: ''
+  working-directory:
+    description: Repository directory.
+    required: false
+    default: ''
+outputs:
+  semVer:
+    description: e.g. 1.2.3 or 1.3.0-feature-x.4
+    value: ${{ steps.gv.outputs.semVer }}
+  fullSemVer:
+    description: semVer plus build metadata.
+    value: ${{ steps.gv.outputs.fullSemVer }}
+  majorMinorPatch:
+    description: e.g. 1.2.3
+    value: ${{ steps.gv.outputs.majorMinorPatch }}
+  major:
+    value: ${{ steps.gv.outputs.major }}
+    description: Major number.
+  minor:
+    value: ${{ steps.gv.outputs.minor }}
+    description: Minor number.
+  patch:
+    value: ${{ steps.gv.outputs.patch }}
+    description: Patch number.
+  preReleaseLabel:
+    description: Pre-release label, empty on release branches.
+    value: ${{ steps.gv.outputs.preReleaseLabel }}
+  informationalVersion:
+    description: Version plus branch and sha.
+    value: ${{ steps.gv.outputs.informationalVersion }}
+  sha:
+    description: Commit sha.
+    value: ${{ steps.gv.outputs.sha }}
+  shortSha:
+    description: 7-char sha.
+    value: ${{ steps.gv.outputs.shortSha }}
+runs:
+  using: composite
+  steps:
+    - uses: gittools/actions/gitversion/setup@389fe43e6b0189b98c40c43553070ac029304635 # v5.0.0
+      with:
+        versionSpec: ${{ inputs.gitversion-version }}
+    - id: gv
+      uses: gittools/actions/gitversion/execute@389fe43e6b0189b98c40c43553070ac029304635 # v5.0.0
+      with:
+        targetPath: ${{ inputs.working-directory }}
+        configFilePath: ${{ inputs.config-file }}
+    - shell: bash
+      env:
+        V: ${{ steps.gv.outputs.semVer }}
+      run: echo "### Version \`$V\`" >>"$GITHUB_STEP_SUMMARY"

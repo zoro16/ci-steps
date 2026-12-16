@@ -1,0 +1,18 @@
+name: ci-steps/auth/command
+description: >
+  Escape hatch: run any command that prints a JSON object of credentials on stdout
+  (1Password, Doppler, Infisical, Bitwarden, aws sso helpers, your own script); every value is masked and exported as an env var.
+inputs:
+  run:
+    description: |
+      Bash script whose stdout is a JSON object, e.g.
+        op read op://ci/deploy/token | jq -R '{DEPLOY_TOKEN: .}'
+      stdout is never printed; use stderr for logs.
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        RUN: ${{ inputs.run }}
+      run: '"$GITHUB_ACTION_PATH/command.sh"'

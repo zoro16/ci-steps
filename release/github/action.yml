@@ -1,0 +1,75 @@
+name: ci-steps/release/github
+description: Create a git tag and GitHub release for a version (e.g. from ci-steps/version). Re-runs skip an existing release.
+inputs:
+  version:
+    description: SemVer, e.g. steps.version.outputs.semVer
+    required: true
+  token:
+    description: Token with contents write.
+    required: false
+    default: ${{ github.token }}
+  tag-prefix:
+    description: Prefix for the tag name.
+    required: false
+    default: v
+  target:
+    description: Commit to tag.
+    required: false
+    default: ${{ github.sha }}
+  files:
+    description: Newline-separated globs of assets to attach.
+    required: false
+    default: ''
+  draft:
+    description: Create as draft.
+    required: false
+    default: 'false'
+  prerelease:
+    description: auto (when the version has a pre-release label) | true | false
+    required: false
+    default: auto
+outputs:
+  tag:
+    description: Tag name.
+    value: ${{ steps.r.outputs.tag }}
+  url:
+    description: Release URL.
+    value: ${{ steps.r.outputs.url }}
+runs:
+  using: composite
+  steps:
+    - id: r
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        GH_REPO: ${{ github.repository }}
+        VERSION: ${{ inputs.version }}
+        PREFIX: ${{ inputs.tag-prefix }}
+        TARGET: ${{ inputs.target }}
+        FILES: ${{ inputs.files }}
+        DRAFT: ${{ inputs.draft }}
+        PRERELEASE: ${{ inputs.prerelease }}
+      run: |
+        set -euo pipefail
+        [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]] || { echo "::error::not a semver: '$VERSION'"; exit 1; }
+        tag="$PREFIX$VERSION"
+        echo "tag=$tag" >>"$GITHUB_OUTPUT"
+        if url=$(gh release view "$tag" --json url -q .url 2>/dev/null); then
+          echo "::notice::release $tag already exists, skipping"
+        else
+          args=(--target "$TARGET" --title "$tag" --generate-notes)
+          [[ $DRAFT == true ]] && args+=(--draft)
+          if [[ $PRERELEASE == true || ($PRERELEASE == auto && $VERSION == *-*) ]]; then args+=(--prerelease); fi
+          shopt -s nullglob globstar
+          assets=()
+          while IFS= read -r pattern; do
+            [[ -z $pattern ]] && continue
+            # shellcheck disable=SC2206 # glob expansion intended
+            matched=($pattern)
+            (( ${#matched[@]} )) || { echo "::error::no files match '$pattern'"; exit 1; }
+            assets+=("${matched[@]}")
+          done <<<"$FILES"
+          url=$(gh release create "$tag" "${args[@]}" "${assets[@]}")
+        fi
+        echo "url=$url" >>"$GITHUB_OUTPUT"
+        echo "### Release [$tag]($url)" >>"$GITHUB_STEP_SUMMARY"

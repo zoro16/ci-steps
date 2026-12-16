@@ -1,0 +1,307 @@
+# ci-steps — Plan
+
+A library of reusable GitHub Actions **composite actions**. Each action is one CI step. Callers build their own workflows by putting steps in whatever order they need.
+
+**Stages:** auth → version → lint → unit test → integration test → static analysis → vulnerability scan → deploy → release.
+**Languages:** Ruby, Node.js, C#, React Native, Terraform modules, Rust, Go, Docker.
+**Versioning:** GitVersion for every language.
+
+---
+
+## 1. Core decision: composite actions, not reusable workflows
+
+| | Composite action | Reusable workflow |
+|---|---|---|
+| Unit of reuse | **Steps** | **Jobs** |
+| Caller controls the order | ✅ Steps run in the order they're written | ⚠️ Only through `needs:` between jobs |
+| Workspace | ✅ Shared: same runner and checkout | ❌ Fresh for each job; files move as artifacts |
+| Can declare `services:` | ❌ The caller declares them | ✅ |
+| Can read `secrets.*` | ❌ The caller passes them as inputs | ✅ |
+| Has `post:` cleanup | ❌ Needs an explicit cleanup step | n/a |
+
+Composite actions are the core building block. Optional "golden path" reusable workflows, built from the same actions, come later (phase 5).
+
+---
+
+## 2. Repo layout
+
+```
+ci-steps/
+├── auth/
+│   ├── aws/  azure/  gcp/  oci/        # cloud OIDC federation
+│   ├── vault/                          # HashiCorp Vault and OpenBao
+│   ├── oidc-token/                     # raw GitHub OIDC JWT for any audience
+│   ├── oidc-exchange/                  # SSO IdPs: Okta, Entra ID, Keycloak, Auth0, Dex…
+│   ├── kerberos/                       # Active Directory (kinit from keytab)
+│   ├── ldap/                           # OpenLDAP / AD bind check and credential export
+│   ├── registry/                       # container and package registries
+│   ├── kubernetes/                     # kubeconfig / k8s context
+│   ├── ssh/                            # ssh-agent for private git dependencies
+│   ├── command/                        # escape hatch: any command that prints credentials
+│   └── cleanup/                        # revoke and wipe; run with if: always()
+├── version/                            # GitVersion (all languages)
+├── setup/{ruby,node,dotnet,react-native,terraform,rust,go,docker}/
+├── lint/{…same…}/
+├── unit-test/{…}/
+├── integration-test/{…}/
+├── static-analysis/{…}/
+├── vuln-scan/
+│   ├── common/                         # trivy fs + gitleaks, for every language
+│   └── {…}/
+├── deploy/{container,terraform,react-native,kubernetes}/
+├── release/{github,gem,npm,nuget,crate,goreleaser,app-store,docker}/
+├── test/fixtures/{ruby,node,dotnet,react-native,terraform,rust,go,docker}/
+└── .github/workflows/self-test.yml
+```
+
+Usage looks like `uses: your-org/ci-steps/lint/go@v1`. Each language gets its own directory, so there is no big `case $language` script.
+
+---
+
+## 3. Conventions (every action)
+
+- **Setup is separate.** `setup/<lang>` installs the toolchain and caches dependencies. Stage actions assume setup already ran, so nothing is installed twice in one job.
+- **Standard inputs:**
+  - `working-directory`: for monorepos.
+  - `command`: replaces the default command. This is the escape hatch.
+  - `args`: extra flags.
+- **Outputs.** Anything an action produces is exposed as an output (`semVer`, `image-digest`, `url`, …). Secrets are the exception: they go to env vars only, because composite outputs can't be dynamic and outputs holding secrets are dropped between jobs.
+- **SARIF.** Static-analysis and vuln-scan actions upload SARIF to GitHub code scanning (`upload-sarif: true` by default).
+- **Pinned dependencies.** Third-party actions are pinned by commit SHA. Renovate or Dependabot bumps them.
+- **Secrets as inputs.** Secrets are always passed in as inputs and are never echoed. Any secret an action fetches at runtime is masked with `::add-mask::` before it is used.
+- **Shell.** `bash` with `set -euo pipefail`. Windows-only steps (C#) also offer `pwsh`.
+
+---
+
+## 4. Auth (cross-cutting)
+
+### 4.1 Rules
+
+1. **OIDC first.** If a target accepts GitHub's OIDC token, no long-lived secret is stored. The caller job needs `permissions: id-token: write`.
+2. **Short TTLs.** Credentials last 15–60 minutes, scoped to one job.
+3. **Masking.** Every fetched value is passed through `::add-mask::` *before* it reaches `$GITHUB_ENV` or `$GITHUB_OUTPUT`.
+4. **Explicit cleanup.** Composite actions have no `post:` step, so callers add `auth/cleanup` with `if: always()`. It:
+   - revokes Vault/OpenBao tokens,
+   - runs `kdestroy`,
+   - removes kubeconfig and docker config,
+   - runs `ssh-agent -k`.
+
+   This matters on self-hosted, non-ephemeral runners.
+5. **Environment gates.** Deploy and release auth should use GitHub Environments with required reviewers. OIDC trust policies should match the `environment:` claim, not just the repo.
+6. **Tight OIDC trust conditions.** Match `sub` to `repo:org/name:environment:prod` (or `ref:refs/heads/main`). Never use a wildcard for the whole org.
+
+### 4.2 Auth actions
+
+| Action | Mechanism | Built on | Outputs / effect |
+|---|---|---|---|
+| `auth/aws` | OIDC → `AssumeRoleWithWebIdentity` | `aws-actions/configure-aws-credentials` | AWS env creds; optional role chaining |
+| `auth/azure` | OIDC federated credential (Entra ID) | `azure/login` | az CLI session and ARM env vars for Terraform |
+| `auth/gcp` | Workload Identity Federation | `google-github-actions/auth` | ADC file plus `gcloud` setup |
+| `auth/oci` | API key from Vault, or OIDC where available | oci CLI config | `~/.oci/config` |
+| `auth/vault` | Vault **and OpenBao** (API-compatible). Methods: `jwt` (GitHub OIDC, the default), `approle`, `kubernetes`, `ldap`, `userpass`, `token` (`cert` later) | `curl` + `jq` against the HTTP API that both share (no third-party action) | Secrets mapped to masked env vars; token saved for cleanup |
+| `auth/oidc-token` | Fetch the GitHub OIDC JWT with a custom `audience` | `actions/github-script` / `ACTIONS_ID_TOKEN_REQUEST_URL` | `token` output for any custom STS |
+| `auth/oidc-exchange` | **SSO IdPs.** RFC 8693 token exchange, or `client_credentials` | `curl` + `jq` | Access token from Okta / Entra ID / Keycloak / Auth0 / Dex / Authentik |
+| `auth/kerberos` | **Active Directory.** `kinit -kt` with a keytab (base64 input), plus generated `krb5.conf` | `krb5-user` | Kerberos ticket for SQL Server, SMB, WinRM, AD-joined APIs |
+| `auth/ldap` | **OpenLDAP / AD.** LDAPS bind to verify the service-account creds, then export them | `ldapsearch` | `LDAP_BIND_DN` / `LDAP_BIND_PASSWORD` env (masked) |
+| `auth/registry` | Container registries: GHCR, ECR, ACR, GAR, Docker Hub, Harbor, Quay. Package registries: npm, NuGet, RubyGems, crates.io, Go private modules (`GOPRIVATE` + netrc) | `docker/login-action`, cloud-specific helpers; **trusted publishing via OIDC** where the registry supports it | Logged-in docker config, `.npmrc`, `nuget.config`, `~/.gem/credentials`, cargo token |
+| `auth/kubernetes` | kubeconfig from cloud (EKS/AKS/GKE), Vault, or a raw input | `azure/k8s-set-context`, cloud CLIs | `KUBECONFIG` |
+| `auth/ssh` | Deploy key or user key for private git deps | `webfactory/ssh-agent` | Loaded agent plus `known_hosts` |
+| `auth/command` | **Escape hatch.** Runs any user command that prints JSON `{"ENV_NAME": "value", …}` | bash + `jq` | Every value masked, then exported. Covers 1Password CLI, Doppler, Infisical, Bitwarden, AWS SSO helpers, custom scripts |
+| `auth/cleanup` | Revoke and wipe everything above | | |
+
+### 4.3 How "SSO", AD and LDAP fit into CI
+
+CI jobs have no browser, so interactive SSO (a SAML or OIDC login page) cannot run in a pipeline. The patterns below are the ones that work:
+
+- **SSO / IdP (Okta, Entra ID, Keycloak, …).** Register GitHub (`https://token.actions.githubusercontent.com`) as a trusted federated identity in the IdP, then use `auth/oidc-exchange` to swap the GitHub JWT for an IdP token. If the IdP can't federate, fall back to a client-credentials app registration.
+- **AWS IAM Identity Center ("AWS SSO")** is for humans. CI should use `auth/aws` with an IAM role trusted for GitHub OIDC.
+- **Active Directory:**
+  - Preferred: **Vault/OpenBao LDAP secrets engine**, which issues dynamic or rotated AD service-account passwords. The job then uses `auth/vault`.
+  - For Kerberos-only resources: `auth/kerberos` with a keytab stored in Vault, not in GitHub secrets.
+  - If AD is synced to Entra ID: `auth/azure`.
+- **OpenLDAP.** Same as AD: Vault/OpenBao `ldap` auth method or LDAP secrets engine first. Use `auth/ldap` direct bind only when a tool needs raw bind creds.
+
+**Recommended topology:** GitHub OIDC → Vault/OpenBao (`jwt` auth) → *everything else*, i.e. cloud creds, LDAP/AD creds, DB creds and registry tokens. Then GitHub stores **zero** long-lived secrets, and Vault policies map repo/environment claims to what each repo may access.
+
+---
+
+## 5. Version (GitVersion, all languages)
+
+- Uses `gittools/actions/gitversion/setup` and `gitversion/execute`.
+- Needs the full history (`fetch-depth: 0`). The action fails with a clear message when the clone is shallow.
+- Outputs use GitVersion's names: `semVer`, `majorMinorPatch`, `fullSemVer`, `major`, `preReleaseLabel`, `informationalVersion`, `sha`, …
+- `apply: true` lands in phase 2, together with the language actions it writes into.
+- With `apply: true` it writes the version into the project:
+
+| Language | Applied to |
+|---|---|
+| Ruby | `lib/**/version.rb` (pattern input) |
+| Node | `npm version --no-git-tag-version` |
+| C# | `-p:Version=` property, or GitVersion.MsBuild |
+| React Native | `versionName`/`versionCode` (Android) and `CFBundleShortVersionString`/`CFBundleVersion` (iOS). The build number is the commit count or `github.run_number` |
+| Rust | `cargo set-version` |
+| Go | Nothing written; `-ldflags "-X main.version=…"` is injected at build |
+| Terraform module | Nothing written; git tag only |
+| Docker | Image tags (`1.2.3`, `1.2`, `1`, `sha-abc123`) and OCI labels `org.opencontainers.image.version` / `.revision` |
+
+---
+
+## 6. Tooling matrix
+
+| | Lint | Unit | Integration | Static analysis | Vuln scan | Release |
+|---|---|---|---|---|---|---|
+| **Ruby** | rubocop | rspec / minitest | rspec `--tag integration` | brakeman (Rails), CodeQL | bundler-audit | `gem push` (trusted publishing) |
+| **Node** | eslint, prettier `--check` | jest / vitest | same runner, integration config | `tsc --noEmit`, CodeQL | `npm audit`, osv-scanner | `npm publish --provenance` (trusted publishing) |
+| **C#** | `dotnet format --verify-no-changes` | `dotnet test --filter Category!=Integration` | `--filter Category=Integration` | Roslyn analyzers (`TreatWarningsAsErrors`), CodeQL, optional Sonar | `dotnet list package --vulnerable --include-transitive` | `dotnet pack` + `nuget push` |
+| **React Native** | eslint, prettier, `tsc` | jest | Detox / Maestro (iOS needs macOS, opt-in) | CodeQL | `npm audit`, osv-scanner | Fastlane / EAS to App Store and Play |
+| **Terraform module** | `fmt -check`, `validate`, tflint | `terraform test` with mock providers | `terraform test` / Terratest against a sandbox account | checkov, trivy config | trivy config | git tag + GitHub release |
+| **Rust** | `cargo fmt --check`, `clippy -D warnings` | `cargo test --lib` | `cargo test --test '*'` | clippy pedantic, CodeQL | cargo-audit, cargo-deny | `cargo publish` (trusted publishing) |
+| **Go** | golangci-lint | `go test -short ./...` | `go test -tags integration ./...` | `go vet`, staticcheck (via golangci-lint), CodeQL | govulncheck | goreleaser |
+| **Docker** | hadolint | container-structure-test | `docker compose up --wait` + smoke tests | dockle, hadolint (strict) | trivy image / grype, plus SBOM via syft | buildx multi-arch push, cosign keyless signing, SBOM + provenance attestations |
+
+All languages also get `vuln-scan/common` (Trivy fs + gitleaks).
+
+### Docker details
+
+- `setup/docker`: `docker/setup-qemu-action` and `docker/setup-buildx-action`, with GHA layer cache (`cache-from/to: type=gha`).
+- Build once, then test and scan **that** image: load it locally for tests, push after scanning passes. Never rebuild between scan and push.
+- `release/docker`:
+  - pushes by digest,
+  - signs with `cosign sign` (keyless, using the GitHub OIDC token),
+  - attaches the SBOM and SLSA provenance (`docker/build-push-action` `sbom: true`, `provenance: mode=max`),
+  - outputs `image-digest`.
+- The `vuln-scan/docker` severity gate is an input: `fail-on: CRITICAL,HIGH`.
+
+---
+
+## 7. Deploy and release (kept narrow)
+
+Deploy targets vary too much to cover every case. Ship only these and add others on demand:
+
+- `deploy/container`: update an image tag on a target (ECS / Cloud Run / Container Apps), selected with an input.
+- `deploy/kubernetes`: `kubectl apply` / `helm upgrade --install` / kustomize, using `auth/kubernetes`.
+- `deploy/terraform`: `plan` (posted as a PR comment), then `apply` behind an environment gate. This is for root modules; reusable modules don't deploy.
+- `deploy/react-native`: Fastlane beta lanes (TestFlight / Play internal).
+
+`release/github` creates the tag and GitHub release from GitVersion output, with generated notes. The registry-specific release actions (gem, npm, nuget, crate, goreleaser, app-store, docker) run after it.
+
+---
+
+## 8. Example caller workflow
+
+```yaml
+name: ci
+on: [push, pull_request]
+
+permissions:
+  contents: write
+  id-token: write          # OIDC for auth/* and cosign
+  security-events: write   # SARIF upload
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    environment: ${{ github.ref == 'refs/heads/main' && 'prod' || '' }}
+    services:              # composite actions can't declare services
+      postgres: { image: postgres:16, env: { POSTGRES_PASSWORD: test }, ports: ["5432:5432"] }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+
+      - id: secrets
+        uses: your-org/ci-steps/auth/vault@v1
+        with:
+          url: https://bao.internal.example.com   # Vault or OpenBao
+          method: jwt
+          role: ci-${{ github.event.repository.name }}
+          secrets: |
+            secret/data/ci/sonar token | SONAR_TOKEN
+
+      - uses: your-org/ci-steps/auth/aws@v1
+        with: { role-to-assume: arn:aws:iam::123456789012:role/ci-deploy, region: eu-west-1 }
+
+      - id: v
+        uses: your-org/ci-steps/version@v1
+
+      - uses: your-org/ci-steps/setup/go@v1
+      - uses: your-org/ci-steps/vuln-scan/common@v1   # order is the caller's choice
+      - uses: your-org/ci-steps/lint/go@v1
+      - uses: your-org/ci-steps/unit-test/go@v1
+      - uses: your-org/ci-steps/integration-test/go@v1
+      - uses: your-org/ci-steps/static-analysis/go@v1
+
+      - uses: your-org/ci-steps/setup/docker@v1
+      - id: img
+        uses: your-org/ci-steps/release/docker@v1
+        if: github.ref == 'refs/heads/main'
+        with:
+          image: 123456789012.dkr.ecr.eu-west-1.amazonaws.com/api
+          version: ${{ steps.v.outputs.semVer }}
+
+      - uses: your-org/ci-steps/release/github@v1
+        if: github.ref == 'refs/heads/main'
+        with: { version: ${{ steps.v.outputs.semVer }}, token: ${{ github.token }} }
+
+      - uses: your-org/ci-steps/auth/cleanup@v1
+        if: always()
+```
+
+---
+
+## 9. Testing this repo
+
+- `test/fixtures/<lang>/` holds tiny projects that pass every stage. Selected stages also get one deliberately failing fixture (lint error, known vulnerable dependency) to prove the gates actually fail.
+- `self-test.yml` runs each `stage × language` against its fixture as a matrix on every PR.
+- Auth tests:
+  - Vault and OpenBao dev servers run as service containers (jwt and approle methods).
+  - OpenLDAP runs as a service container (bind check).
+  - Kerberos uses an MIT KDC container.
+  - Cloud OIDC actions are tested against a sandbox account, on `main` only.
+- `actionlint` and `zizmor` (a workflow security linter) run on the repo itself.
+
+## 10. Versioning this repo
+
+- Uses GitVersion on itself. Tags are `v1.2.3` plus a moving major tag `v1`.
+- Removing or renaming an input is a breaking change and requires `v2`.
+- The major tag only moves after `self-test` passes.
+- README per action, generated with `action-docs`.
+
+---
+
+## 11. Phases
+
+**Phase 1 (done, 2026-12-16):** the actions below, plus `test/auth.sh` and `.github/workflows/self-test.yml` / `release.yml`. Changes from the original plan:
+- `auth/vault` calls the HTTP API with curl and jq instead of `hashicorp/vault-action`.
+- `vuln-scan/common` runs Trivy and gitleaks from digest-pinned container images, not marketplace actions (`gitleaks-action` needs a paid license for org repos).
+- zizmor is not wired into CI yet.
+
+| Phase | Scope | Done when |
+|---|---|---|
+| 1 ✅ | `version`, `vuln-scan/common`, `release/github`, `auth/vault` (+OpenBao), `auth/oidc-token`, `auth/command`, `auth/cleanup`, self-test harness | One real repo uses them |
+| 2 | Full stage set for the **two most-used languages**, plus `auth/registry` and the cloud auth (aws/azure/gcp) you actually use | Two real repos migrated |
+| 3 | Fix the input conventions from phase 2 pain points; tag `v1` | Conventions frozen |
+| 4 | Remaining languages (mostly copy-and-adapt), Docker, `auth/kerberos`, `auth/ldap`, `auth/oidc-exchange`, `auth/kubernetes` | All matrix cells that apply are filled |
+| 5 | Optional golden-path reusable workflows per language | |
+
+Not every cell of the 8 languages × 9 stages matrix applies (e.g. deploy for a Terraform module or library crate). Build only the cells someone needs.
+
+---
+
+## 12. Risks and gotchas
+
+- **No `post:` in composite actions.** Cleanup is the caller's job (`auth/cleanup` with `if: always()`). Document this in every auth action's README.
+- **OIDC `sub` claim format.** Customizing it (`gh api repos/.../actions/oidc/customization/sub`) changes what trust policies must match. Pick one format org-wide early.
+- **OpenBao compatibility.** Resolved in phase 1: `auth/vault` calls the shared HTTP API directly. `test/auth.sh` passes against OpenBao 2.6/2.7 and Vault 2.2, and CI runs it against both on every PR.
+- **React Native iOS** needs macOS runners (about 10× the cost). Make them opt-in.
+- **Terraform integration tests** need a sandbox cloud account plus `auth/<cloud>` and must destroy after the run. Add a scheduled reaper job for leaks.
+- **Static analysis vs. vuln scan.** Static analysis = code issues (SAST). Vuln scan = dependencies, images, IaC config and secrets. Hold that line or the stages blur.
+- **Private repo access.** If `ci-steps` is private/internal, enable *Settings → Actions → Access* for other repos.
+
+## 13. Open questions
+
+1. Is the repo public, or internal/private?
+2. Which deploy targets? (k8s, ECS, Azure App Service, Cloud Run, Fly, bare VMs…)
+3. Will monorepos mix languages? (This decides how heavily to lean on `working-directory` and path filters.)
+4. Free scanners only, or do you already have Snyk / Sonar / Aikido?
+5. Which secrets manager is primary: Vault, OpenBao, or a cloud one (AWS SM, Azure Key Vault, GCP SM)?
+6. Which IdP is used for SSO: Entra ID, Okta, Keycloak, Authentik, or other?

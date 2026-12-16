@@ -1,0 +1,87 @@
+name: ci-steps/auth/vault
+description: Log in to HashiCorp Vault or OpenBao and export secrets as masked env vars. Pair with auth/cleanup (if always()) to revoke the token.
+inputs:
+  url:
+    description: Server URL, e.g. https://bao.example.com:8200
+    required: true
+  method:
+    description: jwt (GitHub OIDC, needs id-token write) | approle | kubernetes | ldap | userpass | token
+    required: false
+    default: jwt
+  mount:
+    description: Auth mount path. Defaults to the method name.
+    required: false
+    default: ''
+  role:
+    description: Role name (jwt, kubernetes).
+    required: false
+    default: ''
+  audience:
+    description: OIDC audience for jwt; must match the role's bound_audiences. Empty = GitHub default (https://github.com/<owner>).
+    required: false
+    default: ''
+  role-id:
+    description: AppRole role_id.
+    required: false
+    default: ''
+  secret-id:
+    description: AppRole secret_id (pass a secret).
+    required: false
+    default: ''
+  username:
+    description: Username for ldap (Active Directory / OpenLDAP via the server's ldap auth method) or userpass.
+    required: false
+    default: ''
+  password:
+    description: Password for ldap / userpass (pass a secret).
+    required: false
+    default: ''
+  token:
+    description: Existing token for method token (pass a secret). Not revoked by auth/cleanup.
+    required: false
+    default: ''
+  kubernetes-token-path:
+    description: Service account token file for kubernetes.
+    required: false
+    default: /var/run/secrets/kubernetes.io/serviceaccount/token
+  namespace:
+    description: Vault Enterprise / OpenBao namespace.
+    required: false
+    default: ''
+  ca-cert:
+    description: PEM CA certificate for a private TLS chain.
+    required: false
+    default: ''
+  secrets:
+    description: |
+      One per line: "path key | ENV_NAME". KV v2 paths include /data/, e.g.
+        secret/data/ci/app  api_key   | API_KEY
+        database/creds/ci   username  | DB_USER
+        database/creds/ci   password  | DB_PASS
+    required: false
+    default: ''
+  export-token:
+    description: Also export VAULT_TOKEN/BAO_TOKEN and VAULT_ADDR/BAO_ADDR for later CLI steps.
+    required: false
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        VAULT_URL: ${{ inputs.url }}
+        METHOD: ${{ inputs.method }}
+        MOUNT: ${{ inputs.mount }}
+        ROLE: ${{ inputs.role }}
+        AUDIENCE: ${{ inputs.audience }}
+        ROLE_ID: ${{ inputs.role-id }}
+        SECRET_ID: ${{ inputs.secret-id }}
+        USERNAME: ${{ inputs.username }}
+        PASSWORD: ${{ inputs.password }}
+        TOKEN: ${{ inputs.token }}
+        K8S_TOKEN_PATH: ${{ inputs.kubernetes-token-path }}
+        NAMESPACE: ${{ inputs.namespace }}
+        CA_CERT: ${{ inputs.ca-cert }}
+        SECRETS: ${{ inputs.secrets }}
+        EXPORT_TOKEN: ${{ inputs.export-token }}
+      run: '"$GITHUB_ACTION_PATH/vault.sh"'

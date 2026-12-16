@@ -1,0 +1,135 @@
+name: self-test
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: actionlint
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
+      - name: shellcheck
+        run: docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.12.0@sha256:58f379f5dc85dd049c9795f66706745f7cf9c8638f5149f4a5b87c0d42de4149 -x lib/*.sh ./*/*/*.sh
+
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: v
+        uses: ./version
+      - env:
+          SEMVER: ${{ steps.v.outputs.semVer }}
+        run: '[[ $SEMVER =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || { echo "bad semVer: $SEMVER"; exit 1; }'
+
+  vuln-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: this repo, with history, must be clean
+        uses: ./vuln-scan/common
+        with:
+          upload-sarif: 'false'
+      # Bad fixtures are generated at runtime so the repo never contains a secret or a vulnerable lockfile.
+      - name: make bad fixtures
+        run: |
+          mkdir -p "$RUNNER_TEMP/vuln" "$RUNNER_TEMP/leak"
+          echo 'django==2.0.0' >"$RUNNER_TEMP/vuln/requirements.txt"
+          echo "aws_access_key_id = AKIA$(tr -dc 'A-Z2-7' </dev/urandom | head -c 16)" >"$RUNNER_TEMP/leak/config.ini"
+      - id: vuln
+        continue-on-error: true
+        uses: ./vuln-scan/common
+        with:
+          path: ${{ runner.temp }}/vuln
+          history: 'false'
+          upload-sarif: 'false'
+      - id: leak
+        continue-on-error: true
+        uses: ./vuln-scan/common
+        with:
+          path: ${{ runner.temp }}/leak
+          history: 'false'
+          upload-sarif: 'false'
+      - name: both gates must have failed
+        env:
+          VULN: ${{ steps.vuln.outcome }}
+          LEAK: ${{ steps.leak.outcome }}
+        run: '[[ $VULN == failure && $LEAK == failure ]] || { echo "vuln=$VULN leak=$LEAK"; exit 1; }'
+
+  auth:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - server: openbao
+            image: openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
+          - server: vault
+            image: hashicorp/vault:2.2.2@sha256:dfa48c2fa2b0099ccb47681ec5c4804bf5aec9d6879ecfee07ad4b92a5427ad6
+    name: auth (${{ matrix.server }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # jwt login and auth/oidc-token; forked PRs don't get it and skip those checks
+    services:
+      server:
+        image: ${{ matrix.image }}
+        ports: ['8200:8200']
+        env:
+          BAO_DEV_ROOT_TOKEN_ID: root
+          BAO_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
+          VAULT_DEV_ROOT_TOKEN_ID: root
+          VAULT_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
+    env:
+      VAULT_ADDR: http://127.0.0.1:8200
+      HAS_OIDC: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: script tests
+        env:
+          ROOT_TOKEN: root
+        run: test/auth.sh
+
+      # Wiring: the same scripts through their action.yml.
+      - uses: ./auth/vault
+        with:
+          url: ${{ env.VAULT_ADDR }}
+          method: token
+          token: root
+          secrets: secret/data/ci/app api_key | WIRED_VAULT
+      - uses: ./auth/command
+        with:
+          run: "jq -n '{WIRED_CMD: \"cmd-ok\"}'"
+      - id: oidc
+        if: env.HAS_OIDC == 'true'
+        uses: ./auth/oidc-token
+        with:
+          audience: ci-steps-test
+      - name: check wiring
+        env:
+          TOKEN: ${{ steps.oidc.outputs.token }}
+        run: |
+          [[ $WIRED_VAULT == s3cr3t-api-key && $WIRED_CMD == cmd-ok ]] || { echo "env not exported"; exit 1; }
+          if [[ $HAS_OIDC == true ]]; then
+            p=$(cut -d. -f2 <<<"$TOKEN" | tr '_-' '/+'); while (( ${#p} % 4 )); do p+='='; done
+            base64 -d <<<"$p" | jq -e '.aud == "ci-steps-test"' >/dev/null || { echo "bad OIDC audience"; exit 1; }
+          fi
+      - uses: ./auth/cleanup
+        if: always()
+      - name: check cleanup
+        run: '[[ -z $WIRED_VAULT && -z $WIRED_CMD ]] || { echo "vars not blanked"; exit 1; }'

@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Log in to HashiCorp Vault or OpenBao (same HTTP API) and export secrets as masked env vars.
+# shellcheck source=lib/common.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../lib/common.sh"
+
+URL=${VAULT_URL:?url is required}
+URL=${URL%/}
+METHOD=${METHOD:-jwt}
+MOUNT=${MOUNT:-$METHOD}
+curl_opts=(-sS --retry 3 --connect-timeout 10)
+[[ -n ${NAMESPACE:-} ]] && curl_opts+=(-H "X-Vault-Namespace: $NAMESPACE")
+ca_file=''
+if [[ -n ${CA_CERT:-} ]]; then
+  ca_file="$(state_dir)/vault-ca-$RANDOM.pem"
+  printf '%s\n' "$CA_CERT" >"$ca_file"
+  curl_opts+=(--cacert "$ca_file")
+fi
+
+# api VERB PATH [JSON_BODY] -> response body; dies with Vault's error message on non-2xx.
+api() {
+  local args=("${curl_opts[@]}" -X "$1" -w '\n%{http_code}') out code
+  [[ -n ${token:-} ]] && args+=(-H "X-Vault-Token: $token")
+  [[ -n ${3:-} ]] && args+=(-H 'Content-Type: application/json' --data "$3")
+  out=$(curl "${args[@]}" "$URL/v1/$2") || die "cannot reach $URL"
+  code=${out##*$'\n'}
+  out=${out%$'\n'*}
+  [[ $code == 2* ]] || die "$1 /v1/$2 -> HTTP $code: $(jq -c '.errors // .' <<<"$out" 2>/dev/null || echo "$out")"
+  printf '%s' "$out"
+}
+
+token=''
+login_path="auth/$MOUNT/login"
+case $METHOD in
+  jwt)
+    oidc_token "${AUDIENCE:-}"
+    body=$(jq -n --arg role "${ROLE:?role is required for jwt}" --arg jwt "$OIDC_TOKEN" '{role: $role, jwt: $jwt}') ;;
+  kubernetes)
+    body=$(jq -n --arg role "${ROLE:?role is required for kubernetes}" \
+      --rawfile jwt "${K8S_TOKEN_PATH:-/var/run/secrets/kubernetes.io/serviceaccount/token}" '{role: $role, jwt: $jwt}') ;;
+  approle)
+    body=$(jq -n --arg r "${ROLE_ID:?role-id is required for approle}" --arg s "${SECRET_ID:-}" '{role_id: $r, secret_id: $s}') ;;
+  ldap|userpass)
+    login_path+="/${USERNAME:?username is required for $METHOD}"
+    body=$(jq -n --arg p "${PASSWORD:?password is required for $METHOD}" '{password: $p}') ;;
+  token)
+    token=${TOKEN:?token is required for method token} ;;
+  *)
+    die "unsupported method '$METHOD' (jwt|kubernetes|approle|ldap|userpass|token)" ;;
+esac
+
+if [[ -z $token ]]; then
+  resp=$(api POST "$login_path" "$body")
+  token=$(jq -r '.auth.client_token // empty' <<<"$resp")
+  [[ -n $token ]] || die "login returned no token"
+  mask "$token"
+  # Tokens we created get revoked by auth/cleanup; a caller-supplied token is left alone.
+  printf '%s\x1f%s\x1f%s\x1f%s\n' "$URL" "${NAMESPACE:-}" "$ca_file" "$token" >>"$(state_dir)/vault-tokens"
+  echo "Logged in to $URL via $METHOD (ttl $(jq -r '.auth.lease_duration' <<<"$resp")s)"
+fi
+
+# Secrets: one per line, "path key | ENV_NAME". KV v2 paths include /data/ (secret/data/app).
+declare -A cache=()
+while IFS= read -r line; do
+  [[ $line =~ ^[[:space:]]*(#.*)?$ ]] && continue
+  [[ $line =~ ^[[:space:]]*([^[:space:]]+)[[:space:]]+([^[:space:]|]+)[[:space:]]*\|[[:space:]]*([^[:space:]]+)[[:space:]]*$ ]] \
+    || die "bad secrets line '$line' (want: path key | ENV_NAME)"
+  path=${BASH_REMATCH[1]} key=${BASH_REMATCH[2]} name=${BASH_REMATCH[3]}
+  # Read each path once: dynamic engines (database, ldap, aws) return new creds on every read.
+  [[ -v cache[$path] ]] || cache[$path]=$(api GET "$path")
+  value=$(jq -r --arg k "$key" '
+    (if (.data.data|type) == "object" and (.data.metadata|type) == "object" then .data.data else .data end) as $d
+    | if ($d|type) == "object" and ($d|has($k)) then ($d[$k] | if type == "string" then . else tojson end)
+      else error("missing") end' <<<"${cache[$path]}" 2>/dev/null) || die "key '$key' not found at '$path'"
+  export_secret "$name" "$value"
+  echo "Exported $path $key -> $name"
+done <<<"${SECRETS:-}"
+
+if [[ ${EXPORT_TOKEN:-false} == true ]]; then
+  export_secret VAULT_TOKEN "$token"
+  export_secret BAO_TOKEN "$token"
+  printf 'VAULT_ADDR=%s\nBAO_ADDR=%s\n' "$URL" "$URL" >>"$GITHUB_ENV"
+  [[ -n ${NAMESPACE:-} ]] && printf 'VAULT_NAMESPACE=%s\nBAO_NAMESPACE=%s\n' "$NAMESPACE" "$NAMESPACE" >>"$GITHUB_ENV"
+fi
+exit 0

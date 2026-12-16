@@ -1,0 +1,22 @@
+name: ci-steps/auth/oidc-token
+description: Fetch the job's GitHub Actions OIDC JWT (masked) for any audience, e.g. a custom STS or IdP token exchange.
+inputs:
+  audience:
+    description: Token audience (aud claim). Empty = GitHub's default (https://github.com/<owner>).
+    required: false
+    default: ''
+outputs:
+  token:
+    description: The JWT. Masked; only usable within this job.
+    value: ${{ steps.t.outputs.token }}
+runs:
+  using: composite
+  steps:
+    - id: t
+      shell: bash
+      env:
+        AUDIENCE: ${{ inputs.audience }}
+      run: |
+        source "$GITHUB_ACTION_PATH/../../lib/common.sh"
+        oidc_token "$AUDIENCE"
+        echo "token=$OIDC_TOKEN" >>"$GITHUB_OUTPUT"

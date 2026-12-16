@@ -1,0 +1,7 @@
+name: ci-steps/auth/cleanup
+description: Revoke tokens and blank env vars created by ci-steps auth actions. Run last, with if always().
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: '"$GITHUB_ACTION_PATH/cleanup.sh"'

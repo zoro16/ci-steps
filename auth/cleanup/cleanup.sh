@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Undo what ci-steps auth actions did in this job: revoke Vault/OpenBao tokens, blank exported env vars, wipe state.
+# Never fails the job: problems are reported as warnings.
+# shellcheck source=lib/common.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../lib/common.sh"
+dir=$(state_dir)
+
+if [[ -f $dir/vault-tokens ]]; then
+  while IFS=$'\x1f' read -r url ns ca token; do
+    args=(-sS -o /dev/null -w '%{http_code}' --connect-timeout 10 -X POST -H "X-Vault-Token: $token")
+    [[ -n $ns ]] && args+=(-H "X-Vault-Namespace: $ns")
+    [[ -n $ca ]] && args+=(--cacert "$ca")
+    code=$(curl "${args[@]}" "$url/v1/auth/token/revoke-self") || code=000
+    if [[ $code == 204 ]]; then echo "Revoked token at $url"; else echo "::warning::could not revoke token at $url (HTTP $code)"; fi
+  done <"$dir/vault-tokens"
+fi
+
+if [[ -f $dir/exported ]]; then
+  sort -u "$dir/exported" | while IFS= read -r name; do echo "$name=" >>"$GITHUB_ENV"; done
+  echo "Blanked $(sort -u "$dir/exported" | wc -l) exported variable(s)"
+fi
+
+rm -rf "$dir"

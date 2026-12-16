@@ -1,0 +1,32 @@
+name: release
+# Dogfood: version this repo with ci-steps/version, release with ci-steps/release/github, then move the major tag (v1).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: v
+        uses: ./version
+      - uses: ./release/github
+        with:
+          version: ${{ steps.v.outputs.semVer }}
+      - name: move major tag
+        if: steps.v.outputs.preReleaseLabel == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: tags/v${{ steps.v.outputs.major }}
+          SHA: ${{ steps.v.outputs.sha }}
+        run: |
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/$REF" -f sha="$SHA" -F force=true >/dev/null 2>&1 \
+            || gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/$REF" -f sha="$SHA" >/dev/null
+          echo "$REF -> $SHA"
