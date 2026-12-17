@@ -1,0 +1,228 @@
+name: cd
+# Merge-to-main pipeline: build the image once (lint, build, test, scan), push it to the registry signed and tagged
+# with the version, sha-<commit> and tree-<git tree>, then deploy it to dev and, after dev, to staging by pointing
+# each environment's Kustomize overlay in the manifests repository at the pushed digest. The overlay is applied to
+# EKS from here (apply: true) or by Argo CD / Flux. release.yml later promotes this exact image to production.
+#   on: {push: {branches: [main]}}
+#   jobs:
+#     cd:
+#       uses: zoro16/ci-steps/.github/workflows/cd.yml@v1
+#       permissions: {contents: write, packages: write, id-token: write, actions: read, security-events: write}
+#       with:
+#         image: 123456789012.dkr.ecr.eu-west-1.amazonaws.com/api
+#         aws-region: eu-west-1
+#         push-aws-role: arn:aws:iam::123456789012:role/ecr-push
+#         manifests-repository: my-org/k8s-manifests
+#         image-name: api
+#         app-id: ${{ vars.MANIFESTS_APP_ID }}
+#         dev-overlay: apps/api/overlays/dev
+#         staging-overlay: apps/api/overlays/staging
+#       secrets:
+#         app-private-key: ${{ secrets.MANIFESTS_APP_KEY }}
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: Image repository to push to, e.g. 123456789012.dkr.ecr.eu-west-1.amazonaws.com/api
+        type: string
+        required: true
+      aws-region:
+        description: AWS region of the ECR registry and the EKS clusters.
+        type: string
+        default: ''
+      push-aws-role:
+        description: IAM role (OIDC) allowed to push to ECR. Empty = no AWS login (ghcr.io, or registry-username + registry-password).
+        type: string
+        default: ''
+      registry-username:
+        description: Registry username for registries other than ECR / ghcr.io (with secret registry-password).
+        type: string
+        default: ''
+      context:
+        description: Docker build context.
+        type: string
+        default: .
+      file:
+        description: Dockerfile path. Empty = context/Dockerfile.
+        type: string
+        default: ''
+      platforms:
+        description: Platforms to build and push, comma-separated.
+        type: string
+        default: linux/amd64,linux/arm64
+      structure-test-configs:
+        description: container-structure-test configs, one per line. Empty = no image unit tests.
+        type: string
+        default: ''
+      compose-file:
+        description: Compose file for the image integration test (uses $IMAGE). Empty = no image integration tests.
+        type: string
+        default: ''
+      integration-command:
+        description: Command run once the compose stack is healthy.
+        type: string
+        default: ''
+      skip:
+        description: Image stages to skip, comma-separated (lint, unit-test, integration-test, static-analysis, vuln-scan).
+        type: string
+        default: ''
+      codeql:
+        description: Upload the image scan SARIF to code scanning (needs security-events write).
+        type: boolean
+        default: true
+      sign:
+        description: Sign with cosign keyless. release.yml only promotes signed images unless told otherwise.
+        type: boolean
+        default: true
+      manifests-repository:
+        description: Manifests repository, owner/name.
+        type: string
+        required: true
+      manifests-ref:
+        description: Branch of the manifests repository.
+        type: string
+        default: main
+      image-name:
+        description: Image name the base manifests use (kustomize images[].name). Empty = image.
+        type: string
+        default: ''
+      app-id:
+        description: GitHub App ID with contents write on the manifests repository (secret app-private-key). Empty = secret manifests-token.
+        type: string
+        default: ''
+      apply:
+        description: Apply each overlay to its EKS cluster from here and wait for the rollout. false = Argo CD / Flux syncs.
+        type: boolean
+        default: false
+      namespace:
+        description: Namespace override for apply.
+        type: string
+        default: ''
+      timeout:
+        description: Rollout wait per workload, for apply.
+        type: string
+        default: 5m
+      dev-environment:
+        description: GitHub Environment for the dev deploy.
+        type: string
+        default: dev
+      dev-overlay:
+        description: Dev overlay directory in the manifests repository, e.g. apps/api/overlays/dev
+        type: string
+        required: true
+      dev-aws-role:
+        description: IAM role for the dev cluster, for apply.
+        type: string
+        default: ''
+      dev-cluster:
+        description: Dev EKS cluster name, for apply.
+        type: string
+        default: ''
+      staging-environment:
+        description: GitHub Environment for the staging deploy (add required reviewers there to gate it).
+        type: string
+        default: staging
+      staging-overlay:
+        description: Staging overlay directory. Empty = no staging deploy.
+        type: string
+        default: ''
+      staging-aws-role:
+        description: IAM role for the staging cluster, for apply.
+        type: string
+        default: ''
+      staging-cluster:
+        description: Staging EKS cluster name, for apply.
+        type: string
+        default: ''
+    secrets:
+      registry-password:
+        description: Registry password or token, for registries other than ECR / ghcr.io.
+        required: false
+      app-private-key:
+        description: Private key of the GitHub App (app-id).
+        required: false
+      manifests-token:
+        description: Fine-grained token with contents write on the manifests repository.
+        required: false
+    outputs:
+      semver:
+        description: Version built and deployed.
+        value: ${{ jobs.image.outputs.semver }}
+      digest:
+        description: Digest of the pushed image.
+        value: ${{ jobs.image.outputs.digest }}
+      dev-commit:
+        description: Manifests commit of the dev deploy.
+        value: ${{ jobs.dev.outputs.commit }}
+      staging-commit:
+        description: Manifests commit of the staging deploy.
+        value: ${{ jobs.staging.outputs.commit }}
+
+jobs:
+  image:
+    uses: zoro16/ci-steps/.github/workflows/docker.yml@v1
+    with:
+      image: ${{ inputs.image }}
+      context: ${{ inputs.context }}
+      file: ${{ inputs.file }}
+      platforms: ${{ inputs.platforms }}
+      structure-test-configs: ${{ inputs.structure-test-configs }}
+      compose-file: ${{ inputs.compose-file }}
+      integration-command: ${{ inputs.integration-command }}
+      skip: ${{ inputs.skip }}
+      codeql: ${{ inputs.codeql }}
+      sign: ${{ inputs.sign }}
+      aws-role: ${{ inputs.push-aws-role }}
+      aws-region: ${{ inputs.aws-region }}
+      registry-username: ${{ inputs.registry-username }}
+      release: true
+      github-release: false  # the GitHub release comes with release.yml
+    secrets:
+      registry-password: ${{ secrets.registry-password }}
+
+  dev:
+    needs: image
+    uses: zoro16/ci-steps/.github/workflows/deploy.yml@v1
+    with:
+      environment: ${{ inputs.dev-environment }}
+      image: ${{ inputs.image }}
+      image-name: ${{ inputs.image-name }}
+      digest: ${{ needs.image.outputs.digest }}
+      version: ${{ needs.image.outputs.semver }}
+      manifests-repository: ${{ inputs.manifests-repository }}
+      manifests-ref: ${{ inputs.manifests-ref }}
+      overlay: ${{ inputs.dev-overlay }}
+      app-id: ${{ inputs.app-id }}
+      apply: ${{ inputs.apply }}
+      aws-role: ${{ inputs.dev-aws-role }}
+      aws-region: ${{ inputs.aws-region }}
+      cluster: ${{ inputs.dev-cluster }}
+      namespace: ${{ inputs.namespace }}
+      timeout: ${{ inputs.timeout }}
+    secrets:
+      app-private-key: ${{ secrets.app-private-key }}
+      manifests-token: ${{ secrets.manifests-token }}
+
+  staging:
+    needs: [image, dev]
+    if: inputs.staging-overlay != ''
+    uses: zoro16/ci-steps/.github/workflows/deploy.yml@v1
+    with:
+      environment: ${{ inputs.staging-environment }}
+      image: ${{ inputs.image }}
+      image-name: ${{ inputs.image-name }}
+      digest: ${{ needs.image.outputs.digest }}
+      version: ${{ needs.image.outputs.semver }}
+      manifests-repository: ${{ inputs.manifests-repository }}
+      manifests-ref: ${{ inputs.manifests-ref }}
+      overlay: ${{ inputs.staging-overlay }}
+      app-id: ${{ inputs.app-id }}
+      apply: ${{ inputs.apply }}
+      aws-role: ${{ inputs.staging-aws-role }}
+      aws-region: ${{ inputs.aws-region }}
+      cluster: ${{ inputs.staging-cluster }}
+      namespace: ${{ inputs.namespace }}
+      timeout: ${{ inputs.timeout }}
+    secrets:
+      app-private-key: ${{ secrets.app-private-key }}
+      manifests-token: ${{ secrets.manifests-token }}

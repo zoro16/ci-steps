@@ -44,6 +44,9 @@ git -C "$self" -c user.name=act -c user.email=act@localhost commit -qm snapshot 
 while IFS= read -r path; do
   ln -sfn "$self" "$actions/zoro16-ci-steps-${path//\//-}@v1"
 done < <(grep -rhoE 'zoro16/ci-steps/[a-z/-]+@v1' .github/workflows | sed -E 's#zoro16/ci-steps/(.*)@v1#\1#' | sort -u)
+# Reusable workflows calling zoro16/ci-steps/.github/workflows/x.yml@v1 (ci.yml, cd.yml, release.yml) are cloned
+# per repository and ref, not per path.
+ln -sfn "$self" "$actions/zoro16-ci-steps@v1"
 
 # act 0.2.99's artifact server speaks only the v4 artifact protocol: it rejects upload-artifact v7's mime_type field.
 # The workflows pin the latest versions, so serve v4's code under the pinned SHAs: a fresh repo holding v4's files,

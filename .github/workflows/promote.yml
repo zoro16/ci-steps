@@ -47,6 +47,10 @@ on:
         description: Branch CD builds and signs on.
         type: string
         default: refs/heads/main
+      certificate-identity-regexp:
+        description: Signing workflow, as a regular expression. Empty = this repository's workflows or zoro16/ci-steps' docker.yml.
+        type: string
+        default: ''
       github-release:
         description: Create the git tag and GitHub release.
         type: boolean
@@ -123,6 +127,7 @@ jobs:
           latest: ${{ inputs.latest }}
           verify: ${{ inputs.verify }}
           signed-ref: ${{ inputs.signed-ref }}
+          certificate-identity-regexp: ${{ inputs.certificate-identity-regexp }}
       - id: gh
         if: inputs.github-release
         uses: zoro16/ci-steps/release/github@v1

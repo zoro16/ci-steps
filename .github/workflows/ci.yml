@@ -1,0 +1,142 @@
+name: ci
+# Pull-request pipeline: the language's stages (version -> lint -> unit-test -> integration-test -> static-analysis ->
+# vuln-scan), then, for a repository that ships an image, the Dockerfile's (lint -> build -> unit-test ->
+# integration-test -> static-analysis -> vuln-scan; nothing is pushed). Nothing is published or deployed.
+#   on: pull_request
+#   jobs:
+#     ci:
+#       uses: zoro16/ci-steps/.github/workflows/ci.yml@v1
+#       permissions: {contents: write, packages: write, id-token: write, actions: read, security-events: write}
+#       with: {language: ruby, docker: true, skip: integration-test}
+# The permissions are the most any called job declares (GitHub checks that up front); the stage jobs that run here
+# only get contents read, plus security-events write for SARIF.
+on:
+  workflow_call:
+    inputs:
+      language:
+        description: node | go | rust | ruby | dotnet | terraform | none (image only).
+        type: string
+        required: true
+      working-directory:
+        description: Directory of the project (package.json, go.mod, Cargo.toml, Gemfile, solution, module).
+        type: string
+        default: .
+      skip:
+        description: Stages to skip, comma-separated, for the language and the image alike (lint, unit-test, integration-test, static-analysis, vuln-scan).
+        type: string
+        default: ''
+      codeql:
+        description: Run CodeQL and upload SARIF to code scanning (needs security-events write; off for private repos without GitHub Advanced Security).
+        type: boolean
+        default: true
+      docker:
+        description: Also lint, build, test and scan the image from the Dockerfile.
+        type: boolean
+        default: false
+      context:
+        description: Docker build context.
+        type: string
+        default: .
+      file:
+        description: Dockerfile path. Empty = context/Dockerfile.
+        type: string
+        default: ''
+      structure-test-configs:
+        description: container-structure-test configs for the image, one per line. Empty = no image unit tests.
+        type: string
+        default: ''
+      compose-file:
+        description: Compose file for the image integration test (uses $IMAGE). Empty = no image integration tests.
+        type: string
+        default: ''
+      integration-command:
+        description: Command run once the compose stack is healthy.
+        type: string
+        default: ''
+    outputs:
+      semver:
+        description: Version built.
+        value: ${{ jobs.node.outputs.semver || jobs.go.outputs.semver || jobs.rust.outputs.semver || jobs.ruby.outputs.semver || jobs.dotnet.outputs.semver || jobs.terraform.outputs.semver || jobs.image.outputs.semver }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - env:
+          LANGUAGE: ${{ inputs.language }}
+          DOCKER: ${{ inputs.docker }}
+        run: |
+          case $LANGUAGE in node|go|rust|ruby|dotnet|terraform|none) ;;
+            *) echo "::error::language must be node, go, rust, ruby, dotnet, terraform or none, not '$LANGUAGE'"; exit 1 ;;
+          esac
+          [[ $LANGUAGE != none || $DOCKER == true ]] || { echo "::error::language none without docker: true runs nothing"; exit 1; }
+
+  node:
+    needs: check
+    if: inputs.language == 'node'
+    uses: zoro16/ci-steps/.github/workflows/node.yml@v1
+    with:
+      working-directory: ${{ inputs.working-directory }}
+      skip: ${{ inputs.skip }}
+      codeql: ${{ inputs.codeql }}
+
+  go:
+    needs: check
+    if: inputs.language == 'go'
+    uses: zoro16/ci-steps/.github/workflows/go.yml@v1
+    with:
+      working-directory: ${{ inputs.working-directory }}
+      skip: ${{ inputs.skip }}
+      codeql: ${{ inputs.codeql }}
+
+  rust:
+    needs: check
+    if: inputs.language == 'rust'
+    uses: zoro16/ci-steps/.github/workflows/rust.yml@v1
+    with:
+      working-directory: ${{ inputs.working-directory }}
+      skip: ${{ inputs.skip }}
+      codeql: ${{ inputs.codeql }}
+
+  ruby:
+    needs: check
+    if: inputs.language == 'ruby'
+    uses: zoro16/ci-steps/.github/workflows/ruby.yml@v1
+    with:
+      working-directory: ${{ inputs.working-directory }}
+      skip: ${{ inputs.skip }}
+      codeql: ${{ inputs.codeql }}
+
+  dotnet:
+    needs: check
+    if: inputs.language == 'dotnet'
+    uses: zoro16/ci-steps/.github/workflows/dotnet.yml@v1
+    with:
+      working-directory: ${{ inputs.working-directory }}
+      skip: ${{ inputs.skip }}
+      codeql: ${{ inputs.codeql }}
+
+  terraform:
+    needs: check
+    if: inputs.language == 'terraform'
+    uses: zoro16/ci-steps/.github/workflows/terraform.yml@v1
+    with:
+      working-directory: ${{ inputs.working-directory }}
+      skip: ${{ inputs.skip || 'integration-test' }}  # terraform.yml's default: integration tests usually need cloud credentials
+      codeql: ${{ inputs.codeql }}
+
+  # After the language's stages (chained), so a broken build doesn't also spend an image build.
+  image:
+    needs: [node, go, rust, ruby, dotnet, terraform]
+    if: ${{ !cancelled() && !failure() && inputs.docker }}
+    uses: zoro16/ci-steps/.github/workflows/docker.yml@v1
+    with:
+      image: ci-steps/pull-request  # never pushed: release is off
+      context: ${{ inputs.context }}
+      file: ${{ inputs.file }}
+      structure-test-configs: ${{ inputs.structure-test-configs }}
+      compose-file: ${{ inputs.compose-file }}
+      integration-command: ${{ inputs.integration-command }}
+      codeql: ${{ inputs.codeql }}
+      skip: ${{ inputs.skip }}

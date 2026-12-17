@@ -270,7 +270,7 @@ jobs:
 
 ## 11. Phases
 
-**Phase 1 (done, 2026-12-16):** the actions below, plus `test/auth.sh` and `.github/workflows/self-test.yml` / `release.yml`. Changes from the original plan:
+**Phase 1 (done, 2026-12-16):** the actions below, plus `test/auth.sh` and `.github/workflows/self-test.yml` / `release.yml` (now `self-release.yml`). Changes from the original plan:
 - `auth/vault` calls the HTTP API with curl and jq instead of `hashicorp/vault-action`.
 - `vuln-scan/common` runs Trivy and gitleaks from digest-pinned container images, not marketplace actions (`gitleaks-action` needs a paid license for org repos).
 - zizmor is not wired into CI yet.
@@ -346,6 +346,8 @@ There are no generated per-action READMEs: each `action.yml` description plus th
 - **`deploy.yml`** (one environment: update the manifests, optional apply to EKS, GitHub App or token for the manifests repo) and **`promote.yml`** (production: version, promote, GitHub release). `docker.yml` gained `github-release` (off for CD pushes from main) and `aws-role` / `aws-region` for ECR.
 - **Tested under act:** `deploy/manifests` push, idempotent re-run, a lost push race (outside act), PR mode against a mock of GitHub's pulls API (including the 422 re-run path), path escape refused; `deploy.yml` end to end; promotion against a local registry (digest unchanged, unknown tree fails); `skip` on the Ruby golden workflow.
 - **Not tested:** ECR and EKS (no AWS here; `auth/kubernetes method: eks` and `auth/registry` for ECR are untested against AWS), the GitHub App token step, PR mode against real GitHub, `promote.yml` as a whole (its steps are tested individually).
+
+**Entry points (2026-12-17):** `ci.yml` (pull requests: `language` picks the language workflow, `docker: true` adds the image chain after it), `cd.yml` (main: `docker.yml` push, then `deploy.yml` for dev, then staging) and `release.yml` (production: `promote.yml`, then `deploy.yml` with a manifests pull request). A `uses:` can't be an expression, so `ci.yml` has one conditional job per language. This repo's own release workflow moved to `self-release.yml`. The promotion signature now carries the source tree (`cosign sign -a tree=…`, verified with `-a tree=<HEAD tree>`), so a moved `tree-*` tag can't roll production back to an older signed image; the signer identity defaults to this repository's workflows or ci-steps' `docker.yml`. The conventions check validates job-level calls to these workflows too (inputs and secrets declared, required ones set). `ci.yml` runs end to end under act (`golden-ci`); `cd.yml` and `release.yml` only statically (they need a registry with keyless signing and AWS).
 
 ## 12. Risks and gotchas
 

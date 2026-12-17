@@ -31,9 +31,11 @@ inputs:
     required: false
     default: refs/heads/main
   certificate-identity-regexp:
-    description: Signing workflow identity (the workflow file in the certificate), as a regular expression.
+    description: >-
+      Signing workflow (the workflow file in the certificate), as a regular expression. Empty = this repository's own
+      workflows or zoro16/ci-steps' docker.yml (what cd.yml signs with).
     required: false
-    default: '^https://github\.com/[^/]+/[^/]+/\.github/workflows/[^@]+@.+$'
+    default: ''
 outputs:
   digest:
     description: Digest of the promoted image (sha256:…), unchanged by the promotion.
@@ -65,15 +67,20 @@ runs:
         digest() { docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -r .digest; }
         src=$(digest "$IMAGE:$FROM") \
           || die "no image $IMAGE:$FROM. CD pushes one per source tree: was this content built on main? (A fix made only on the release branch changes the tree and needs its own build.)"
-        # Anyone who can push to the registry can push a tree-* tag: only promote what CD signed.
+        # Anyone who can push to the registry can push a tree-* tag: only promote what CD signed, for this content.
         if [[ $VERIFY == true ]]; then
-          cosign verify "$IMAGE@$src" \
+          [[ -n $IDENTITY ]] || IDENTITY="^https://github\.com/(zoro16/ci-steps/\.github/workflows/docker\.yml|${REPOSITORY//./\\.}/\.github/workflows/[^@]+)@"
+          bind=()
+          # The signature carries the tree it was built from: a tree-* tag moved to another signed image fails here.
+          if tree=$(git rev-parse 'HEAD^{tree}' 2>/dev/null) && [[ $FROM == "tree-$tree" ]]; then bind=(-a "tree=$tree"); fi
+          [[ ${#bind[@]} -gt 0 ]] || echo "::warning::from is set: checking who signed $IMAGE:$FROM, not which content it holds"
+          cosign verify "$IMAGE@$src" "${bind[@]}" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             --certificate-identity-regexp "$IDENTITY" \
             --certificate-github-workflow-repository "$REPOSITORY" \
             --certificate-github-workflow-ref "$SIGNED_REF" >/dev/null \
-            || die "$IMAGE@$src ($FROM) has no valid signature from a $REPOSITORY workflow run on $SIGNED_REF: refusing to promote"
-          echo "signature ok: $REPOSITORY on $SIGNED_REF"
+            || die "$IMAGE@$src ($FROM) has no valid signature from a $REPOSITORY workflow run on $SIGNED_REF${bind:+ for tree $tree}: refusing to promote"
+          echo "signature ok: $REPOSITORY on $SIGNED_REF${bind:+, tree $tree}"
         else
           echo "::warning::verify is false: promoting $IMAGE@$src without checking who built it"
         fi

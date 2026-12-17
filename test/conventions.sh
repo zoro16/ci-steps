@@ -70,5 +70,29 @@ done < <(jq -r '.[] | .file as $f | (.doc.jobs // {}) | to_entries[] | .key as $
   | select(.uses != null) | (try (.uses | capture("^(\\./|zoro16/ci-steps/)(?<p>[^@]+)(@v1)?$").p) catch null) as $p | select($p != null)
   | [$f, $j, $p, ((.with // {}) | keys | join(","))] | join("\u001f")' <<<"$wfjson")
 
-echo "${#files[@]} actions checked, $n violation(s)"
+# Jobs that call this repo's reusable workflows (./.github/workflows/x.yml or zoro16/ci-steps/.github/workflows/x.yml@v1):
+# the workflow exists, every input and secret passed is declared, and every required one is passed.
+calls=0
+while IFS=$'\x1f' read -r wf job path given secrets; do
+  calls=$((calls + 1))
+  w=$(jq -c --arg f "$path" '.[] | select(.file == $f) | .doc.on.workflow_call // empty' <<<"$wfjson")
+  [[ -n $w ]] || { bad "$wf" "job $job: $path is not a reusable workflow in this repo"; continue; }
+  for kind in inputs secrets; do
+    have=$given; [[ $kind == secrets ]] && have=$secrets
+    [[ $have == '*' ]] && continue  # secrets: inherit
+    while IFS= read -r k; do
+      [[ -n $k ]] || continue
+      jq -e --arg k "$k" --arg t "$kind" '(.[$t] // {}) | has($k)' <<<"$w" >/dev/null || bad "$wf" "job $job: $path has no $kind '$k'"
+    done < <(tr ',' '\n' <<<"$have")
+    while IFS= read -r k; do
+      [[ ,$have, == *",$k,"* ]] || bad "$wf" "job $job: $path needs $kind '$k'"
+    done < <(jq -r --arg t "$kind" '(.[$t] // {}) | to_entries[] | select(.value.required == true) | .key' <<<"$w")
+  done
+done < <(jq -r '.[] | .file as $f | (.doc.jobs // {}) | to_entries[] | .key as $j | select(.value.uses != null)
+  | (try (.value.uses | capture("^(\\./|zoro16/ci-steps/)(?<p>\\.github/workflows/[^@]+)(@v1)?$").p) catch null) as $p
+  | select($p != null)
+  | [$f, $j, $p, ((.value.with // {}) | keys | join(",")),
+     (if (.value.secrets | type) == "object" then (.value.secrets | keys | join(",")) else "*" end)] | join("\u001f")' <<<"$wfjson")
+
+echo "${#files[@]} actions and $calls workflow calls checked, $n violation(s)"
 (( n == 0 ))

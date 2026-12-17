@@ -96,7 +96,12 @@ runs:
       shell: bash
       env:
         REF: ${{ inputs.image }}@${{ steps.build.outputs.digest }}
-      run: cosign sign --yes "$REF"
+      run: |
+        source "$GITHUB_ACTION_PATH/../../lib/common.sh"
+        # The source tree goes into the signed payload: release/docker-promote requires it to match what it releases,
+        # so a tree-* tag moved to another (older, also signed) image is refused.
+        a=(); if git rev-parse --git-dir >/dev/null 2>&1; then a=(-a "tree=$(git rev-parse 'HEAD^{tree}')"); fi
+        cosign sign --yes "${a[@]}" "$REF"
     - shell: bash
       env:
         TAGS: ${{ steps.meta.outputs.tags }}

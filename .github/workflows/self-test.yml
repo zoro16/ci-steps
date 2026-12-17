@@ -898,6 +898,21 @@ jobs:
       release: true
       dry-run: true
 
+  # ci.yml (the pull-request entry point): Ruby stages, then the image's, through nested reusable workflows.
+  golden-ci:
+    if: github.actor == 'nektos/act'
+    uses: ./.github/workflows/ci.yml
+    permissions: {contents: write, packages: write, id-token: write, actions: read, security-events: write}
+    with:
+      language: ruby
+      working-directory: test/fixtures/ruby
+      codeql: false
+      docker: true
+      context: test/fixtures/docker
+      structure-test-configs: test/fixtures/docker/container-structure-test.yaml
+      compose-file: test/fixtures/docker/compose.yaml
+      integration-command: curl -fsS http://127.0.0.1:18081/ | grep -q 'ci-steps fixture'
+
   # deploy/manifests against a local manifests repository; mode pr against a mock of GitHub's pulls API.
   deploy-manifests:
     runs-on: ubuntu-latest

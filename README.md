@@ -175,91 +175,70 @@ Release jobs restore no caches, because the stage jobs run dependency code and c
 
 ### CI, CD and release for an app shipped as an image
 
-Typical split: **CI** on every pull request, **CD** on every merge to `main` (build the image once, push it to ECR, deploy dev, then staging), and **release** on every merge to `production` (promote that same image, deploy production). Deploying means changing a Kustomize overlay in a separate manifests repository; the workflow then applies it to EKS itself (`apply: true`) or leaves it to Argo CD / Flux. A Ruby app with a Dockerfile:
+Three entry points, one per trigger. A Ruby app with a Dockerfile and a separate Kustomize manifests repository needs these three files:
 
 ```yaml
-# .github/workflows/ci.yml
+# .github/workflows/pr.yml: every pull request. The language's stages, then the image's (built and scanned, not pushed).
 on: pull_request
 jobs:
-  ruby:
-    uses: zoro16/ci-steps/.github/workflows/ruby.yml@v1
-    permissions: {contents: write, id-token: write, actions: read, security-events: write}  # the most any job asks; stage jobs only get read
-    with:
-      skip: integration-test
-  image:   # the Dockerfile is linted, built, structure-tested and scanned too (no push)
-    uses: zoro16/ci-steps/.github/workflows/docker.yml@v1
+  ci:
+    uses: zoro16/ci-steps/.github/workflows/ci.yml@v1
     permissions: {contents: write, packages: write, id-token: write, actions: read, security-events: write}
     with:
-      image: 123456789012.dkr.ecr.eu-west-1.amazonaws.com/api
+      language: ruby             # node | go | rust | ruby | dotnet | terraform | none
+      docker: true
+      skip: integration-test     # any of lint, unit-test, integration-test, static-analysis, vuln-scan
 ```
 
 ```yaml
-# .github/workflows/cd.yml
+# .github/workflows/main.yml: every merge to main. Image to ECR (signed), then dev, then staging.
 on: {push: {branches: [main]}}
 jobs:
-  image:
-    uses: zoro16/ci-steps/.github/workflows/docker.yml@v1
+  cd:
+    uses: zoro16/ci-steps/.github/workflows/cd.yml@v1
     permissions: {contents: write, packages: write, id-token: write, actions: read, security-events: write}
     with:
       image: 123456789012.dkr.ecr.eu-west-1.amazonaws.com/api
-      release: true            # push: tagged with the version, sha-<commit> and tree-<git tree>
-      github-release: false    # the GitHub release comes with the production release
-      aws-role: arn:aws:iam::123456789012:role/ecr-push
       aws-region: eu-west-1
-  dev:
-    needs: image
-    uses: zoro16/ci-steps/.github/workflows/deploy.yml@v1
-    permissions: {contents: read, id-token: write}
-    with:
-      environment: dev                  # GitHub Environment: reviewers, secrets, the OIDC subject the AWS role trusts
-      image: 123456789012.dkr.ecr.eu-west-1.amazonaws.com/api
-      digest: ${{ needs.image.outputs.digest }}
-      version: ${{ needs.image.outputs.semver }}
+      push-aws-role: arn:aws:iam::123456789012:role/ecr-push
       manifests-repository: my-org/k8s-manifests
-      overlay: apps/api/overlays/dev
-      image-name: api                   # the image name the base Deployment uses
-      app-id: ${{ vars.MANIFESTS_APP_ID }}   # a GitHub App with contents (+ pull requests) write on the manifests repo
-      apply: true                       # false: Argo CD / Flux applies the commit
-      aws-role: arn:aws:iam::123456789012:role/deploy-dev
-      aws-region: eu-west-1
-      cluster: dev
+      image-name: api                       # the image name the base Deployment uses
+      app-id: ${{ vars.MANIFESTS_APP_ID }}  # GitHub App with contents (+ pull requests) write on the manifests repo
+      dev-overlay: apps/api/overlays/dev
+      staging-overlay: apps/api/overlays/staging
+      apply: true                           # false: Argo CD / Flux applies the commits
+      dev-aws-role: arn:aws:iam::123456789012:role/deploy-dev
+      dev-cluster: dev
+      staging-aws-role: arn:aws:iam::123456789012:role/deploy-staging
+      staging-cluster: staging
     secrets:
       app-private-key: ${{ secrets.MANIFESTS_APP_KEY }}   # or manifests-token: a fine-grained token
-  staging:
-    needs: [image, dev]
-    uses: zoro16/ci-steps/.github/workflows/deploy.yml@v1
-    # same as dev, with environment: staging, overlay: apps/api/overlays/staging, its own role and cluster
 ```
 
 ```yaml
-# .github/workflows/release.yml
+# .github/workflows/production.yml: every merge to production. Promote the image staging ran, release, deploy.
 on: {push: {branches: [production]}}
 jobs:
   release:
-    uses: zoro16/ci-steps/.github/workflows/promote.yml@v1
+    uses: zoro16/ci-steps/.github/workflows/release.yml@v1
     permissions: {contents: write, packages: write, id-token: write}
     with:
       image: 123456789012.dkr.ecr.eu-west-1.amazonaws.com/api
-      aws-role: arn:aws:iam::123456789012:role/ecr-promote
       aws-region: eu-west-1
-  production:
-    needs: release
-    uses: zoro16/ci-steps/.github/workflows/deploy.yml@v1
-    permissions: {contents: read, id-token: write}
-    with:
-      environment: production
-      mode: pr                          # a pull request in the manifests repo; apply happens when it's merged
-      digest: ${{ needs.release.outputs.digest }}
-      version: ${{ needs.release.outputs.semver }}
-      overlay: apps/api/overlays/production
-      # image, image-name, manifests-repository, app-id as above
+      promote-aws-role: arn:aws:iam::123456789012:role/ecr-promote
+      manifests-repository: my-org/k8s-manifests
+      image-name: api
+      app-id: ${{ vars.MANIFESTS_APP_ID }}
+      production-overlay: apps/api/overlays/production   # opened as a pull request in the manifests repo
     secrets:
       app-private-key: ${{ secrets.MANIFESTS_APP_KEY }}
 ```
 
+The `permissions` are the most any job inside asks for (GitHub checks that before running); the stage jobs themselves only get `contents: read` (plus `security-events: write` for SARIF), and secrets only reach the jobs that push, deploy or release. Each deploy runs in a GitHub Environment (`dev`, `staging`, `production`; renamable with `*-environment`): add required reviewers there to gate staging or production, and trust that environment in each AWS role. `ci.yml`, `cd.yml` and `release.yml` are built from `<language>.yml`, `docker.yml`, `deploy.yml` and `promote.yml`, which you can also call yourself for a different shape.
+
 How the pieces fit:
 - **Overlays pin the digest.** `deploy/manifests` sets `images: [{name: api, newName: <ECR repo>, newTag: <version>, digest: sha256:…}]` in the overlay's `kustomization.yaml`; kustomize then runs `<repo>@<digest>`, so a moved tag can't change what runs. Dev and staging are pushed to the manifests repo (retrying if another deploy pushed first); production is a pull request.
-- **Production runs the image staging ran.** CD tags every image `tree-<git tree hash>`. On `production`, `promote.yml` looks up the image for its own source tree and adds the release tags (`1.4.0`, `1.4`, `1`, `latest`) to that digest without rebuilding. Merge commits, squash merges and fast-forwards all keep the tree of `main`; a fix committed only on `production` doesn't, and the release fails rather than ship an image nobody tested (build it on `main` first). Before tagging, it checks the image's cosign signature: it must come from a workflow run of this repository on `main` (CD signs by default), so someone who can only push to the registry can't plant a `tree-*` image.
+- **Production runs the image staging ran.** CD tags every image `tree-<git tree hash>`. On `production`, `promote.yml` looks up the image for its own source tree and adds the release tags (`1.4.0`, `1.4`, `1`, `latest`) to that digest without rebuilding. Merge commits, squash merges and fast-forwards all keep the tree of `main`; a fix committed only on `production` doesn't, and the release fails rather than ship an image nobody tested (build it on `main` first). Before tagging, it checks the image's cosign signature: it must come from a workflow run of this repository on `main` (CD signs by default) and name this same source tree, so someone who can only push to the registry can neither plant a `tree-*` image nor point the tag at an older signed one.
 - **Versions** come from GitVersion on each branch. Give the production branch a stable label in your `GitVersion.yml` (`branches: {production: {regex: ^production$, label: '', is-release-branch: true}}`), or releases are tagged as pre-releases.
 - **Apply from the workflow** (`apply: true`) assumes the environment's AWS role, writes a kubeconfig for the EKS cluster and `kubectl apply`s the overlay (server-side), waiting for rollouts. It isn't available with `mode: pr`; there Argo CD / Flux applies on merge, or a workflow in the manifests repository runs `auth/aws` → `auth/kubernetes` (`method: eks`) → `deploy/kubernetes` on push.
 
@@ -322,4 +301,4 @@ CI (`.github/workflows/self-test.yml`) runs:
 - every golden-path workflow end to end, with the release job as a dry run (Docker: stage jobs only, since its release is covered above). The subdirectory secret-history scan must find a leak that was committed and later deleted;
 - on GitHub only, CodeQL for node, go, ruby, rust and csharp.
 
-`release.yml` (manual) releases this repo with its own actions and moves the major tag.
+`self-release.yml` (manual) releases this repo with its own actions and moves the major tag.
