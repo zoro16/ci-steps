@@ -78,11 +78,13 @@ jobs:
       # A secret committed in a subdirectory's history (and since deleted) must be found when scanning that subdirectory.
       - name: make a repo with a secret in a subdirectory's history
         run: |
-          r=.ci-steps-fixtures/history && mkdir -p "$r/app" && git -C "$r" init -q
+          r=.ci-steps-fixtures/history && mkdir -p "$r/app" && g() { git -C "$r" -c user.name=t -c user.email=t@example.test "$@"; }
+          g init -q -b main && echo ok >"$r/app/README" && g add -A && g commit -qm init
+          # Added and removed on a side branch, then merged: only --full-history/--all sees it through the path filter.
+          g checkout -qb side
           echo "aws_access_key_id = AKIA$(tr -dc 'A-Z2-7' </dev/urandom | head -c 16)" >"$r/app/config.ini"
-          git -C "$r" add -A && git -C "$r" -c user.name=t -c user.email=t@example.test commit -qm leak
-          git -C "$r" rm -q app/config.ini && echo ok >"$r/app/README" && git -C "$r" add -A
-          git -C "$r" -c user.name=t -c user.email=t@example.test commit -qm cleanup
+          g add -A && g commit -qm leak && g rm -q app/config.ini && g commit -qm cleanup
+          g checkout -q main && g merge -q --no-ff -m merge side
       - id: subhistory
         continue-on-error: true
         uses: ./vuln-scan/common
@@ -793,9 +795,12 @@ jobs:
       - if: always()
         run: docker rm -f ci-steps-ldap ci-steps-kdc ci-steps-keycloak >/dev/null 2>&1 || true
 
-  # Golden-path reusable workflows, end to end (release jobs as dry runs). Locally, test/act.sh maps
-  # your-org/ci-steps@v1 to this checkout; on GitHub they call the published v1.
+  # Golden-path reusable workflows, end to end (release jobs as dry runs). They call this repo as
+  # your-org/ci-steps@v1, which test/act.sh maps to this checkout. On GitHub that name would resolve to whoever owns
+  # github.com/your-org, with this job's write token: so they run under act only until the references are renamed to
+  # this repository (see README, Golden-path workflows).
   golden-node:
+    if: github.actor == 'nektos/act'
     uses: ./.github/workflows/node.yml
     permissions: {contents: write, id-token: write, actions: read, security-events: write}
     with:
@@ -805,6 +810,7 @@ jobs:
       dry-run: true
 
   golden-go:
+    if: github.actor == 'nektos/act'
     uses: ./.github/workflows/go.yml
     permissions: {contents: write, id-token: write, actions: read, security-events: write}
     with:
@@ -814,6 +820,7 @@ jobs:
       dry-run: true
 
   golden-rust:
+    if: github.actor == 'nektos/act'
     uses: ./.github/workflows/rust.yml
     permissions: {contents: write, id-token: write, actions: read, security-events: write}
     with:
@@ -823,6 +830,7 @@ jobs:
       dry-run: true
 
   golden-ruby:
+    if: github.actor == 'nektos/act'
     uses: ./.github/workflows/ruby.yml
     permissions: {contents: write, id-token: write, actions: read, security-events: write}
     with:
@@ -832,6 +840,7 @@ jobs:
       dry-run: true
 
   golden-dotnet:
+    if: github.actor == 'nektos/act'
     uses: ./.github/workflows/dotnet.yml
     permissions: {contents: write, id-token: write, actions: read, security-events: write}
     with:
@@ -841,6 +850,7 @@ jobs:
       dry-run: true
 
   golden-terraform:
+    if: github.actor == 'nektos/act'
     uses: ./.github/workflows/terraform.yml
     permissions: {contents: write, actions: read, security-events: write}
     with:
@@ -852,6 +862,7 @@ jobs:
 
   # Release (push, sign) is covered by the docker job against a local registry; here only the ci job runs.
   golden-docker:
+    if: github.actor == 'nektos/act'
     uses: ./.github/workflows/docker.yml
     permissions: {contents: write, packages: write, id-token: write, actions: read, security-events: write}
     with:

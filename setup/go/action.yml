@@ -9,6 +9,10 @@ inputs:
     description: Directory containing go.mod.
     required: false
     default: .
+  cache:
+    description: Restore and save the module and build cache. Release jobs should pass 'false' (cache poisoning).
+    required: false
+    default: 'true'
 outputs:
   go-version:
     description: Installed Go version.
@@ -21,6 +25,7 @@ runs:
       with:
         go-version: ${{ inputs.go-version }}
         go-version-file: ${{ inputs.go-version == '' && format('{0}/go.mod', inputs.working-directory) || '' }}
+        cache: ${{ inputs.cache }}
         cache-dependency-path: ${{ inputs.working-directory }}/go.*  # go.sum is absent when there are no dependencies
     - shell: bash
       working-directory: ${{ inputs.working-directory }}

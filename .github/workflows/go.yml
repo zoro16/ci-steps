@@ -100,6 +100,7 @@ jobs:
         uses: your-org/ci-steps/setup/go@v1
         with:
           working-directory: ${{ inputs.working-directory }}
+          cache: 'false'  # the ci job runs dependency code and can write the cache; never build a release from it
       - name: tag locally (GoReleaser reads the version from it)
         if: inputs.goreleaser
         env:

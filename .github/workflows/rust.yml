@@ -108,7 +108,7 @@ jobs:
       - uses: your-org/ci-steps/setup/rust@v1
         with:
           working-directory: ${{ inputs.working-directory }}
-          cache: 'false'
+          cache: 'false'  # the ci job runs build scripts and can write the cache
       - uses: your-org/ci-steps/release/crate@v1
         with:
           version: ${{ needs.ci.outputs.semver }}

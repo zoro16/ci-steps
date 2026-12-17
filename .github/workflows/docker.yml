@@ -158,6 +158,7 @@ jobs:
           file: ${{ inputs.file }}
           platforms: ${{ inputs.platforms }}
           sign: ${{ inputs.sign }}
+          cache: ''  # the ci job's build could have written the GHA layer cache; release builds clean
       - uses: your-org/ci-steps/release/github@v1
         with:
           version: ${{ needs.ci.outputs.semver }}

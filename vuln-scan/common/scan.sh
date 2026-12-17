@@ -27,7 +27,7 @@ run -v "$cache:/cache" "$TRIVY_IMAGE" "${trivy_args[@]}" --format table --exit-c
 echo "::endgroup::"
 
 echo "::group::gitleaks ($([[ $HISTORY == true ]] && echo 'git history' || echo 'working tree'))"
-gl=(--redact --no-banner --exit-code 1 --report-format sarif --report-path -)
+gl=(--redact --no-banner --no-color --exit-code 1 --report-format sarif --report-path -)
 if [[ $HISTORY == true ]]; then
   # History lives at the repo root: mount that (a subdirectory alone is not a git repo, and gitleaks would then scan
   # zero commits and report no leaks) and limit the log to the subdirectory.
@@ -35,13 +35,20 @@ if [[ $HISTORY == true ]]; then
   [[ $(git -C "$top" rev-parse --is-shallow-repository) == true ]] \
     && echo "::warning::shallow clone: gitleaks only sees fetched commits; use fetch-depth 0 for full history"
   rel=$(realpath --relative-to="$top" "$src")
-  [[ $rel == . ]] || gl+=(--log-opts "-- $rel")
+  # --log-opts replaces gitleaks' defaults, so keep them (--full-history --all): every branch, no merge simplification.
+  if [[ $rel != . ]]; then
+    [[ $rel != *[[:space:]]* ]] || die "history scan: path '$rel' contains whitespace, which --log-opts can't express; set history: false or scan the repo root"
+    gl+=(--log-opts "--full-history --all -- $rel")
+  fi
   docker run --rm --user "$(id -u):$(id -g)" -v "$top:$top:ro" -w "$top" \
     -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0="$top" \
-    "$GITLEAKS_IMAGE" git . "${gl[@]}" >"$out/gitleaks.sarif" || rc=1
+    "$GITLEAKS_IMAGE" git . "${gl[@]}" >"$out/gitleaks.sarif" 2>"$out/gitleaks.log" || rc=1
 else
-  run "$GITLEAKS_IMAGE" dir . "${gl[@]}" >"$out/gitleaks.sarif" || rc=1
+  run "$GITLEAKS_IMAGE" dir . "${gl[@]}" >"$out/gitleaks.sarif" 2>"$out/gitleaks.log" || rc=1
 fi
+cat "$out/gitleaks.log" >&2
+# gitleaks logs an error and still exits 0 ("no leaks found") when it can't read the input, e.g. a failing git log.
+if grep -q ' ERR ' "$out/gitleaks.log"; then echo "::error::gitleaks could not scan everything (see ERR above)"; rc=1; fi
 # One annotation per finding (secret values are redacted).
 jq -r '.runs[].results[] | .locations[0].physicalLocation as $l
   | "::error file=\($l.artifactLocation.uri),line=\($l.region.startLine)::gitleaks \(.ruleId) in \($l.artifactLocation.uri):\($l.region.startLine)"' \

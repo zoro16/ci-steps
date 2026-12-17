@@ -332,6 +332,11 @@ There are no generated per-action READMEs: each `action.yml` description plus th
 - **Artifact actions are pinned to upload v4.6.2 / download v4.3.0, not v7/v8,** because act 0.2.99's artifact server rejects the newer protocol (`unknown field "mime_type"`). GitHub still supports v4. Bump them when act catches up.
 - **`test/act.sh` serves `your-org/ci-steps@v1`** from a throwaway v1-tagged snapshot of the working tree through act's offline action cache. `--local-repository` makes act clone every action in memory, and codeql-action alone exhausted RAM. After each job it restores the fixture files the job rewrote.
 - **The conventions check now covers workflows too:** calls to this repo's actions must name an existing action, pass only declared inputs and set every required one. It caught a misplaced `dry-run` input on its first run.
+- **Security review fixes, after the phase 5 commit:**
+  - The self-test's golden jobs run under act only. On GitHub, `your-org/ci-steps` would resolve to whoever owns that name, with a write token.
+  - Release jobs no longer restore caches the ci job could have written: Go module/build cache, Rust cache, Docker GHA layer cache.
+  - The subdirectory history scan keeps gitleaks' `--full-history --all`. Without them, a secret added and removed on a merged side branch was missed; proven by the regression test failing with the old options.
+  - `vuln-scan/common` now fails when gitleaks logs `ERR`, because gitleaks exits 0 with "no leaks found" when its `git log` fails.
 - **Not covered:** the `docker` workflow's release job locally (the same steps are tested in the `docker` job), GoReleaser through the `go` workflow (`git tag` would touch the local repo under act; GoReleaser snapshots are tested in the `go` job), and `environment:` with an empty name. Whether GitHub accepts an empty environment needs the first GitHub run.
 
 ## 12. Risks and gotchas
