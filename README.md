@@ -166,6 +166,7 @@ Use the server's `ldap` auth method (`method: ldap`, `username`, `password`). Or
 - Secrets go to env vars only. Composite actions can't declare dynamic outputs, and outputs that contain secrets don't cross jobs.
 - `auth/vault` reads each path once, so a dynamic engine (database, ldap, aws) gives a matching username/password pair.
 - Set `CI_STEPS_CACHE` to a persistent directory (for example on self-hosted runners) to keep the Trivy DB, tool binaries, rustup and apt downloads between runs. Unset, they go to `RUNNER_TEMP` (rustup: its usual home).
+- **Release actions share the job with the build.** `npm publish`, `cargo publish`, `gem build` and `dotnet pack` run project code (lifecycle scripts, `build.rs`, proc-macros, MSBuild targets) in the same job that holds the publish credential or `id-token: write`. `release/crate` hides the token and the runner vars from its build, but nothing in one job is isolated from the rest of it. When build-time dependencies aren't trusted, build and test in a job with no `id-token: write` and no secrets, then publish from a separate job with no build step.
 - Release actions rewrite the version in the checkout (`package.json`, `Cargo.toml`, `version.rb`) and don't commit it: the tag is the source of truth.
 - Env names like `PATH`, `LD_*`, `GITHUB_*` and `NODE_OPTIONS` are refused.
 
