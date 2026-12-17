@@ -1,6 +1,6 @@
 name: docker
-# Golden path for a container image. Lint, build once, test and scan that image in a job with no secrets; the release
-# job logs in, builds from the shared layer cache, pushes with SBOM and provenance and signs with cosign. Dockerfile
+# Golden path for a container image. Lint, build once, test and scan that image in stage jobs with no secrets; the release
+# job logs in, rebuilds without the shared cache, pushes with SBOM and provenance and signs with cosign. Dockerfile
 # RUN steps execute in BuildKit, not on the runner, so they don't see the release job's credentials.
 #   jobs:
 #     image:
@@ -65,18 +65,23 @@ on:
     outputs:
       semver:
         description: Version built (and released).
-        value: ${{ jobs.ci.outputs.semver }}
+        value: ${{ jobs.version.outputs.semver }}
+      tag:
+        description: Tag of the GitHub release (set on dry runs too).
+        value: ${{ jobs.release.outputs.tag }}
       digest:
         description: Digest of the released image.
         value: ${{ jobs.release.outputs.digest }}
 
+# Each stage is its own job, chained with needs: version -> lint -> build -> unit-test -> integration-test -> static-analysis -> vuln-scan -> release.
+# Every job after version runs on !cancelled() && !failure(): the default (success()) would skip the whole rest of
+# the chain once any stage is skipped by an input, while failure() is true after any failure upstream.
+# No stage job gets a secret or an OIDC token.
 jobs:
-  ci:
+  version:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: read
-      security-events: write
     outputs:
       semver: ${{ steps.v.outputs.semver }}
     steps:
@@ -86,7 +91,17 @@ jobs:
           persist-credentials: false
       - id: v
         uses: zoro16/ci-steps/version@v1
-      - uses: zoro16/ci-steps/setup/docker@v1
+
+  lint:
+    needs: version
+    if: ${{ !cancelled() && !failure() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - id: dockerfile
         env:
           CONTEXT: ${{ inputs.context }}
@@ -95,29 +110,114 @@ jobs:
       - uses: zoro16/ci-steps/lint/docker@v1
         with:
           dockerfiles: ${{ steps.dockerfile.outputs.path }}
+
+  build:
+    needs: lint
+    if: ${{ !cancelled() && !failure() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      image: ${{ steps.build.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: zoro16/ci-steps/setup/docker@v1
       - id: build
         uses: zoro16/ci-steps/build/docker@v1
         with:
           context: ${{ inputs.context }}
           file: ${{ inputs.file }}
           image: ci-steps/candidate:${{ github.run_id }}
-      - if: inputs.structure-test-configs != ''
-        uses: zoro16/ci-steps/unit-test/docker@v1
+      - name: save the image for the next stages (so they all test this exact image)
+        env:
+          IMAGE: ${{ steps.build.outputs.image }}
+        run: mkdir -p "$RUNNER_TEMP/image" && docker save -o "$RUNNER_TEMP/image/image.tar" "$IMAGE"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          image: ${{ steps.build.outputs.image }}
+          name: docker-image
+          path: ${{ runner.temp }}/image/image.tar
+          retention-days: 1
+          if-no-files-found: error
+
+  unit-test:
+    needs: build
+    if: ${{ !cancelled() && !failure() && inputs.structure-test-configs != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: docker-image
+          path: ${{ runner.temp }}/image
+      - run: docker load -i "$RUNNER_TEMP/image/image.tar"
+      - uses: zoro16/ci-steps/unit-test/docker@v1
+        with:
+          image: ${{ needs.build.outputs.image }}
           configs: ${{ inputs.structure-test-configs }}
-      - if: inputs.compose-file != ''
-        uses: zoro16/ci-steps/integration-test/docker@v1
+
+  integration-test:
+    needs: [build, unit-test]
+    if: ${{ !cancelled() && !failure() && inputs.compose-file != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          image: ${{ steps.build.outputs.image }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: docker-image
+          path: ${{ runner.temp }}/image
+      - run: docker load -i "$RUNNER_TEMP/image/image.tar"
+      - uses: zoro16/ci-steps/integration-test/docker@v1
+        with:
+          image: ${{ needs.build.outputs.image }}
           compose-file: ${{ inputs.compose-file }}
           command: ${{ inputs.integration-command }}
+
+  static-analysis:
+    needs: [build, integration-test]
+    if: ${{ !cancelled() && !failure() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: docker-image
+          path: ${{ runner.temp }}/image
+      - run: docker load -i "$RUNNER_TEMP/image/image.tar"
       - uses: zoro16/ci-steps/static-analysis/docker@v1
         with:
-          image: ${{ steps.build.outputs.image }}
+          image: ${{ needs.build.outputs.image }}
+
+  vuln-scan:
+    needs: [build, static-analysis]
+    if: ${{ !cancelled() && !failure() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: docker-image
+          path: ${{ runner.temp }}/image
+      - run: docker load -i "$RUNNER_TEMP/image/image.tar"
       - uses: zoro16/ci-steps/vuln-scan/docker@v1
         with:
-          image: ${{ steps.build.outputs.image }}
+          image: ${{ needs.build.outputs.image }}
           upload-sarif: ${{ inputs.codeql }}
       - uses: zoro16/ci-steps/vuln-scan/common@v1
         with:
@@ -125,8 +225,8 @@ jobs:
           upload-sarif: ${{ inputs.codeql }}
 
   release:
-    needs: ci
-    if: inputs.release
+    needs: [version, vuln-scan]
+    if: ${{ !cancelled() && !failure() && inputs.release }}
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment }}
     permissions:
@@ -134,6 +234,7 @@ jobs:
       packages: write
       id-token: write
     outputs:
+      tag: ${{ steps.gh.outputs.tag }}
       digest: ${{ steps.push.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -153,14 +254,15 @@ jobs:
         uses: zoro16/ci-steps/release/docker@v1
         with:
           image: ${{ inputs.image }}
-          version: ${{ needs.ci.outputs.semver }}
+          version: ${{ needs.version.outputs.semver }}
           context: ${{ inputs.context }}
           file: ${{ inputs.file }}
           platforms: ${{ inputs.platforms }}
           sign: ${{ inputs.sign }}
           cache: ''  # the ci job's build could have written the GHA layer cache; release builds clean
-      - uses: zoro16/ci-steps/release/github@v1
+      - id: gh
+        uses: zoro16/ci-steps/release/github@v1
         with:
-          version: ${{ needs.ci.outputs.semver }}
+          version: ${{ needs.version.outputs.semver }}
       - uses: zoro16/ci-steps/auth/cleanup@v1
         if: always()

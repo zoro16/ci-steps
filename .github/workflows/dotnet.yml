@@ -1,5 +1,5 @@
 name: dotnet
-# Golden path for NuGet packages. Build, test and dotnet pack in a job with no secrets and no OIDC token; push the
+# Golden path for NuGet packages. Build, test and dotnet pack in stage jobs with no secrets and no OIDC token; push the
 # .nupkg files from a job that has no checkout and runs no project code.
 #   jobs:
 #     dotnet:
@@ -48,15 +48,20 @@ on:
     outputs:
       semver:
         description: Version built (and released).
-        value: ${{ jobs.ci.outputs.semver }}
+        value: ${{ jobs.version.outputs.semver }}
+      tag:
+        description: Tag of the GitHub release (set on dry runs too).
+        value: ${{ jobs.release.outputs.tag }}
 
+# Each stage is its own job, chained with needs: version -> lint -> unit-test -> integration-test -> static-analysis -> vuln-scan -> package -> release.
+# Every job after version runs on !cancelled() && !failure(): the default (success()) would skip the whole rest of
+# the chain once any stage is skipped by an input, while failure() is true after any failure upstream.
+# No stage job gets a secret or an OIDC token.
 jobs:
-  ci:
+  version:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: read
-      security-events: write
     outputs:
       semver: ${{ steps.v.outputs.semver }}
     steps:
@@ -66,23 +71,89 @@ jobs:
           persist-credentials: false
       - id: v
         uses: zoro16/ci-steps/version@v1
+
+  lint:
+    needs: version
+    if: ${{ !cancelled() && !failure() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: zoro16/ci-steps/setup/dotnet@v1
         with:
           working-directory: ${{ inputs.working-directory }}
       - uses: zoro16/ci-steps/lint/dotnet@v1
         with:
           working-directory: ${{ inputs.working-directory }}
+
+  unit-test:
+    needs: lint
+    if: ${{ !cancelled() && !failure() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: zoro16/ci-steps/setup/dotnet@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
       - uses: zoro16/ci-steps/unit-test/dotnet@v1
         with:
           working-directory: ${{ inputs.working-directory }}
-      - if: inputs.integration-test
-        uses: zoro16/ci-steps/integration-test/dotnet@v1
+
+  integration-test:
+    needs: unit-test
+    if: ${{ !cancelled() && !failure() && inputs.integration-test }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: zoro16/ci-steps/setup/dotnet@v1
         with:
           working-directory: ${{ inputs.working-directory }}
-      - if: inputs.codeql
-        uses: zoro16/ci-steps/static-analysis/codeql@v1
+      - uses: zoro16/ci-steps/integration-test/dotnet@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+
+  static-analysis:
+    needs: integration-test
+    if: ${{ !cancelled() && !failure() && inputs.codeql }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: zoro16/ci-steps/static-analysis/codeql@v1
         with:
           language: csharp
+          working-directory: ${{ inputs.working-directory }}
+
+  vuln-scan:
+    needs: static-analysis
+    if: ${{ !cancelled() && !failure() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: zoro16/ci-steps/setup/dotnet@v1
+        with:
           working-directory: ${{ inputs.working-directory }}
       - uses: zoro16/ci-steps/vuln-scan/dotnet@v1
         with:
@@ -91,28 +162,42 @@ jobs:
         with:
           working-directory: ${{ inputs.working-directory }}
           upload-sarif: ${{ inputs.codeql }}
+
+  package:
+    needs: [version, vuln-scan]
+    if: ${{ !cancelled() && !failure() && inputs.release }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: zoro16/ci-steps/setup/dotnet@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
       - name: dotnet pack at the release version
-        if: inputs.release
         uses: zoro16/ci-steps/release/nuget@v1
         with:
-          version: ${{ steps.v.outputs.semver }}
+          version: ${{ needs.version.outputs.semver }}
           working-directory: ${{ inputs.working-directory }}
           dry-run: 'true'
-      - if: inputs.release
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nupkg
           path: ${{ runner.temp }}/nupkg/*.nupkg
           if-no-files-found: error
 
   release:
-    needs: ci
-    if: inputs.release
+    needs: [version, package]
+    if: ${{ !cancelled() && !failure() && inputs.release }}
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment }}
     permissions:
       contents: write
       id-token: write
+    outputs:
+      tag: ${{ steps.gh.outputs.tag }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -123,13 +208,14 @@ jobs:
           dotnet-version: 10.0.x
       - uses: zoro16/ci-steps/release/nuget@v1
         with:
-          version: ${{ needs.ci.outputs.semver }}
+          version: ${{ needs.version.outputs.semver }}
           package-dir: ${{ runner.temp }}/nupkg
           api-key: ${{ secrets.nuget-api-key }}
           user: ${{ inputs.nuget-user }}
           source: ${{ inputs.nuget-source }}
           dry-run: ${{ inputs.dry-run }}
-      - uses: zoro16/ci-steps/release/github@v1
+      - id: gh
+        uses: zoro16/ci-steps/release/github@v1
         with:
-          version: ${{ needs.ci.outputs.semver }}
+          version: ${{ needs.version.outputs.semver }}
           dry-run: ${{ inputs.dry-run }}

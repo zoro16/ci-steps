@@ -1,5 +1,5 @@
 name: go
-# Golden path for a Go module. Test and scan in a job with no secrets; release as a tag plus GitHub release, or as
+# Golden path for a Go module. Test and scan in stage jobs with no secrets; release as a tag plus GitHub release, or as
 # GoReleaser binaries. GoReleaser compiles inside the release job, so with it that job does run build code.
 #   jobs:
 #     go:
@@ -40,15 +40,20 @@ on:
     outputs:
       semver:
         description: Version built (and released).
-        value: ${{ jobs.ci.outputs.semver }}
+        value: ${{ jobs.version.outputs.semver }}
+      tag:
+        description: Tag of the GitHub release (empty with goreleaser, which creates its own; set on dry runs too).
+        value: ${{ jobs.release.outputs.tag }}
 
+# Each stage is its own job, chained with needs: version -> lint -> unit-test -> integration-test -> static-analysis -> vuln-scan -> release.
+# Every job after version runs on !cancelled() && !failure(): the default (success()) would skip the whole rest of
+# the chain once any stage is skipped by an input, while failure() is true after any failure upstream.
+# No stage job gets a secret or an OIDC token.
 jobs:
-  ci:
+  version:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: read
-      security-events: write
     outputs:
       semver: ${{ steps.v.outputs.semver }}
     steps:
@@ -58,23 +63,93 @@ jobs:
           persist-credentials: false
       - id: v
         uses: zoro16/ci-steps/version@v1
+
+  lint:
+    needs: version
+    if: ${{ !cancelled() && !failure() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: zoro16/ci-steps/setup/go@v1
         with:
           working-directory: ${{ inputs.working-directory }}
       - uses: zoro16/ci-steps/lint/go@v1
         with:
           working-directory: ${{ inputs.working-directory }}
+
+  unit-test:
+    needs: lint
+    if: ${{ !cancelled() && !failure() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: zoro16/ci-steps/setup/go@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
       - uses: zoro16/ci-steps/unit-test/go@v1
         with:
           working-directory: ${{ inputs.working-directory }}
-      - if: inputs.integration-test
-        uses: zoro16/ci-steps/integration-test/go@v1
+
+  integration-test:
+    needs: unit-test
+    if: ${{ !cancelled() && !failure() && inputs.integration-test }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: zoro16/ci-steps/setup/go@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+      - uses: zoro16/ci-steps/integration-test/go@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+
+  static-analysis:
+    needs: integration-test
+    if: ${{ !cancelled() && !failure() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: zoro16/ci-steps/setup/go@v1
         with:
           working-directory: ${{ inputs.working-directory }}
       - uses: zoro16/ci-steps/static-analysis/go@v1
         with:
           working-directory: ${{ inputs.working-directory }}
           codeql: ${{ inputs.codeql }}
+
+  vuln-scan:
+    needs: static-analysis
+    if: ${{ !cancelled() && !failure() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: zoro16/ci-steps/setup/go@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
       - uses: zoro16/ci-steps/vuln-scan/go@v1
         with:
           working-directory: ${{ inputs.working-directory }}
@@ -84,12 +159,14 @@ jobs:
           upload-sarif: ${{ inputs.codeql }}
 
   release:
-    needs: ci
-    if: inputs.release
+    needs: [version, vuln-scan]
+    if: ${{ !cancelled() && !failure() && inputs.release }}
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment }}
     permissions:
       contents: write
+    outputs:
+      tag: ${{ steps.gh.outputs.tag }}
     steps:
       - if: inputs.goreleaser
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -104,15 +181,16 @@ jobs:
       - name: tag locally (GoReleaser reads the version from it)
         if: inputs.goreleaser
         env:
-          VERSION: ${{ needs.ci.outputs.semver }}
+          VERSION: ${{ needs.version.outputs.semver }}
         run: git tag -f "v$VERSION"
       - if: inputs.goreleaser
         uses: zoro16/ci-steps/release/goreleaser@v1
         with:
           working-directory: ${{ inputs.working-directory }}
           snapshot: ${{ inputs.dry-run }}
-      - if: ${{ !inputs.goreleaser }}
+      - id: gh
+        if: ${{ !inputs.goreleaser }}
         uses: zoro16/ci-steps/release/github@v1
         with:
-          version: ${{ needs.ci.outputs.semver }}
+          version: ${{ needs.version.outputs.semver }}
           dry-run: ${{ inputs.dry-run }}

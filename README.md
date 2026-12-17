@@ -158,9 +158,16 @@ jobs:
       npm-token: ${{ secrets.NPM_TOKEN }}   # omit for trusted publishing
 ```
 
-Each workflow has two jobs:
-- **`ci`** (`contents: read`, plus `security-events: write` for SARIF): checkout, `version`, setup, lint, unit and integration tests, static analysis, vuln scans, then it builds the release artifact (npm tarball, `.gem`, `.nupkg`, verified crate). No secrets and no OIDC token, so dependencies and build scripts can't reach publish credentials.
-- **`release`** (only with `release: true`, `contents: write` + `id-token: write`, optional `environment`): publishes the artifact the `ci` job built, without installing or building anything, then creates the tag and GitHub release. Exceptions: GoReleaser and Docker build inside the release job (Dockerfile `RUN` steps execute in BuildKit, not on the runner).
+Each stage is its own job, chained with `needs:` so stages run in order and the first failure stops the rest:
+
+```
+version → lint → unit-test → integration-test → static-analysis → vuln-scan → package → release
+```
+
+- **Stage jobs** (`contents: read`; `security-events: write` only for the static-analysis and vuln-scan stages, which upload SARIF): each checks out, runs setup and its stage. They get no secrets and no OIDC token, so dependencies and build scripts can't reach publish credentials. A stage turned off by an input (`integration-test: false`, `codeql: false`) shows as skipped and the chain carries on. Per language: `package` builds the release artifact (npm tarball, `.gem`, `.nupkg`, verified crate) and only runs with `release: true`; Go and Terraform have no `package` stage, Terraform has no `static-analysis` stage, and Docker adds `build` after `lint`, which saves the image as an artifact so every later stage tests that exact image.
+- **`release`** (only with `release: true`, `contents: write` + `id-token: write`, optional `environment`): publishes the artifact the `package` stage built, without installing or building anything, then creates the tag and GitHub release. Exceptions: GoReleaser and Docker build inside the release job (Dockerfile `RUN` steps execute in BuildKit, not on the runner).
+
+Trade-off: every stage job checks out and runs setup again (dependency installs come from cache), so a run uses more runner minutes than one job would.
 
 Release jobs restore no caches, because the ci job runs dependency code and could have poisoned them. `dry-run: true` runs the release job without publishing. A different order, extra services or cloud auth for integration tests means using the actions directly. The workflows reference this repo as `zoro16/ci-steps@v1` (a reusable workflow can't address its own repo any other way). A fork must replace that name everywhere, or its workflows keep running this repo's actions: `grep -rl zoro16/ci-steps . | xargs sed -i 's#zoro16/ci-steps#acme/ci-steps#g'`.
 
@@ -220,7 +227,7 @@ CI (`.github/workflows/self-test.yml`) runs:
 - GitVersion, and vuln-scan against generated bad fixtures (the gates must fail);
 - `release/github` against a stub `gh`;
 - the full stage set for every language on a fixture project. Publishing runs as a dry run, except NuGet (a real push to a folder feed) and Docker (a real push to a throwaway registry, then a digest check on every tag);
-- every golden-path workflow end to end, with the release job as a dry run (Docker: `ci` job only, since its release is covered above). The subdirectory secret-history scan must find a leak that was committed and later deleted;
+- every golden-path workflow end to end, with the release job as a dry run (Docker: stage jobs only, since its release is covered above). The subdirectory secret-history scan must find a leak that was committed and later deleted;
 - on GitHub only, CodeQL for node, go, ruby, rust and csharp.
 
 `release.yml` (manual) releases this repo with its own actions and moves the major tag.

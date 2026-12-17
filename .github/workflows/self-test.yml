@@ -859,7 +859,22 @@ jobs:
       release: true
       dry-run: true
 
-  # Release (push, sign) is covered by the docker job against a local registry; here only the ci job runs.
+  # Every chain must reach its release job: a skipped stage (codeql: false here) must not skip the rest.
+  golden-chain:
+    if: github.actor == 'nektos/act'
+    needs: [golden-node, golden-go, golden-rust, golden-ruby, golden-dotnet, golden-terraform]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          TAGS: >-
+            node=${{ needs.golden-node.outputs.tag }} go=${{ needs.golden-go.outputs.tag }}
+            rust=${{ needs.golden-rust.outputs.tag }} ruby=${{ needs.golden-ruby.outputs.tag }}
+            dotnet=${{ needs.golden-dotnet.outputs.tag }} terraform=${{ needs.golden-terraform.outputs.tag }}
+        run: |
+          echo "$TAGS"
+          for t in $TAGS; do [[ $t == *=v[0-9]* ]] || { echo "::error::${t%%=*}: release job did not run"; exit 1; }; done
+
+  # Release (push, sign) is covered by the docker job against a local registry; here only the stage jobs run.
   golden-docker:
     if: github.actor == 'nektos/act'
     uses: ./.github/workflows/docker.yml
