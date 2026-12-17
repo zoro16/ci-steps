@@ -29,7 +29,7 @@ if [[ -n $src ]]; then
   done
 fi
 
-# The golden-path workflows call this repo's actions as your-org/ci-steps/<path>@v1. act's --local-repository would
+# The golden-path workflows call this repo's actions as zoro16/ci-steps/<path>@v1. act's --local-repository would
 # switch it to in-memory clones of every action (codeql-action alone exhausts RAM), so instead: snapshot the working
 # tree into a throwaway git repo tagged v1, and point act's offline cache entry for each such action at it.
 self=$cache/self-snapshot
@@ -40,8 +40,26 @@ done < <(git ls-files -z --cached --others --exclude-standard)
 git -C "$self" init -q && git -C "$self" add -A
 git -C "$self" -c user.name=act -c user.email=act@localhost commit -qm snapshot && git -C "$self" tag v1
 while IFS= read -r path; do
-  ln -sfn "$self" "$actions/your-org-ci-steps-${path//\//-}@v1"
-done < <(grep -rhoE 'your-org/ci-steps/[a-z/-]+@v1' .github/workflows | sed -E 's#your-org/ci-steps/(.*)@v1#\1#' | sort -u)
+  ln -sfn "$self" "$actions/zoro16-ci-steps-${path//\//-}@v1"
+done < <(grep -rhoE 'zoro16/ci-steps/[a-z/-]+@v1' .github/workflows | sed -E 's#zoro16/ci-steps/(.*)@v1#\1#' | sort -u)
+
+# act 0.2.99's artifact server speaks only the v4 artifact protocol: it rejects upload-artifact v7's mime_type field.
+# The workflows pin the latest versions, so serve v4's code under the pinned SHAs: a fresh repo holding v4's files,
+# with a tag named after the pinned SHA (act tries the SHA as a commit, then as a ref name).
+# ponytail: delete when act's artifact server accepts upload-artifact v7.
+act_v4() { # action v4-sha
+  local pinned dir
+  pinned=$(grep -rhoE "actions/$1@[0-9a-f]{40}" .github/workflows | head -1 | sed 's/.*@//')
+  [[ -n $pinned ]] || return 0
+  dir=$actions/actions-$1@$pinned
+  [[ $(git -C "$dir" log -1 --format=%s 2>/dev/null) == "v4 $2" ]] && return 0
+  rm -rf "$dir" && mkdir -p "$dir"
+  curl -fsSL "https://github.com/actions/$1/archive/$2.tar.gz" | tar -xz --strip-components=1 -C "$dir"
+  git -C "$dir" init -q && git -C "$dir" add -A
+  git -C "$dir" -c user.name=act -c user.email=act@localhost commit -qm "v4 $2" && git -C "$dir" tag "$pinned"
+}
+act_v4 upload-artifact ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+act_v4 download-artifact d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
 
 act_args=(push -W "$WF" --bind --pull=false --action-offline-mode -P "ubuntu-latest=$IMAGE"
   --artifact-server-path "$cache/artifacts"

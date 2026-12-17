@@ -3,7 +3,7 @@ name: dotnet
 # .nupkg files from a job that has no checkout and runs no project code.
 #   jobs:
 #     dotnet:
-#       uses: your-org/ci-steps/.github/workflows/dotnet.yml@v1
+#       uses: zoro16/ci-steps/.github/workflows/dotnet.yml@v1
 #       permissions: {contents: write, id-token: write, actions: read, security-events: write}
 #       with: {release: ${{ github.ref == 'refs/heads/main' }}, nuget-user: my-nuget-profile}
 on:
@@ -65,41 +65,41 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - id: v
-        uses: your-org/ci-steps/version@v1
-      - uses: your-org/ci-steps/setup/dotnet@v1
+        uses: zoro16/ci-steps/version@v1
+      - uses: zoro16/ci-steps/setup/dotnet@v1
         with:
           working-directory: ${{ inputs.working-directory }}
-      - uses: your-org/ci-steps/lint/dotnet@v1
+      - uses: zoro16/ci-steps/lint/dotnet@v1
         with:
           working-directory: ${{ inputs.working-directory }}
-      - uses: your-org/ci-steps/unit-test/dotnet@v1
+      - uses: zoro16/ci-steps/unit-test/dotnet@v1
         with:
           working-directory: ${{ inputs.working-directory }}
       - if: inputs.integration-test
-        uses: your-org/ci-steps/integration-test/dotnet@v1
+        uses: zoro16/ci-steps/integration-test/dotnet@v1
         with:
           working-directory: ${{ inputs.working-directory }}
       - if: inputs.codeql
-        uses: your-org/ci-steps/static-analysis/codeql@v1
+        uses: zoro16/ci-steps/static-analysis/codeql@v1
         with:
           language: csharp
           working-directory: ${{ inputs.working-directory }}
-      - uses: your-org/ci-steps/vuln-scan/dotnet@v1
+      - uses: zoro16/ci-steps/vuln-scan/dotnet@v1
         with:
           working-directory: ${{ inputs.working-directory }}
-      - uses: your-org/ci-steps/vuln-scan/common@v1
+      - uses: zoro16/ci-steps/vuln-scan/common@v1
         with:
           working-directory: ${{ inputs.working-directory }}
           upload-sarif: ${{ inputs.codeql }}
       - name: dotnet pack at the release version
         if: inputs.release
-        uses: your-org/ci-steps/release/nuget@v1
+        uses: zoro16/ci-steps/release/nuget@v1
         with:
           version: ${{ steps.v.outputs.semver }}
           working-directory: ${{ inputs.working-directory }}
           dry-run: 'true'
       - if: inputs.release
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2 (act 0.2.99 speaks only the v4 artifact protocol)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nupkg
           path: ${{ runner.temp }}/nupkg/*.nupkg
@@ -114,14 +114,14 @@ jobs:
       contents: write
       id-token: write
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0 (see upload-artifact)
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: nupkg
           path: ${{ runner.temp }}/nupkg
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 10.0.x
-      - uses: your-org/ci-steps/release/nuget@v1
+      - uses: zoro16/ci-steps/release/nuget@v1
         with:
           version: ${{ needs.ci.outputs.semver }}
           package-dir: ${{ runner.temp }}/nupkg
@@ -129,7 +129,7 @@ jobs:
           user: ${{ inputs.nuget-user }}
           source: ${{ inputs.nuget-source }}
           dry-run: ${{ inputs.dry-run }}
-      - uses: your-org/ci-steps/release/github@v1
+      - uses: zoro16/ci-steps/release/github@v1
         with:
           version: ${{ needs.ci.outputs.semver }}
           dry-run: ${{ inputs.dry-run }}

@@ -4,7 +4,7 @@ name: docker
 # RUN steps execute in BuildKit, not on the runner, so they don't see the release job's credentials.
 #   jobs:
 #     image:
-#       uses: your-org/ci-steps/.github/workflows/docker.yml@v1
+#       uses: zoro16/ci-steps/.github/workflows/docker.yml@v1
 #       permissions: {contents: write, packages: write, id-token: write, actions: read, security-events: write}
 #       with: {image: 'ghcr.io/${{ github.repository }}', release: ${{ github.ref == 'refs/heads/main' }}}
 on:
@@ -85,41 +85,41 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - id: v
-        uses: your-org/ci-steps/version@v1
-      - uses: your-org/ci-steps/setup/docker@v1
+        uses: zoro16/ci-steps/version@v1
+      - uses: zoro16/ci-steps/setup/docker@v1
       - id: dockerfile
         env:
           CONTEXT: ${{ inputs.context }}
           FILE: ${{ inputs.file }}
         run: echo "path=${FILE:-$CONTEXT/Dockerfile}" >>"$GITHUB_OUTPUT"
-      - uses: your-org/ci-steps/lint/docker@v1
+      - uses: zoro16/ci-steps/lint/docker@v1
         with:
           dockerfiles: ${{ steps.dockerfile.outputs.path }}
       - id: build
-        uses: your-org/ci-steps/build/docker@v1
+        uses: zoro16/ci-steps/build/docker@v1
         with:
           context: ${{ inputs.context }}
           file: ${{ inputs.file }}
           image: ci-steps/candidate:${{ github.run_id }}
       - if: inputs.structure-test-configs != ''
-        uses: your-org/ci-steps/unit-test/docker@v1
+        uses: zoro16/ci-steps/unit-test/docker@v1
         with:
           image: ${{ steps.build.outputs.image }}
           configs: ${{ inputs.structure-test-configs }}
       - if: inputs.compose-file != ''
-        uses: your-org/ci-steps/integration-test/docker@v1
+        uses: zoro16/ci-steps/integration-test/docker@v1
         with:
           image: ${{ steps.build.outputs.image }}
           compose-file: ${{ inputs.compose-file }}
           command: ${{ inputs.integration-command }}
-      - uses: your-org/ci-steps/static-analysis/docker@v1
+      - uses: zoro16/ci-steps/static-analysis/docker@v1
         with:
           image: ${{ steps.build.outputs.image }}
-      - uses: your-org/ci-steps/vuln-scan/docker@v1
+      - uses: zoro16/ci-steps/vuln-scan/docker@v1
         with:
           image: ${{ steps.build.outputs.image }}
           upload-sarif: ${{ inputs.codeql }}
-      - uses: your-org/ci-steps/vuln-scan/common@v1
+      - uses: zoro16/ci-steps/vuln-scan/common@v1
         with:
           working-directory: ${{ inputs.context }}
           upload-sarif: ${{ inputs.codeql }}
@@ -139,18 +139,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: your-org/ci-steps/setup/docker@v1
+      - uses: zoro16/ci-steps/setup/docker@v1
       - id: registry
         env:
           IMAGE: ${{ inputs.image }}
         run: echo "host=${IMAGE%%/*}" >>"$GITHUB_OUTPUT"
-      - uses: your-org/ci-steps/auth/registry@v1
+      - uses: zoro16/ci-steps/auth/registry@v1
         with:
           registry: ${{ steps.registry.outputs.host }}
           username: ${{ inputs.registry-username }}
           password: ${{ secrets.registry-password }}
       - id: push
-        uses: your-org/ci-steps/release/docker@v1
+        uses: zoro16/ci-steps/release/docker@v1
         with:
           image: ${{ inputs.image }}
           version: ${{ needs.ci.outputs.semver }}
@@ -159,8 +159,8 @@ jobs:
           platforms: ${{ inputs.platforms }}
           sign: ${{ inputs.sign }}
           cache: ''  # the ci job's build could have written the GHA layer cache; release builds clean
-      - uses: your-org/ci-steps/release/github@v1
+      - uses: zoro16/ci-steps/release/github@v1
         with:
           version: ${{ needs.ci.outputs.semver }}
-      - uses: your-org/ci-steps/auth/cleanup@v1
+      - uses: zoro16/ci-steps/auth/cleanup@v1
         if: always()

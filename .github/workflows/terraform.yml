@@ -4,7 +4,7 @@ name: terraform
 # credentials: run them in your own job with auth/<cloud> and integration-test/terraform.
 #   jobs:
 #     module:
-#       uses: your-org/ci-steps/.github/workflows/terraform.yml@v1
+#       uses: zoro16/ci-steps/.github/workflows/terraform.yml@v1
 #       permissions: {contents: write, actions: read, security-events: write}
 #       with: {release: ${{ github.ref == 'refs/heads/main' }}}
 on:
@@ -54,21 +54,21 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - id: v
-        uses: your-org/ci-steps/version@v1
-      - uses: your-org/ci-steps/setup/terraform@v1
+        uses: zoro16/ci-steps/version@v1
+      - uses: zoro16/ci-steps/setup/terraform@v1
         with:
           working-directory: ${{ inputs.working-directory }}
-      - uses: your-org/ci-steps/lint/terraform@v1
+      - uses: zoro16/ci-steps/lint/terraform@v1
         with:
           working-directory: ${{ inputs.working-directory }}
-      - uses: your-org/ci-steps/unit-test/terraform@v1
+      - uses: zoro16/ci-steps/unit-test/terraform@v1
         with:
           working-directory: ${{ inputs.working-directory }}
       - if: inputs.integration-test
-        uses: your-org/ci-steps/integration-test/terraform@v1
+        uses: zoro16/ci-steps/integration-test/terraform@v1
         with:
           working-directory: ${{ inputs.working-directory }}
-      - uses: your-org/ci-steps/vuln-scan/common@v1
+      - uses: zoro16/ci-steps/vuln-scan/common@v1
         with:
           working-directory: ${{ inputs.working-directory }}
           upload-sarif: ${{ inputs.codeql }}
@@ -81,7 +81,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: your-org/ci-steps/release/github@v1
+      - uses: zoro16/ci-steps/release/github@v1
         with:
           version: ${{ needs.ci.outputs.semver }}
           dry-run: ${{ inputs.dry-run }}

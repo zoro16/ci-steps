@@ -795,10 +795,9 @@ jobs:
       - if: always()
         run: docker rm -f ci-steps-ldap ci-steps-kdc ci-steps-keycloak >/dev/null 2>&1 || true
 
-  # Golden-path reusable workflows, end to end (release jobs as dry runs). They call this repo as
-  # your-org/ci-steps@v1, which test/act.sh maps to this checkout. On GitHub that name would resolve to whoever owns
-  # github.com/your-org, with this job's write token: so they run under act only until the references are renamed to
-  # this repository (see README, Golden-path workflows).
+  # Golden-path reusable workflows, end to end (release jobs as dry runs). They call this repo's actions as
+  # zoro16/ci-steps/<path>@v1, which test/act.sh maps to this checkout. On GitHub that runs the published v1, not
+  # the commit under test, and fails until a v1 tag exists: so they run under act only for now.
   golden-node:
     if: github.actor == 'nektos/act'
     uses: ./.github/workflows/node.yml

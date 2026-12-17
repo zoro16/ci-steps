@@ -3,7 +3,7 @@ name: rust
 # token; publish from a job that compiles nothing (cargo publish --no-verify).
 #   jobs:
 #     rust:
-#       uses: your-org/ci-steps/.github/workflows/rust.yml@v1
+#       uses: zoro16/ci-steps/.github/workflows/rust.yml@v1
 #       permissions: {contents: write, id-token: write, actions: read, security-events: write}
 #       with: {release: ${{ github.ref == 'refs/heads/main' }}}
 on:
@@ -61,32 +61,32 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - id: v
-        uses: your-org/ci-steps/version@v1
-      - uses: your-org/ci-steps/setup/rust@v1
+        uses: zoro16/ci-steps/version@v1
+      - uses: zoro16/ci-steps/setup/rust@v1
         with:
           working-directory: ${{ inputs.working-directory }}
-      - uses: your-org/ci-steps/lint/rust@v1
+      - uses: zoro16/ci-steps/lint/rust@v1
         with:
           working-directory: ${{ inputs.working-directory }}
-      - uses: your-org/ci-steps/unit-test/rust@v1
+      - uses: zoro16/ci-steps/unit-test/rust@v1
         with:
           working-directory: ${{ inputs.working-directory }}
       - if: inputs.integration-test
-        uses: your-org/ci-steps/integration-test/rust@v1
+        uses: zoro16/ci-steps/integration-test/rust@v1
         with:
           working-directory: ${{ inputs.working-directory }}
       - if: inputs.codeql
-        uses: your-org/ci-steps/static-analysis/codeql@v1
+        uses: zoro16/ci-steps/static-analysis/codeql@v1
         with:
           language: rust
           working-directory: ${{ inputs.working-directory }}
-      - uses: your-org/ci-steps/vuln-scan/common@v1
+      - uses: zoro16/ci-steps/vuln-scan/common@v1
         with:
           working-directory: ${{ inputs.working-directory }}
           upload-sarif: ${{ inputs.codeql }}
       - name: verify the package builds at the release version (no token here)
         if: inputs.release
-        uses: your-org/ci-steps/release/crate@v1
+        uses: zoro16/ci-steps/release/crate@v1
         with:
           version: ${{ steps.v.outputs.semver }}
           working-directory: ${{ inputs.working-directory }}
@@ -105,11 +105,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: your-org/ci-steps/setup/rust@v1
+      - uses: zoro16/ci-steps/setup/rust@v1
         with:
           working-directory: ${{ inputs.working-directory }}
           cache: 'false'  # the ci job runs build scripts and can write the cache
-      - uses: your-org/ci-steps/release/crate@v1
+      - uses: zoro16/ci-steps/release/crate@v1
         with:
           version: ${{ needs.ci.outputs.semver }}
           working-directory: ${{ inputs.working-directory }}
@@ -117,7 +117,7 @@ jobs:
           token: ${{ secrets.cargo-token }}
           verify: 'false'
           dry-run: ${{ inputs.dry-run }}
-      - uses: your-org/ci-steps/release/github@v1
+      - uses: zoro16/ci-steps/release/github@v1
         with:
           version: ${{ needs.ci.outputs.semver }}
           dry-run: ${{ inputs.dry-run }}

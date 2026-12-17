@@ -54,7 +54,7 @@ ci-steps/
 └── .github/workflows/self-test.yml
 ```
 
-Usage looks like `uses: your-org/ci-steps/lint/go@v1`. Each language gets its own directory, so there is no big `case $language` script.
+Usage looks like `uses: zoro16/ci-steps/lint/go@v1`. Each language gets its own directory, so there is no big `case $language` script.
 
 ---
 
@@ -209,7 +209,7 @@ jobs:
         with: { fetch-depth: 0 }
 
       - id: secrets
-        uses: your-org/ci-steps/auth/vault@v1
+        uses: zoro16/ci-steps/auth/vault@v1
         with:
           url: https://bao.internal.example.com   # Vault or OpenBao
           method: jwt
@@ -217,32 +217,32 @@ jobs:
           secrets: |
             secret/data/ci/sonar token | SONAR_TOKEN
 
-      - uses: your-org/ci-steps/auth/aws@v1
+      - uses: zoro16/ci-steps/auth/aws@v1
         with: { role-to-assume: arn:aws:iam::123456789012:role/ci-deploy, region: eu-west-1 }
 
       - id: v
-        uses: your-org/ci-steps/version@v1
+        uses: zoro16/ci-steps/version@v1
 
-      - uses: your-org/ci-steps/setup/go@v1
-      - uses: your-org/ci-steps/vuln-scan/common@v1   # order is the caller's choice
-      - uses: your-org/ci-steps/lint/go@v1
-      - uses: your-org/ci-steps/unit-test/go@v1
-      - uses: your-org/ci-steps/integration-test/go@v1
-      - uses: your-org/ci-steps/static-analysis/go@v1
+      - uses: zoro16/ci-steps/setup/go@v1
+      - uses: zoro16/ci-steps/vuln-scan/common@v1   # order is the caller's choice
+      - uses: zoro16/ci-steps/lint/go@v1
+      - uses: zoro16/ci-steps/unit-test/go@v1
+      - uses: zoro16/ci-steps/integration-test/go@v1
+      - uses: zoro16/ci-steps/static-analysis/go@v1
 
-      - uses: your-org/ci-steps/setup/docker@v1
+      - uses: zoro16/ci-steps/setup/docker@v1
       - id: img
-        uses: your-org/ci-steps/release/docker@v1
+        uses: zoro16/ci-steps/release/docker@v1
         if: github.ref == 'refs/heads/main'
         with:
           image: 123456789012.dkr.ecr.eu-west-1.amazonaws.com/api
           version: ${{ steps.v.outputs.semver }}
 
-      - uses: your-org/ci-steps/release/github@v1
+      - uses: zoro16/ci-steps/release/github@v1
         if: github.ref == 'refs/heads/main'
         with: { version: ${{ steps.v.outputs.semver }}, token: ${{ github.token }} }
 
-      - uses: your-org/ci-steps/auth/cleanup@v1
+      - uses: zoro16/ci-steps/auth/cleanup@v1
         if: always()
 ```
 
@@ -323,17 +323,17 @@ There are no generated per-action READMEs: each `action.yml` description plus th
 - **Known gaps:** `release/goreleaser` only runs as a snapshot (a real run needs a pushed tag). The cloud kubeconfig methods (eks/aks/gke) and trusted publishing need real accounts and are lint-only. `auth/kerberos` and `auth/ldap` are Linux-only.
 
 **Phase 5 (done, 2026-12-17):** reusable workflows `.github/workflows/{node,go,rust,ruby,dotnet,terraform,docker}.yml`. Each has a `ci` job with no secrets and no OIDC token, and a `release` job that publishes the artifact the `ci` job built. This is the job-level isolation the phase 4 security review asked for. Decisions and findings:
-- **Self-reference is `your-org/ci-steps/<path>@v1`.** A reusable workflow's `github` context belongs to the caller. The only way to find its own repo and SHA is OIDC claims, which would put `id-token: write` back into the build job. Forks rename the reference with one sed (README).
+- **Self-reference is `zoro16/ci-steps/<path>@v1`.** A reusable workflow's `github` context belongs to the caller. The only way to find its own repo and SHA is OIDC claims, which would put `id-token: write` back into the build job. Forks rename the reference with one sed (README).
 - **Release actions gained prebuilt-artifact modes:** `release/npm` `package` (a tarball, no lifecycle scripts), `release/gem` `gem`, `release/nuget` `package-dir`, `release/crate` `verify: false`, and `release/github` `dry-run`.
 - **`version` `disable-normalization` now defaults to `auto`:** normalization is skipped only when the clone has no remote.
 - **Bugs the golden runs found in `vuln-scan/common`:**
   1. With a subdirectory `working-directory`, the gitleaks history scan mounted a non-repo and silently scanned 0 commits. It now scans the repo history limited to that path and fails if there is no git checkout. A regression test commits and then deletes a fake key.
   2. Trivy reported lockfiles inside installed gems (`vendor/bundle`). Those and `node_modules` are now skipped.
-- **Artifact actions are pinned to upload v4.6.2 / download v4.3.0, not v7/v8,** because act 0.2.99's artifact server rejects the newer protocol (`unknown field "mime_type"`). GitHub still supports v4. Bump them when act catches up.
-- **`test/act.sh` serves `your-org/ci-steps@v1`** from a throwaway v1-tagged snapshot of the working tree through act's offline action cache. `--local-repository` makes act clone every action in memory, and codeql-action alone exhausted RAM. After each job it restores the fixture files the job rewrote.
+- **Artifact actions are at the latest (upload v7, download v8).** act 0.2.99's artifact server only speaks the v4 protocol (`unknown field "mime_type"`), so `test/act.sh` serves v4's code under the pinned SHAs. Drop that shim when act catches up.
+- **`test/act.sh` serves `zoro16/ci-steps@v1`** from a throwaway v1-tagged snapshot of the working tree through act's offline action cache. `--local-repository` makes act clone every action in memory, and codeql-action alone exhausted RAM. After each job it restores the fixture files the job rewrote.
 - **The conventions check now covers workflows too:** calls to this repo's actions must name an existing action, pass only declared inputs and set every required one. It caught a misplaced `dry-run` input on its first run.
 - **Security review fixes, after the phase 5 commit:**
-  - The self-test's golden jobs run under act only. On GitHub, `your-org/ci-steps` would resolve to whoever owns that name, with a write token.
+  - The self-test's golden jobs run under act only. On GitHub, `zoro16/ci-steps` would resolve to whoever owns that name, with a write token.
   - Release jobs no longer restore caches the ci job could have written: Go module/build cache, Rust cache, Docker GHA layer cache.
   - The subdirectory history scan keeps gitleaks' `--full-history --all`. Without them, a secret added and removed on a merged side branch was missed; proven by the regression test failing with the old options.
   - `vuln-scan/common` now fails when gitleaks logs `ERR`, because gitleaks exits 0 with "no leaks found" when its `git log` fails.

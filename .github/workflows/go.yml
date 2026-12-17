@@ -3,7 +3,7 @@ name: go
 # GoReleaser binaries. GoReleaser compiles inside the release job, so with it that job does run build code.
 #   jobs:
 #     go:
-#       uses: your-org/ci-steps/.github/workflows/go.yml@v1
+#       uses: zoro16/ci-steps/.github/workflows/go.yml@v1
 #       permissions: {contents: write, id-token: write, actions: read, security-events: write}
 #       with: {release: ${{ github.ref == 'refs/heads/main' }}, goreleaser: true}
 on:
@@ -57,28 +57,28 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - id: v
-        uses: your-org/ci-steps/version@v1
-      - uses: your-org/ci-steps/setup/go@v1
+        uses: zoro16/ci-steps/version@v1
+      - uses: zoro16/ci-steps/setup/go@v1
         with:
           working-directory: ${{ inputs.working-directory }}
-      - uses: your-org/ci-steps/lint/go@v1
+      - uses: zoro16/ci-steps/lint/go@v1
         with:
           working-directory: ${{ inputs.working-directory }}
-      - uses: your-org/ci-steps/unit-test/go@v1
+      - uses: zoro16/ci-steps/unit-test/go@v1
         with:
           working-directory: ${{ inputs.working-directory }}
       - if: inputs.integration-test
-        uses: your-org/ci-steps/integration-test/go@v1
+        uses: zoro16/ci-steps/integration-test/go@v1
         with:
           working-directory: ${{ inputs.working-directory }}
-      - uses: your-org/ci-steps/static-analysis/go@v1
+      - uses: zoro16/ci-steps/static-analysis/go@v1
         with:
           working-directory: ${{ inputs.working-directory }}
           codeql: ${{ inputs.codeql }}
-      - uses: your-org/ci-steps/vuln-scan/go@v1
+      - uses: zoro16/ci-steps/vuln-scan/go@v1
         with:
           working-directory: ${{ inputs.working-directory }}
-      - uses: your-org/ci-steps/vuln-scan/common@v1
+      - uses: zoro16/ci-steps/vuln-scan/common@v1
         with:
           working-directory: ${{ inputs.working-directory }}
           upload-sarif: ${{ inputs.codeql }}
@@ -97,7 +97,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - if: inputs.goreleaser
-        uses: your-org/ci-steps/setup/go@v1
+        uses: zoro16/ci-steps/setup/go@v1
         with:
           working-directory: ${{ inputs.working-directory }}
           cache: 'false'  # the ci job runs dependency code and can write the cache; never build a release from it
@@ -107,12 +107,12 @@ jobs:
           VERSION: ${{ needs.ci.outputs.semver }}
         run: git tag -f "v$VERSION"
       - if: inputs.goreleaser
-        uses: your-org/ci-steps/release/goreleaser@v1
+        uses: zoro16/ci-steps/release/goreleaser@v1
         with:
           working-directory: ${{ inputs.working-directory }}
           snapshot: ${{ inputs.dry-run }}
       - if: ${{ !inputs.goreleaser }}
-        uses: your-org/ci-steps/release/github@v1
+        uses: zoro16/ci-steps/release/github@v1
         with:
           version: ${{ needs.ci.outputs.semver }}
           dry-run: ${{ inputs.dry-run }}

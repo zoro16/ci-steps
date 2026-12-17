@@ -27,6 +27,8 @@ vault_run() { env -i PATH="$PATH" RUNNER_TEMP="$RUNNER_TEMP" GITHUB_ENV="$GITHUB
   ACTIONS_ID_TOKEN_REQUEST_URL="${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ACTIONS_ID_TOKEN_REQUEST_TOKEN="${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" \
   "$@" "$root/auth/vault/vault.sh"; }
 
+# The service container can still be starting (no health check in the job): wait until it serves requests.
+curl -fsS -o /dev/null --retry 30 --retry-all-errors --retry-delay 1 "$VAULT_ADDR/v1/sys/health"
 echo "# configuring $VAULT_ADDR"
 admin GET sys/mounts | jq -e '.["secret/"]' >/dev/null || admin POST sys/mounts/secret '{"type":"kv","options":{"version":"2"}}' >/dev/null
 admin POST secret/data/ci/app '{"data":{"api_key":"s3cr3t-api-key","pem":"-----BEGIN-----\nline-two-secret\n-----END-----","port":5432}}' >/dev/null # gitleaks:allow (test fixture)

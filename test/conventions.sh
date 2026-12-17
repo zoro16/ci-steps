@@ -42,8 +42,8 @@ while IFS= read -r a; do
 done < <(jq -c '.[]' <<<"$json")
 
 # Workflows: third-party actions pinned too. The golden-path workflows call this repo's own actions as
-# your-org/ci-steps/<path>@v1 (a reusable workflow can't address its own repo any other way).
-self_ref='^your-org/ci-steps/(.+)@v1$'
+# zoro16/ci-steps/<path>@v1 (a reusable workflow can't address its own repo any other way).
+self_ref='^zoro16/ci-steps/(.+)@v1$'
 while IFS= read -r line; do
   ref=$(sed -E 's/.*uses:[[:space:]]*([^[:space:]#]+).*/\1/' <<<"$line")
   if [[ $ref =~ $self_ref ]]; then
@@ -53,7 +53,7 @@ while IFS= read -r line; do
   [[ $ref == ./* || $ref =~ $sha_ref ]] || bad "${line%%:*}" "'$ref' must be pinned to a full commit SHA"
 done < <(grep -Hn 'uses:' .github/workflows/*.yml)
 
-# Workflow steps that call this repo's actions (./x or your-org/ci-steps/x@v1) must pass only declared inputs and
+# Workflow steps that call this repo's actions (./x or zoro16/ci-steps/x@v1) must pass only declared inputs and
 # every required one.
 wfjson=$(docker run --rm -i -v "$PWD:/w:ro" -w /w "$YQ" ea -o=json -I0 '[{"file": filename, "doc": .}]' .github/workflows/*.yml)
 while IFS=$'\x1f' read -r wf job path given; do
@@ -67,7 +67,7 @@ while IFS=$'\x1f' read -r wf job path given; do
     [[ ,$given, == *",$k,"* ]] || bad "$wf" "job $job: $path needs input '$k'"
   done < <(jq -r '(.inputs // {}) | to_entries[] | select(.value.required == true) | .key' <<<"$a")
 done < <(jq -r '.[] | .file as $f | (.doc.jobs // {}) | to_entries[] | .key as $j | (.value.steps // [])[]
-  | select(.uses != null) | (try (.uses | capture("^(\\./|your-org/ci-steps/)(?<p>[^@]+)(@v1)?$").p) catch null) as $p | select($p != null)
+  | select(.uses != null) | (try (.uses | capture("^(\\./|zoro16/ci-steps/)(?<p>[^@]+)(@v1)?$").p) catch null) as $p | select($p != null)
   | [$f, $j, $p, ((.with // {}) | keys | join(","))] | join("\u001f")' <<<"$wfjson")
 
 echo "${#files[@]} actions checked, $n violation(s)"

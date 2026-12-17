@@ -78,7 +78,7 @@ jobs:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 }    # GitVersion and gitleaks history need it
 
-      - uses: your-org/ci-steps/auth/vault@v1
+      - uses: zoro16/ci-steps/auth/vault@v1
         with:
           url: https://bao.example.com
           role: ci-my-repo            # jwt role bound to this repo's OIDC claims
@@ -88,15 +88,15 @@ jobs:
             database/creds/ci       password    | DB_PASS
 
       - id: v
-        uses: your-org/ci-steps/version@v1
-      - uses: your-org/ci-steps/vuln-scan/common@v1
+        uses: zoro16/ci-steps/version@v1
+      - uses: zoro16/ci-steps/vuln-scan/common@v1
       # … lint / test steps in any order …
-      - uses: your-org/ci-steps/release/github@v1
+      - uses: zoro16/ci-steps/release/github@v1
         if: github.ref == 'refs/heads/main'
         with:
           version: ${{ steps.v.outputs.semver }}
 
-      - uses: your-org/ci-steps/auth/cleanup@v1
+      - uses: zoro16/ci-steps/auth/cleanup@v1
         if: always()
 ```
 
@@ -122,22 +122,22 @@ Use the server's `ldap` auth method (`method: ldap`, `username`, `password`). Or
 ### Docker pipeline
 
 ```yaml
-      - uses: your-org/ci-steps/setup/docker@v1
+      - uses: zoro16/ci-steps/setup/docker@v1
         with: { platforms: linux/arm64 }
-      - uses: your-org/ci-steps/lint/docker@v1
+      - uses: zoro16/ci-steps/lint/docker@v1
       - id: img
-        uses: your-org/ci-steps/build/docker@v1
-      - uses: your-org/ci-steps/unit-test/docker@v1
+        uses: zoro16/ci-steps/build/docker@v1
+      - uses: zoro16/ci-steps/unit-test/docker@v1
         with: { image: '${{ steps.img.outputs.image }}' }
-      - uses: your-org/ci-steps/integration-test/docker@v1
+      - uses: zoro16/ci-steps/integration-test/docker@v1
         with: { image: '${{ steps.img.outputs.image }}', command: 'curl -fsS localhost:8080/health' }
-      - uses: your-org/ci-steps/static-analysis/docker@v1
+      - uses: zoro16/ci-steps/static-analysis/docker@v1
         with: { image: '${{ steps.img.outputs.image }}' }
-      - uses: your-org/ci-steps/vuln-scan/docker@v1
+      - uses: zoro16/ci-steps/vuln-scan/docker@v1
         with: { image: '${{ steps.img.outputs.image }}' }
-      - uses: your-org/ci-steps/auth/registry@v1
+      - uses: zoro16/ci-steps/auth/registry@v1
         with: { registry: ghcr.io }
-      - uses: your-org/ci-steps/release/docker@v1   # needs packages write + id-token write (signing)
+      - uses: zoro16/ci-steps/release/docker@v1   # needs packages write + id-token write (signing)
         with: { image: 'ghcr.io/${{ github.repository }}', version: '${{ steps.v.outputs.semver }}' }
 ```
 
@@ -148,7 +148,7 @@ For the usual order, call one reusable workflow per project instead of listing s
 ```yaml
 jobs:
   ci:
-    uses: your-org/ci-steps/.github/workflows/node.yml@v1    # or go, rust, ruby, dotnet, terraform, docker
+    uses: zoro16/ci-steps/.github/workflows/node.yml@v1    # or go, rust, ruby, dotnet, terraform, docker
     permissions: {contents: write, id-token: write, actions: read, security-events: write}
     with:
       working-directory: packages/api
@@ -162,7 +162,7 @@ Each workflow has two jobs:
 - **`ci`** (`contents: read`, plus `security-events: write` for SARIF): checkout, `version`, setup, lint, unit and integration tests, static analysis, vuln scans, then it builds the release artifact (npm tarball, `.gem`, `.nupkg`, verified crate). No secrets and no OIDC token, so dependencies and build scripts can't reach publish credentials.
 - **`release`** (only with `release: true`, `contents: write` + `id-token: write`, optional `environment`): publishes the artifact the `ci` job built, without installing or building anything, then creates the tag and GitHub release. Exceptions: GoReleaser and Docker build inside the release job (Dockerfile `RUN` steps execute in BuildKit, not on the runner).
 
-Release jobs restore no caches, because the ci job runs dependency code and could have poisoned them. `dry-run: true` runs the release job without publishing. A different order, extra services or cloud auth for integration tests means using the actions directly. The workflows reference this repo as `your-org/ci-steps@v1` (a reusable workflow can't address its own repo any other way). **Rename it before the first push:** until then, a ref to `your-org/ci-steps` runs code from whoever owns that GitHub name, which is why this repo's own golden self-tests run under act only. In a fork, replace that name everywhere: `grep -rl your-org/ci-steps . | xargs sed -i 's#your-org/ci-steps#acme/ci-steps#g'`.
+Release jobs restore no caches, because the ci job runs dependency code and could have poisoned them. `dry-run: true` runs the release job without publishing. A different order, extra services or cloud auth for integration tests means using the actions directly. The workflows reference this repo as `zoro16/ci-steps@v1` (a reusable workflow can't address its own repo any other way). A fork must replace that name everywhere, or its workflows keep running this repo's actions: `grep -rl zoro16/ci-steps . | xargs sed -i 's#zoro16/ci-steps#acme/ci-steps#g'`.
 
 ## Conventions
 
@@ -182,7 +182,7 @@ Release jobs restore no caches, because the ci job runs dependency code and coul
 - **Two kinds of stage steps.** Steps that run your project's own commands take `command`, which replaces the default (Node also takes `script`, a `package.json` script name). Steps that wrap a tool take that tool's config instead (`configs`, `compose-file`, `ignore`, …).
 - **Secrets never go into outputs.** They are masked env vars, and `auth/cleanup` blanks them.
 - **No `${{ }}` inside `run:`.** Values reach scripts through `env:`, which prevents script injection.
-- **Golden-path workflows call this repo's actions as `your-org/ci-steps/<path>@v1`.** The conventions check verifies that the path exists, that only declared inputs are passed and that required ones are set.
+- **Golden-path workflows call this repo's actions as `zoro16/ci-steps/<path>@v1`.** The conventions check verifies that the path exists, that only declared inputs are passed and that required ones are set.
 - **Everything is pinned.** Third-party actions use full commit SHAs and container images use digests. Downloaded binaries are checksum-verified on every run.
 
 ## Notes
@@ -208,7 +208,7 @@ test/act.sh                # every job; or: test/act.sh go kubernetes
 ACT=/path/to/act test/act.sh   # if act is not on PATH
 ```
 
-The golden-path workflows' `your-org/ci-steps/...@v1` actions are served from a snapshot of your working tree (tagged `v1` in a throwaway repo under `~/.cache/ci-steps`). Fixture files that a release step rewrites are restored after each job, and files you had already changed are left alone.
+The golden-path workflows' `zoro16/ci-steps/...@v1` actions are served from a snapshot of your working tree (tagged `v1` in a throwaway repo under `~/.cache/ci-steps`). Fixture files that a release step rewrites are restored after each job, and files you had already changed are left alone.
 
 Everything is downloaded once and reused: action repos (act offline mode), the Trivy DB, tool binaries and the .NET SDK (in `~/.cache/ci-steps`), Node and GitVersion (act's `act-toolcache` volume), and the npm and buildx caches (act's cache server). Logs go to `~/.cache/ci-steps/logs/`. Under act, OIDC, CodeQL and SARIF upload don't exist; the workflow skips those checks there.
 

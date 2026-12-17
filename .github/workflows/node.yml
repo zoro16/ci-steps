@@ -3,7 +3,7 @@ name: node
 # tarball (no install, no lifecycle scripts) from a job that builds nothing.
 #   jobs:
 #     node:
-#       uses: your-org/ci-steps/.github/workflows/node.yml@v1
+#       uses: zoro16/ci-steps/.github/workflows/node.yml@v1
 #       permissions: {contents: write, id-token: write, actions: read, security-events: write}
 #       with: {release: ${{ github.ref == 'refs/heads/main' }}}
 on:
@@ -61,28 +61,28 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - id: v
-        uses: your-org/ci-steps/version@v1
-      - uses: your-org/ci-steps/setup/node@v1
+        uses: zoro16/ci-steps/version@v1
+      - uses: zoro16/ci-steps/setup/node@v1
         with:
           working-directory: ${{ inputs.working-directory }}
-      - uses: your-org/ci-steps/lint/node@v1
+      - uses: zoro16/ci-steps/lint/node@v1
         with:
           working-directory: ${{ inputs.working-directory }}
-      - uses: your-org/ci-steps/unit-test/node@v1
+      - uses: zoro16/ci-steps/unit-test/node@v1
         with:
           working-directory: ${{ inputs.working-directory }}
       - if: inputs.integration-test
-        uses: your-org/ci-steps/integration-test/node@v1
+        uses: zoro16/ci-steps/integration-test/node@v1
         with:
           working-directory: ${{ inputs.working-directory }}
-      - uses: your-org/ci-steps/static-analysis/node@v1
+      - uses: zoro16/ci-steps/static-analysis/node@v1
         with:
           working-directory: ${{ inputs.working-directory }}
           codeql: ${{ inputs.codeql }}
-      - uses: your-org/ci-steps/vuln-scan/node@v1
+      - uses: zoro16/ci-steps/vuln-scan/node@v1
         with:
           working-directory: ${{ inputs.working-directory }}
-      - uses: your-org/ci-steps/vuln-scan/common@v1
+      - uses: zoro16/ci-steps/vuln-scan/common@v1
         with:
           working-directory: ${{ inputs.working-directory }}
           upload-sarif: ${{ inputs.codeql }}
@@ -95,7 +95,7 @@ jobs:
           npm version "$VERSION" --no-git-tag-version --allow-same-version >/dev/null
           mkdir -p "$RUNNER_TEMP/dist" && npm pack --pack-destination "$RUNNER_TEMP/dist"
       - if: inputs.release
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2 (act 0.2.99 speaks only the v4 artifact protocol)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: npm-package
           path: ${{ runner.temp }}/dist/*.tgz
@@ -110,7 +110,7 @@ jobs:
       contents: write
       id-token: write
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0 (see upload-artifact)
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: npm-package
           path: ${{ runner.temp }}/dist
@@ -118,14 +118,14 @@ jobs:
         run: |
           set -- "$RUNNER_TEMP"/dist/*.tgz
           echo "file=$1" >>"$GITHUB_OUTPUT"
-      - uses: your-org/ci-steps/release/npm@v1
+      - uses: zoro16/ci-steps/release/npm@v1
         with:
           version: ${{ needs.ci.outputs.semver }}
           package: ${{ steps.pkg.outputs.file }}
           registry: ${{ inputs.registry }}
           token: ${{ secrets.npm-token }}
           dry-run: ${{ inputs.dry-run }}
-      - uses: your-org/ci-steps/release/github@v1
+      - uses: zoro16/ci-steps/release/github@v1
         with:
           version: ${{ needs.ci.outputs.semver }}
           dry-run: ${{ inputs.dry-run }}
