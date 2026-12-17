@@ -22,6 +22,10 @@ inputs:
     description: Package source URL or local folder.
     required: false
     default: https://api.nuget.org/v3/index.json
+  package-dir:
+    description: Directory of prebuilt .nupkg files to push as is (no pack, no build). Used by the .NET golden workflow.
+    required: false
+    default: ''
   dry-run:
     description: Pack without pushing.
     required: false
@@ -38,11 +42,16 @@ runs:
       working-directory: ${{ inputs.working-directory }}
       env:
         VERSION: ${{ inputs.version }}
+        PACKAGE_DIR: ${{ inputs.package-dir }}
       run: |
         source "$GITHUB_ACTION_PATH/../../lib/common.sh"
         [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]] || die "not a semver: '$VERSION'"
-        out="$RUNNER_TEMP/nupkg" && rm -rf "$out"
-        dotnet pack -c Release -p:Version="$VERSION" -o "$out"
+        if [[ -n $PACKAGE_DIR ]]; then
+          out=$(realpath "$PACKAGE_DIR")
+        else
+          out="$RUNNER_TEMP/nupkg" && rm -rf "$out"
+          dotnet pack -c Release -p:Version="$VERSION" -o "$out"
+        fi
         mapfile -t pkgs < <(find "$out" -name '*.nupkg' | sort)
         [[ ${#pkgs[@]} -gt 0 ]] || die "dotnet pack produced no packages (IsPackable=false everywhere?)"
         { echo 'packages<<EOF'; printf '%s\n' "${pkgs[@]}"; echo EOF; } >>"$GITHUB_OUTPUT"

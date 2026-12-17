@@ -1,0 +1,165 @@
+name: docker
+# Golden path for a container image. Lint, build once, test and scan that image in a job with no secrets; the release
+# job logs in, builds from the shared layer cache, pushes with SBOM and provenance and signs with cosign. Dockerfile
+# RUN steps execute in BuildKit, not on the runner, so they don't see the release job's credentials.
+#   jobs:
+#     image:
+#       uses: your-org/ci-steps/.github/workflows/docker.yml@v1
+#       permissions: {contents: write, packages: write, id-token: write, actions: read, security-events: write}
+#       with: {image: 'ghcr.io/${{ github.repository }}', release: ${{ github.ref == 'refs/heads/main' }}}
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: Image repository to release to, e.g. ghcr.io/org/app.
+        type: string
+        required: true
+      context:
+        description: Build context.
+        type: string
+        default: .
+      file:
+        description: Dockerfile path. Empty = context/Dockerfile.
+        type: string
+        default: ''
+      platforms:
+        description: Release platforms, comma-separated.
+        type: string
+        default: linux/amd64,linux/arm64
+      structure-test-configs:
+        description: container-structure-test configs, one per line. Empty = skip unit tests.
+        type: string
+        default: ''
+      compose-file:
+        description: Compose file for the integration test (uses $IMAGE). Empty = skip integration tests.
+        type: string
+        default: ''
+      integration-command:
+        description: Command run once the compose stack is healthy.
+        type: string
+        default: ''
+      codeql:
+        description: Upload Trivy SARIF to code scanning (the caller must grant security-events write).
+        type: boolean
+        default: true
+      registry-username:
+        description: Registry username. Empty = automatic (ghcr.io job token, or the cloud session for ECR/ACR/GAR).
+        type: string
+        default: ''
+      sign:
+        description: Sign with cosign keyless (needs id-token write).
+        type: boolean
+        default: true
+      release:
+        description: Push the image and create the GitHub release; typically github.ref == 'refs/heads/main'.
+        type: boolean
+        default: false
+      environment:
+        description: GitHub Environment for the release job.
+        type: string
+        default: ''
+    secrets:
+      registry-password:
+        description: Registry password or token. Omit for ghcr.io (job token).
+        required: false
+    outputs:
+      semver:
+        description: Version built (and released).
+        value: ${{ jobs.ci.outputs.semver }}
+      digest:
+        description: Digest of the released image.
+        value: ${{ jobs.release.outputs.digest }}
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    outputs:
+      semver: ${{ steps.v.outputs.semver }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: v
+        uses: your-org/ci-steps/version@v1
+      - uses: your-org/ci-steps/setup/docker@v1
+      - id: dockerfile
+        env:
+          CONTEXT: ${{ inputs.context }}
+          FILE: ${{ inputs.file }}
+        run: echo "path=${FILE:-$CONTEXT/Dockerfile}" >>"$GITHUB_OUTPUT"
+      - uses: your-org/ci-steps/lint/docker@v1
+        with:
+          dockerfiles: ${{ steps.dockerfile.outputs.path }}
+      - id: build
+        uses: your-org/ci-steps/build/docker@v1
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ inputs.file }}
+          image: ci-steps/candidate:${{ github.run_id }}
+      - if: inputs.structure-test-configs != ''
+        uses: your-org/ci-steps/unit-test/docker@v1
+        with:
+          image: ${{ steps.build.outputs.image }}
+          configs: ${{ inputs.structure-test-configs }}
+      - if: inputs.compose-file != ''
+        uses: your-org/ci-steps/integration-test/docker@v1
+        with:
+          image: ${{ steps.build.outputs.image }}
+          compose-file: ${{ inputs.compose-file }}
+          command: ${{ inputs.integration-command }}
+      - uses: your-org/ci-steps/static-analysis/docker@v1
+        with:
+          image: ${{ steps.build.outputs.image }}
+      - uses: your-org/ci-steps/vuln-scan/docker@v1
+        with:
+          image: ${{ steps.build.outputs.image }}
+          upload-sarif: ${{ inputs.codeql }}
+      - uses: your-org/ci-steps/vuln-scan/common@v1
+        with:
+          working-directory: ${{ inputs.context }}
+          upload-sarif: ${{ inputs.codeql }}
+
+  release:
+    needs: ci
+    if: inputs.release
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: your-org/ci-steps/setup/docker@v1
+      - id: registry
+        env:
+          IMAGE: ${{ inputs.image }}
+        run: echo "host=${IMAGE%%/*}" >>"$GITHUB_OUTPUT"
+      - uses: your-org/ci-steps/auth/registry@v1
+        with:
+          registry: ${{ steps.registry.outputs.host }}
+          username: ${{ inputs.registry-username }}
+          password: ${{ secrets.registry-password }}
+      - id: push
+        uses: your-org/ci-steps/release/docker@v1
+        with:
+          image: ${{ inputs.image }}
+          version: ${{ needs.ci.outputs.semver }}
+          context: ${{ inputs.context }}
+          file: ${{ inputs.file }}
+          platforms: ${{ inputs.platforms }}
+          sign: ${{ inputs.sign }}
+      - uses: your-org/ci-steps/release/github@v1
+        with:
+          version: ${{ needs.ci.outputs.semver }}
+      - uses: your-org/ci-steps/auth/cleanup@v1
+        if: always()

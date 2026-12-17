@@ -282,7 +282,7 @@ jobs:
 | 3 ✅ | Fix the input conventions from phase 2 pain points | Conventions written down and checked in CI |
 | 4 ✅ | Remaining languages (mostly copy-and-adapt), Docker, `auth/kerberos`, `auth/ldap`, `auth/oidc-exchange`, `auth/kubernetes` | All matrix cells that apply are filled (React Native native builds pending, see below) |
 | → v1 | Push; GitHub CI green (OIDC, CodeQL, SARIF, cosign); one real repo per language family migrated; tag `v1` | The phase 1–2 "done when" criteria actually met |
-| 5 | Optional golden-path reusable workflows per language | |
+| 5 ✅ | Optional golden-path reusable workflows per language | Each tested end to end under act (release as a dry run) |
 
 Not every cell of the 8 languages × 9 stages matrix applies (e.g. deploy for a Terraform module or library crate). Build only the cells someone needs.
 
@@ -321,6 +321,18 @@ There are no generated per-action READMEs: each `action.yml` description plus th
 - **`deploy/kubernetes` is kubectl only.** Helm users run `helm upgrade --install --wait` themselves, because wrapping it would add nothing.
 - **React Native: not done.** The JS side works with the Node actions. Native Android/iOS builds, Detox/Maestro tests and store releases need a decision first: Expo EAS or bare fastlane, Android only or iOS too (macOS runners cost about 10×). They can't be tested here (no Android SDK or macOS), so they're left out rather than shipped untested.
 - **Known gaps:** `release/goreleaser` only runs as a snapshot (a real run needs a pushed tag). The cloud kubeconfig methods (eks/aks/gke) and trusted publishing need real accounts and are lint-only. `auth/kerberos` and `auth/ldap` are Linux-only.
+
+**Phase 5 (done, 2026-12-17):** reusable workflows `.github/workflows/{node,go,rust,ruby,dotnet,terraform,docker}.yml`. Each has a `ci` job with no secrets and no OIDC token, and a `release` job that publishes the artifact the `ci` job built. This is the job-level isolation the phase 4 security review asked for. Decisions and findings:
+- **Self-reference is `your-org/ci-steps/<path>@v1`.** A reusable workflow's `github` context belongs to the caller. The only way to find its own repo and SHA is OIDC claims, which would put `id-token: write` back into the build job. Forks rename the reference with one sed (README).
+- **Release actions gained prebuilt-artifact modes:** `release/npm` `package` (a tarball, no lifecycle scripts), `release/gem` `gem`, `release/nuget` `package-dir`, `release/crate` `verify: false`, and `release/github` `dry-run`.
+- **`version` `disable-normalization` now defaults to `auto`:** normalization is skipped only when the clone has no remote.
+- **Bugs the golden runs found in `vuln-scan/common`:**
+  1. With a subdirectory `working-directory`, the gitleaks history scan mounted a non-repo and silently scanned 0 commits. It now scans the repo history limited to that path and fails if there is no git checkout. A regression test commits and then deletes a fake key.
+  2. Trivy reported lockfiles inside installed gems (`vendor/bundle`). Those and `node_modules` are now skipped.
+- **Artifact actions are pinned to upload v4.6.2 / download v4.3.0, not v7/v8,** because act 0.2.99's artifact server rejects the newer protocol (`unknown field "mime_type"`). GitHub still supports v4. Bump them when act catches up.
+- **`test/act.sh` serves `your-org/ci-steps@v1`** from a throwaway v1-tagged snapshot of the working tree through act's offline action cache. `--local-repository` makes act clone every action in memory, and codeql-action alone exhausted RAM. After each job it restores the fixture files the job rewrote.
+- **The conventions check now covers workflows too:** calls to this repo's actions must name an existing action, pass only declared inputs and set every required one. It caught a misplaced `dry-run` input on its first run.
+- **Not covered:** the `docker` workflow's release job locally (the same steps are tested in the `docker` job), GoReleaser through the `go` workflow (`git tag` would touch the local repo under act; GoReleaser snapshots are tested in the `go` job), and `environment:` with an empty name. Whether GitHub accepts an empty environment needs the first GitHub run.
 
 ## 12. Risks and gotchas
 

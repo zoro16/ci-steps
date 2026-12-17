@@ -1,0 +1,132 @@
+name: ruby
+# Golden path for a gem. Build, test and gem build in a job with no secrets and no OIDC token; push the built .gem
+# from a job that has no checkout and runs no project code.
+#   jobs:
+#     ruby:
+#       uses: your-org/ci-steps/.github/workflows/ruby.yml@v1
+#       permissions: {contents: write, id-token: write, actions: read, security-events: write}
+#       with: {release: ${{ github.ref == 'refs/heads/main' }}, trusted-publisher-role: rg_oidc_akr_…}
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: Directory containing the Gemfile and .gemspec.
+        type: string
+        default: .
+      codeql:
+        description: Run CodeQL and upload SARIF to code scanning (the caller must grant security-events write).
+        type: boolean
+        default: true
+      integration-test:
+        description: Run the integration tests (RSpec integration tag or rake test:integration).
+        type: boolean
+        default: true
+      trusted-publisher-role:
+        description: RubyGems trusted publisher role token (rg_oidc_akr_…), for trusted publishing.
+        type: string
+        default: ''
+      release:
+        description: Push the gem and create the GitHub release; typically github.ref == 'refs/heads/main'.
+        type: boolean
+        default: false
+      dry-run:
+        description: Go through the release job without publishing anything.
+        type: boolean
+        default: false
+      environment:
+        description: GitHub Environment for the release job (required reviewers, environment-scoped OIDC trust).
+        type: string
+        default: ''
+    secrets:
+      rubygems-api-key:
+        description: RubyGems API key. Omit for trusted publishing.
+        required: false
+    outputs:
+      semver:
+        description: Version built (and released).
+        value: ${{ jobs.ci.outputs.semver }}
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    outputs:
+      semver: ${{ steps.v.outputs.semver }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: v
+        uses: your-org/ci-steps/version@v1
+      - uses: your-org/ci-steps/setup/ruby@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+      - uses: your-org/ci-steps/lint/ruby@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+      - uses: your-org/ci-steps/unit-test/ruby@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+      - if: inputs.integration-test
+        uses: your-org/ci-steps/integration-test/ruby@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+      - if: inputs.codeql
+        uses: your-org/ci-steps/static-analysis/codeql@v1
+        with:
+          language: ruby
+          working-directory: ${{ inputs.working-directory }}
+      - uses: your-org/ci-steps/vuln-scan/common@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+          upload-sarif: ${{ inputs.codeql }}
+      - id: gem
+        name: gem build at the release version
+        if: inputs.release
+        uses: your-org/ci-steps/release/gem@v1
+        with:
+          version: ${{ steps.v.outputs.semver }}
+          working-directory: ${{ inputs.working-directory }}
+          dry-run: 'true'
+      - if: inputs.release
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2 (act 0.2.99 speaks only the v4 artifact protocol)
+        with:
+          name: gem
+          path: ${{ steps.gem.outputs.gem }}
+          if-no-files-found: error
+
+  release:
+    needs: ci
+    if: inputs.release
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0 (see upload-artifact)
+        with:
+          name: gem
+          path: ${{ runner.temp }}/gem
+      - id: gem
+        run: |
+          set -- "$RUNNER_TEMP"/gem/*.gem
+          echo "file=$1" >>"$GITHUB_OUTPUT"
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with:
+          ruby-version: ruby
+      - uses: your-org/ci-steps/release/gem@v1
+        with:
+          version: ${{ needs.ci.outputs.semver }}
+          gem: ${{ steps.gem.outputs.file }}
+          token: ${{ secrets.rubygems-api-key }}
+          trusted-publisher-role: ${{ inputs.trusted-publisher-role }}
+          dry-run: ${{ inputs.dry-run }}
+      - uses: your-org/ci-steps/release/github@v1
+        with:
+          version: ${{ needs.ci.outputs.semver }}
+          dry-run: ${{ inputs.dry-run }}

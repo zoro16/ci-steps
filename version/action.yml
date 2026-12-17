@@ -14,9 +14,11 @@ inputs:
     required: false
     default: .
   disable-normalization:
-    description: Skip GitVersion's build-server branch normalization (needed for clones without a remote).
+    description: >
+      Skip GitVersion's build-server branch normalization, which needs a git remote. auto = skip only when the clone
+      has no remote (e.g. local runs with nektos/act).
     required: false
-    default: 'false'
+    default: auto
 outputs:
   semver:
     description: e.g. 1.2.3 or 1.3.0-feature-x.4
@@ -62,6 +64,17 @@ runs:
       uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
       with:
         dotnet-version: 10.0.x
+    - id: norm
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        DISABLE: ${{ inputs.disable-normalization }}
+      run: |
+        if [[ $DISABLE == auto ]]; then
+          if [[ -n $(git remote) ]]; then DISABLE=false; else DISABLE=true; echo "::notice::no git remote: GitVersion normalization disabled"; fi
+        fi
+        [[ $DISABLE =~ ^(true|false)$ ]] || { echo "::error::disable-normalization must be auto, true or false"; exit 1; }
+        echo "disable=$DISABLE" >>"$GITHUB_OUTPUT"
     - uses: gittools/actions/gitversion/setup@389fe43e6b0189b98c40c43553070ac029304635 # v5.0.0
       with:
         versionSpec: ${{ inputs.gitversion-version }}
@@ -70,7 +83,7 @@ runs:
       with:
         targetPath: ${{ inputs.working-directory }}
         configFilePath: ${{ inputs.config-file }}
-        disableNormalization: ${{ inputs.disable-normalization }}
+        disableNormalization: ${{ steps.norm.outputs.disable }}
     - shell: bash
       env:
         V: ${{ steps.gv.outputs.semVer }}

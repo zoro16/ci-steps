@@ -1,0 +1,117 @@
+name: go
+# Golden path for a Go module. Test and scan in a job with no secrets; release as a tag plus GitHub release, or as
+# GoReleaser binaries. GoReleaser compiles inside the release job, so with it that job does run build code.
+#   jobs:
+#     go:
+#       uses: your-org/ci-steps/.github/workflows/go.yml@v1
+#       permissions: {contents: write, id-token: write, actions: read, security-events: write}
+#       with: {release: ${{ github.ref == 'refs/heads/main' }}, goreleaser: true}
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: Directory containing go.mod.
+        type: string
+        default: .
+      codeql:
+        description: Run CodeQL and upload SARIF to code scanning (the caller must grant security-events write).
+        type: boolean
+        default: true
+      integration-test:
+        description: Run go test -tags=integration.
+        type: boolean
+        default: true
+      goreleaser:
+        description: Release binaries with GoReleaser (.goreleaser.yaml) instead of a plain tag and GitHub release.
+        type: boolean
+        default: false
+      release:
+        description: Create the release; typically github.ref == 'refs/heads/main'.
+        type: boolean
+        default: false
+      dry-run:
+        description: Go through the release job without publishing anything (GoReleaser builds a snapshot).
+        type: boolean
+        default: false
+      environment:
+        description: GitHub Environment for the release job (required reviewers, environment-scoped OIDC trust).
+        type: string
+        default: ''
+    outputs:
+      semver:
+        description: Version built (and released).
+        value: ${{ jobs.ci.outputs.semver }}
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    outputs:
+      semver: ${{ steps.v.outputs.semver }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: v
+        uses: your-org/ci-steps/version@v1
+      - uses: your-org/ci-steps/setup/go@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+      - uses: your-org/ci-steps/lint/go@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+      - uses: your-org/ci-steps/unit-test/go@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+      - if: inputs.integration-test
+        uses: your-org/ci-steps/integration-test/go@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+      - uses: your-org/ci-steps/static-analysis/go@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+          codeql: ${{ inputs.codeql }}
+      - uses: your-org/ci-steps/vuln-scan/go@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+      - uses: your-org/ci-steps/vuln-scan/common@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+          upload-sarif: ${{ inputs.codeql }}
+
+  release:
+    needs: ci
+    if: inputs.release
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: write
+    steps:
+      - if: inputs.goreleaser
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - if: inputs.goreleaser
+        uses: your-org/ci-steps/setup/go@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+      - name: tag locally (GoReleaser reads the version from it)
+        if: inputs.goreleaser
+        env:
+          VERSION: ${{ needs.ci.outputs.semver }}
+        run: git tag -f "v$VERSION"
+      - if: inputs.goreleaser
+        uses: your-org/ci-steps/release/goreleaser@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+          snapshot: ${{ inputs.dry-run }}
+      - if: ${{ !inputs.goreleaser }}
+        uses: your-org/ci-steps/release/github@v1
+        with:
+          version: ${{ needs.ci.outputs.semver }}
+          dry-run: ${{ inputs.dry-run }}

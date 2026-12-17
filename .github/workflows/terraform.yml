@@ -1,0 +1,87 @@
+name: terraform
+# Golden path for a Terraform module. fmt, validate, terraform test, Trivy misconfiguration scan; a release is a
+# tag plus GitHub release (module registries read tags). Integration tests that apply real resources need cloud
+# credentials: run them in your own job with auth/<cloud> and integration-test/terraform.
+#   jobs:
+#     module:
+#       uses: your-org/ci-steps/.github/workflows/terraform.yml@v1
+#       permissions: {contents: write, actions: read, security-events: write}
+#       with: {release: ${{ github.ref == 'refs/heads/main' }}}
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: Module directory.
+        type: string
+        default: .
+      codeql:
+        description: Upload the Trivy SARIF to code scanning (the caller must grant security-events write).
+        type: boolean
+        default: true
+      integration-test:
+        description: Run tests/integration (only for tests that need no cloud credentials).
+        type: boolean
+        default: false
+      release:
+        description: Create the tag and GitHub release; typically github.ref == 'refs/heads/main'.
+        type: boolean
+        default: false
+      dry-run:
+        description: Go through the release job without creating anything.
+        type: boolean
+        default: false
+      environment:
+        description: GitHub Environment for the release job.
+        type: string
+        default: ''
+    outputs:
+      semver:
+        description: Version built (and released).
+        value: ${{ jobs.ci.outputs.semver }}
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    outputs:
+      semver: ${{ steps.v.outputs.semver }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: v
+        uses: your-org/ci-steps/version@v1
+      - uses: your-org/ci-steps/setup/terraform@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+      - uses: your-org/ci-steps/lint/terraform@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+      - uses: your-org/ci-steps/unit-test/terraform@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+      - if: inputs.integration-test
+        uses: your-org/ci-steps/integration-test/terraform@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+      - uses: your-org/ci-steps/vuln-scan/common@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+          upload-sarif: ${{ inputs.codeql }}
+
+  release:
+    needs: ci
+    if: inputs.release
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: write
+    steps:
+      - uses: your-org/ci-steps/release/github@v1
+        with:
+          version: ${{ needs.ci.outputs.semver }}
+          dry-run: ${{ inputs.dry-run }}

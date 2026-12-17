@@ -1,0 +1,123 @@
+name: rust
+# Golden path for a crate. Build, test and verify the package (cargo package) in a job with no secrets and no OIDC
+# token; publish from a job that compiles nothing (cargo publish --no-verify).
+#   jobs:
+#     rust:
+#       uses: your-org/ci-steps/.github/workflows/rust.yml@v1
+#       permissions: {contents: write, id-token: write, actions: read, security-events: write}
+#       with: {release: ${{ github.ref == 'refs/heads/main' }}}
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: Directory containing Cargo.toml.
+        type: string
+        default: .
+      codeql:
+        description: Run CodeQL and upload SARIF to code scanning (the caller must grant security-events write).
+        type: boolean
+        default: true
+      integration-test:
+        description: Run the integration tests in tests/.
+        type: boolean
+        default: true
+      package:
+        description: Package to publish in a workspace. Empty = the crate in working-directory.
+        type: string
+        default: ''
+      release:
+        description: Publish and create the GitHub release; typically github.ref == 'refs/heads/main'.
+        type: boolean
+        default: false
+      dry-run:
+        description: Go through the release job without publishing anything.
+        type: boolean
+        default: false
+      environment:
+        description: GitHub Environment for the release job (required reviewers, environment-scoped OIDC trust).
+        type: string
+        default: ''
+    secrets:
+      cargo-token:
+        description: crates.io API token. Omit for crates.io trusted publishing.
+        required: false
+    outputs:
+      semver:
+        description: Version built (and released).
+        value: ${{ jobs.ci.outputs.semver }}
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    outputs:
+      semver: ${{ steps.v.outputs.semver }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: v
+        uses: your-org/ci-steps/version@v1
+      - uses: your-org/ci-steps/setup/rust@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+      - uses: your-org/ci-steps/lint/rust@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+      - uses: your-org/ci-steps/unit-test/rust@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+      - if: inputs.integration-test
+        uses: your-org/ci-steps/integration-test/rust@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+      - if: inputs.codeql
+        uses: your-org/ci-steps/static-analysis/codeql@v1
+        with:
+          language: rust
+          working-directory: ${{ inputs.working-directory }}
+      - uses: your-org/ci-steps/vuln-scan/common@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+          upload-sarif: ${{ inputs.codeql }}
+      - name: verify the package builds at the release version (no token here)
+        if: inputs.release
+        uses: your-org/ci-steps/release/crate@v1
+        with:
+          version: ${{ steps.v.outputs.semver }}
+          working-directory: ${{ inputs.working-directory }}
+          package: ${{ inputs.package }}
+          dry-run: 'true'
+
+  release:
+    needs: ci
+    if: inputs.release
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: your-org/ci-steps/setup/rust@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+          cache: 'false'
+      - uses: your-org/ci-steps/release/crate@v1
+        with:
+          version: ${{ needs.ci.outputs.semver }}
+          working-directory: ${{ inputs.working-directory }}
+          package: ${{ inputs.package }}
+          token: ${{ secrets.cargo-token }}
+          verify: 'false'
+          dry-run: ${{ inputs.dry-run }}
+      - uses: your-org/ci-steps/release/github@v1
+        with:
+          version: ${{ needs.ci.outputs.semver }}
+          dry-run: ${{ inputs.dry-run }}

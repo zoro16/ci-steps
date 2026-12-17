@@ -141,6 +141,29 @@ Use the server's `ldap` auth method (`method: ldap`, `username`, `password`). Or
         with: { image: 'ghcr.io/${{ github.repository }}', version: '${{ steps.v.outputs.semver }}' }
 ```
 
+## Golden-path workflows
+
+For the usual order, call one reusable workflow per project instead of listing steps:
+
+```yaml
+jobs:
+  ci:
+    uses: your-org/ci-steps/.github/workflows/node.yml@v1    # or go, rust, ruby, dotnet, terraform, docker
+    permissions: {contents: write, id-token: write, actions: read, security-events: write}
+    with:
+      working-directory: packages/api
+      release: ${{ github.ref == 'refs/heads/main' }}
+      environment: release            # optional: required reviewers before publishing
+    secrets:
+      npm-token: ${{ secrets.NPM_TOKEN }}   # omit for trusted publishing
+```
+
+Each workflow has two jobs:
+- **`ci`** (`contents: read`, plus `security-events: write` for SARIF): checkout, `version`, setup, lint, unit and integration tests, static analysis, vuln scans, then it builds the release artifact (npm tarball, `.gem`, `.nupkg`, verified crate). No secrets and no OIDC token, so dependencies and build scripts can't reach publish credentials.
+- **`release`** (only with `release: true`, `contents: write` + `id-token: write`, optional `environment`): publishes the artifact the `ci` job built, without installing or building anything, then creates the tag and GitHub release. Exceptions: GoReleaser and Docker build inside the release job (Dockerfile `RUN` steps execute in BuildKit, not on the runner).
+
+`dry-run: true` runs the release job without publishing. A different order, extra services or cloud auth for integration tests means using the actions directly. The workflows reference this repo as `your-org/ci-steps@v1` (a reusable workflow can't address its own repo any other way). In a fork, replace that name everywhere: `grep -rl your-org/ci-steps . | xargs sed -i 's#your-org/ci-steps#acme/ci-steps#g'`.
+
 ## Conventions
 
 `test/conventions.sh` enforces the mechanical rules in CI, and `test/pins.sh` checks that every pinned SHA really is the tag its comment names. These rules are fixed for `v1`: once it is tagged, breaking one means `v2`.
@@ -159,6 +182,7 @@ Use the server's `ldap` auth method (`method: ldap`, `username`, `password`). Or
 - **Two kinds of stage steps.** Steps that run your project's own commands take `command`, which replaces the default (Node also takes `script`, a `package.json` script name). Steps that wrap a tool take that tool's config instead (`configs`, `compose-file`, `ignore`, …).
 - **Secrets never go into outputs.** They are masked env vars, and `auth/cleanup` blanks them.
 - **No `${{ }}` inside `run:`.** Values reach scripts through `env:`, which prevents script injection.
+- **Golden-path workflows call this repo's actions as `your-org/ci-steps/<path>@v1`.** The conventions check verifies that the path exists, that only declared inputs are passed and that required ones are set.
 - **Everything is pinned.** Third-party actions use full commit SHAs and container images use digests. Downloaded binaries are checksum-verified on every run.
 
 ## Notes
@@ -184,6 +208,8 @@ test/act.sh                # every job; or: test/act.sh go kubernetes
 ACT=/path/to/act test/act.sh   # if act is not on PATH
 ```
 
+The golden-path workflows' `your-org/ci-steps/...@v1` actions are served from a snapshot of your working tree (tagged `v1` in a throwaway repo under `~/.cache/ci-steps`). Fixture files that a release step rewrites are restored after each job, and files you had already changed are left alone.
+
 Everything is downloaded once and reused: action repos (act offline mode), the Trivy DB, tool binaries and the .NET SDK (in `~/.cache/ci-steps`), Node and GitVersion (act's `act-toolcache` volume), and the npm and buildx caches (act's cache server). Logs go to `~/.cache/ci-steps/logs/`. Under act, OIDC, CodeQL and SARIF upload don't exist; the workflow skips those checks there.
 
 CI (`.github/workflows/self-test.yml`) runs:
@@ -194,6 +220,7 @@ CI (`.github/workflows/self-test.yml`) runs:
 - GitVersion, and vuln-scan against generated bad fixtures (the gates must fail);
 - `release/github` against a stub `gh`;
 - the full stage set for every language on a fixture project. Publishing runs as a dry run, except NuGet (a real push to a folder feed) and Docker (a real push to a throwaway registry, then a digest check on every tag);
+- every golden-path workflow end to end, with the release job as a dry run (Docker: `ci` job only, since its release is covered above). The subdirectory secret-history scan must find a leak that was committed and later deleted;
 - on GitHub only, CodeQL for node, go, ruby, rust and csharp.
 
 `release.yml` (manual) releases this repo with its own actions and moves the major tag.

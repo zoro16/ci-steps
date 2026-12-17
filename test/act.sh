@@ -29,12 +29,38 @@ if [[ -n $src ]]; then
   done
 fi
 
+# The golden-path workflows call this repo's actions as your-org/ci-steps/<path>@v1. act's --local-repository would
+# switch it to in-memory clones of every action (codeql-action alone exhausts RAM), so instead: snapshot the working
+# tree into a throwaway git repo tagged v1, and point act's offline cache entry for each such action at it.
+self=$cache/self-snapshot
+rm -rf "$self" && mkdir -p "$self"
+while IFS= read -r -d '' f; do
+  if [[ -e $f ]]; then cp --parents -- "$f" "$self"; fi  # skips files deleted but not yet staged
+done < <(git ls-files -z --cached --others --exclude-standard)
+git -C "$self" init -q && git -C "$self" add -A
+git -C "$self" -c user.name=act -c user.email=act@localhost commit -qm snapshot && git -C "$self" tag v1
+while IFS= read -r path; do
+  ln -sfn "$self" "$actions/your-org-ci-steps-${path//\//-}@v1"
+done < <(grep -rhoE 'your-org/ci-steps/[a-z/-]+@v1' .github/workflows | sed -E 's#your-org/ci-steps/(.*)@v1#\1#' | sort -u)
+
 act_args=(push -W "$WF" --bind --pull=false --action-offline-mode -P "ubuntu-latest=$IMAGE"
+  --artifact-server-path "$cache/artifacts"
   --container-options "-v $cache:$cache"
   --env "CI_STEPS_CACHE=$cache" --env "DOTNET_INSTALL_DIR=$cache/dotnet")
 
 jobs=("$@")
 [[ ${#jobs[@]} -gt 0 ]] || mapfile -t jobs < <(yq -r '.jobs | keys | .[]' "$WF")
+# Release steps rewrite versions in the fixtures (package.json, Cargo.toml, version.rb) and setup/build steps leave
+# ignored files (vendor/bundle, target, bin/obj, .terraform) owned by the container's root. After each job, restore
+# the fixture files the job changed (never ones you had already changed) and remove ignored files in test/fixtures.
+tidy_fixtures() {
+  local f
+  while IFS= read -r f; do
+    grep -qxF "$f" <<<"$1" || git checkout -q -- "$f"
+  done < <(git diff --name-only -- test/fixtures)
+  docker run --rm -v "$PWD:$PWD" -w "$PWD" "$IMAGE" git -c safe.directory='*' clean -fdXq test/fixtures
+}
+
 failed=0
 for job in "${jobs[@]}"; do
   # Matrix legs run one at a time: under act they share the host network (and ports).
@@ -43,12 +69,14 @@ for job in "${jobs[@]}"; do
   for leg in "${legs[@]}"; do
     name=$job${leg:+-${leg#*:}}
     log=$cache/logs/$name.log
+    dirty=$(git diff --name-only -- test/fixtures)
     if "$ACT" "${act_args[@]}" -j "$job" ${leg:+--matrix "$leg"} >"$log" 2>&1; then
       echo "ok    $name"
     else
       echo "FAIL  $name  (log: $log)"
       failed=1
     fi
+    tidy_fixtures "$dirty"
   done
 done
 exit $failed

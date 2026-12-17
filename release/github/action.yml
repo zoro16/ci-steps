@@ -28,6 +28,10 @@ inputs:
     description: auto (when the version has a pre-release label) | true | false
     required: false
     default: auto
+  dry-run:
+    description: Print what would be released without calling GitHub.
+    required: false
+    default: 'false'
 outputs:
   tag:
     description: Tag name.
@@ -49,12 +53,24 @@ runs:
         FILES: ${{ inputs.files }}
         DRAFT: ${{ inputs.draft }}
         PRERELEASE: ${{ inputs.prerelease }}
+        DRY_RUN: ${{ inputs.dry-run }}
       run: |
         set -euo pipefail
         [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]] || { echo "::error::not a semver: '$VERSION'"; exit 1; }
         tag="$PREFIX$VERSION"
         echo "tag=$tag" >>"$GITHUB_OUTPUT"
-        if url=$(gh release view "$tag" --json url -q .url 2>/dev/null); then
+        if [[ $DRY_RUN == true ]]; then
+          shopt -s nullglob globstar
+          while IFS= read -r pattern; do
+            [[ -z $pattern ]] && continue
+            # shellcheck disable=SC2206 # glob expansion intended
+            matched=($pattern)
+            (( ${#matched[@]} )) || { echo "::error::no files match '$pattern'"; exit 1; }
+            echo "would attach: ${matched[*]}"
+          done <<<"$FILES"
+          echo "dry run: would create release $tag at $TARGET"
+          url=''
+        elif url=$(gh release view "$tag" --json url -q .url 2>/dev/null); then
           echo "::notice::release $tag already exists, skipping"
         else
           args=(--target "$TARGET" --title "$tag" --generate-notes)
@@ -72,4 +88,4 @@ runs:
           url=$(gh release create "$tag" "${args[@]}" "${assets[@]}")
         fi
         echo "url=$url" >>"$GITHUB_OUTPUT"
-        echo "### Release [$tag]($url)" >>"$GITHUB_STEP_SUMMARY"
+        if [[ -n $url ]]; then echo "### Release [$tag]($url)" >>"$GITHUB_STEP_SUMMARY"; else echo "### Release $tag — dry run" >>"$GITHUB_STEP_SUMMARY"; fi

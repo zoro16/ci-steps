@@ -1,0 +1,131 @@
+name: node
+# Golden path for an npm package. Build, test and pack in a job with no secrets and no OIDC token; publish the packed
+# tarball (no install, no lifecycle scripts) from a job that builds nothing.
+#   jobs:
+#     node:
+#       uses: your-org/ci-steps/.github/workflows/node.yml@v1
+#       permissions: {contents: write, id-token: write, actions: read, security-events: write}
+#       with: {release: ${{ github.ref == 'refs/heads/main' }}}
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: Directory containing package.json.
+        type: string
+        default: .
+      codeql:
+        description: Run CodeQL and upload SARIF to code scanning (the caller must grant security-events write).
+        type: boolean
+        default: true
+      integration-test:
+        description: Run the test:integration script.
+        type: boolean
+        default: true
+      release:
+        description: Publish and create the GitHub release; typically github.ref == 'refs/heads/main'.
+        type: boolean
+        default: false
+      dry-run:
+        description: Go through the release job without publishing anything.
+        type: boolean
+        default: false
+      environment:
+        description: GitHub Environment for the release job (required reviewers, environment-scoped OIDC trust).
+        type: string
+        default: ''
+      registry:
+        description: npm registry to publish to.
+        type: string
+        default: https://registry.npmjs.org
+    secrets:
+      npm-token:
+        description: npm token. Omit for npm trusted publishing.
+        required: false
+    outputs:
+      semver:
+        description: Version built (and released).
+        value: ${{ jobs.ci.outputs.semver }}
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    outputs:
+      semver: ${{ steps.v.outputs.semver }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: v
+        uses: your-org/ci-steps/version@v1
+      - uses: your-org/ci-steps/setup/node@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+      - uses: your-org/ci-steps/lint/node@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+      - uses: your-org/ci-steps/unit-test/node@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+      - if: inputs.integration-test
+        uses: your-org/ci-steps/integration-test/node@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+      - uses: your-org/ci-steps/static-analysis/node@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+          codeql: ${{ inputs.codeql }}
+      - uses: your-org/ci-steps/vuln-scan/node@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+      - uses: your-org/ci-steps/vuln-scan/common@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+          upload-sarif: ${{ inputs.codeql }}
+      - name: pack
+        if: inputs.release
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          VERSION: ${{ steps.v.outputs.semver }}
+        run: |
+          npm version "$VERSION" --no-git-tag-version --allow-same-version >/dev/null
+          mkdir -p "$RUNNER_TEMP/dist" && npm pack --pack-destination "$RUNNER_TEMP/dist"
+      - if: inputs.release
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2 (act 0.2.99 speaks only the v4 artifact protocol)
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/dist/*.tgz
+          if-no-files-found: error
+
+  release:
+    needs: ci
+    if: inputs.release
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0 (see upload-artifact)
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/dist
+      - id: pkg
+        run: |
+          set -- "$RUNNER_TEMP"/dist/*.tgz
+          echo "file=$1" >>"$GITHUB_OUTPUT"
+      - uses: your-org/ci-steps/release/npm@v1
+        with:
+          version: ${{ needs.ci.outputs.semver }}
+          package: ${{ steps.pkg.outputs.file }}
+          registry: ${{ inputs.registry }}
+          token: ${{ secrets.npm-token }}
+          dry-run: ${{ inputs.dry-run }}
+      - uses: your-org/ci-steps/release/github@v1
+        with:
+          version: ${{ needs.ci.outputs.semver }}
+          dry-run: ${{ inputs.dry-run }}

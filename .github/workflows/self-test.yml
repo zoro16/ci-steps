@@ -36,10 +36,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - id: v
-        uses: ./version
-        with:
-          # act runs on the local clone, which may have no remote; GitVersion's normalization requires one.
-          disable-normalization: ${{ github.actor == 'nektos/act' }}
+        uses: ./version  # disable-normalization: auto handles act's remote-less local clone
       - env:
           SEMVER: ${{ steps.v.outputs.semver }}
         run: '[[ $SEMVER =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || { echo "bad semver: $SEMVER"; exit 1; }'
@@ -78,11 +75,28 @@ jobs:
           working-directory: .ci-steps-fixtures/leak
           history: 'false'
           upload-sarif: 'false'
-      - name: both gates must have failed
+      # A secret committed in a subdirectory's history (and since deleted) must be found when scanning that subdirectory.
+      - name: make a repo with a secret in a subdirectory's history
+        run: |
+          r=.ci-steps-fixtures/history && mkdir -p "$r/app" && git -C "$r" init -q
+          echo "aws_access_key_id = AKIA$(tr -dc 'A-Z2-7' </dev/urandom | head -c 16)" >"$r/app/config.ini"
+          git -C "$r" add -A && git -C "$r" -c user.name=t -c user.email=t@example.test commit -qm leak
+          git -C "$r" rm -q app/config.ini && echo ok >"$r/app/README" && git -C "$r" add -A
+          git -C "$r" -c user.name=t -c user.email=t@example.test commit -qm cleanup
+      - id: subhistory
+        continue-on-error: true
+        uses: ./vuln-scan/common
+        with:
+          working-directory: .ci-steps-fixtures/history/app
+          scanners: vuln
+          upload-sarif: 'false'
+      - name: all three gates must have failed
         env:
           VULN: ${{ steps.vuln.outcome }}
           LEAK: ${{ steps.leak.outcome }}
-        run: '[[ $VULN == failure && $LEAK == failure ]] || { echo "vuln=$VULN leak=$LEAK"; exit 1; }'
+          SUBHISTORY: ${{ steps.subhistory.outcome }}
+        run: |
+          [[ $VULN == failure && $LEAK == failure && $SUBHISTORY == failure ]] || { echo "vuln=$VULN leak=$LEAK subhistory=$SUBHISTORY"; exit 1; }
 
   release-github:
     runs-on: ubuntu-latest
@@ -778,3 +792,72 @@ jobs:
           [[ ! -e $RUNNER_TEMP/ci-steps ]]
       - if: always()
         run: docker rm -f ci-steps-ldap ci-steps-kdc ci-steps-keycloak >/dev/null 2>&1 || true
+
+  # Golden-path reusable workflows, end to end (release jobs as dry runs). Locally, test/act.sh maps
+  # your-org/ci-steps@v1 to this checkout; on GitHub they call the published v1.
+  golden-node:
+    uses: ./.github/workflows/node.yml
+    permissions: {contents: write, id-token: write, actions: read, security-events: write}
+    with:
+      working-directory: test/fixtures/node
+      codeql: false
+      release: true
+      dry-run: true
+
+  golden-go:
+    uses: ./.github/workflows/go.yml
+    permissions: {contents: write, id-token: write, actions: read, security-events: write}
+    with:
+      working-directory: test/fixtures/go
+      codeql: false
+      release: true
+      dry-run: true
+
+  golden-rust:
+    uses: ./.github/workflows/rust.yml
+    permissions: {contents: write, id-token: write, actions: read, security-events: write}
+    with:
+      working-directory: test/fixtures/rust
+      codeql: false
+      release: true
+      dry-run: true
+
+  golden-ruby:
+    uses: ./.github/workflows/ruby.yml
+    permissions: {contents: write, id-token: write, actions: read, security-events: write}
+    with:
+      working-directory: test/fixtures/ruby
+      codeql: false
+      release: true
+      dry-run: true
+
+  golden-dotnet:
+    uses: ./.github/workflows/dotnet.yml
+    permissions: {contents: write, id-token: write, actions: read, security-events: write}
+    with:
+      working-directory: test/fixtures/dotnet
+      codeql: false
+      release: true
+      dry-run: true
+
+  golden-terraform:
+    uses: ./.github/workflows/terraform.yml
+    permissions: {contents: write, actions: read, security-events: write}
+    with:
+      working-directory: test/fixtures/terraform
+      codeql: false
+      integration-test: true
+      release: true
+      dry-run: true
+
+  # Release (push, sign) is covered by the docker job against a local registry; here only the ci job runs.
+  golden-docker:
+    uses: ./.github/workflows/docker.yml
+    permissions: {contents: write, packages: write, id-token: write, actions: read, security-events: write}
+    with:
+      image: ghcr.io/example/unused
+      context: test/fixtures/docker
+      structure-test-configs: test/fixtures/docker/container-structure-test.yaml
+      compose-file: test/fixtures/docker/compose.yaml
+      integration-command: curl -fsS http://127.0.0.1:18081/ | grep -q 'ci-steps fixture'
+      codeql: false

@@ -26,6 +26,12 @@ inputs:
     description: public | restricted
     required: false
     default: public
+  package:
+    description: >
+      Tarball from npm pack, already at the version, to publish as is: no version rewrite, no lifecycle scripts. Used by
+      the npm golden workflow to publish from a job that builds nothing.
+    required: false
+    default: ''
   dry-run:
     description: Pack and validate without publishing.
     required: false
@@ -47,13 +53,23 @@ runs:
         DIST_TAG: ${{ inputs.dist-tag }}
         ACCESS: ${{ inputs.access }}
         DRY_RUN: ${{ inputs.dry-run }}
+        PACKAGE: ${{ inputs.package }}
       run: |
         source "$GITHUB_ACTION_PATH/../../lib/common.sh"
         [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]] || die "not a semver: '$VERSION'"
-        npm version "$VERSION" --no-git-tag-version --allow-same-version >/dev/null
+        if [[ -n $PACKAGE ]]; then
+          [[ -f $PACKAGE ]] || die "no such tarball: $PACKAGE"
+          PACKAGE=$(realpath "$PACKAGE")
+          manifest=$(tar -xzOf "$PACKAGE" package/package.json) || die "$PACKAGE is not an npm pack tarball"
+          [[ $(jq -r .version <<<"$manifest") == "$VERSION" ]] || die "$PACKAGE is version $(jq -r .version <<<"$manifest"), not $VERSION"
+          name=$(jq -r .name <<<"$manifest")
+        else
+          npm version "$VERSION" --no-git-tag-version --allow-same-version >/dev/null
+          name=$(jq -r .name package.json)
+        fi
         tag=$DIST_TAG
         if [[ $tag == auto ]]; then if [[ $VERSION == *-* ]]; then tag=next; else tag=latest; fi; fi
-        args=(publish --registry "$REGISTRY" --access "$ACCESS" --tag "$tag")
+        args=(publish ${PACKAGE:+"$PACKAGE"} --registry "$REGISTRY" --access "$ACCESS" --tag "$tag")
         [[ $DRY_RUN == true ]] && args+=(--dry-run)
         if [[ -n $TOKEN ]]; then
           # Private userconfig so the token never lands in the repo's .npmrc.
@@ -68,6 +84,6 @@ runs:
         [[ $DRY_RUN != true && -n ${ACTIONS_ID_TOKEN_REQUEST_URL:-} ]] && args+=(--provenance)
         echo "+ npm ${args[*]}"
         npm "${args[@]}"
-        pkg="$(jq -r .name package.json)@$VERSION"
+        pkg="$name@$VERSION"
         echo "package=$pkg" >>"$GITHUB_OUTPUT"
         echo "### npm $pkg ($tag)$([[ $DRY_RUN == true ]] && echo ' — dry run')" >>"$GITHUB_STEP_SUMMARY"
