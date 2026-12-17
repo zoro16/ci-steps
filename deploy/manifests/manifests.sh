@@ -46,8 +46,14 @@ set_image() {
         else (.images // []) + [$e] end)' "$k"
 }
 msg=${MESSAGE:-"deploy $NAME ${TAG:-${DIGEST:-$NEW_NAME}} to $OVERLAY"}
-# commit_change: edit and commit; fails when the overlay already says this.
-commit_change() { set_image && git add -- "$k" && ! git diff --cached --quiet && git commit -qm "$msg"; }
+# commit_change: edit and commit. Returns 1 only when the overlay already says this; any error ends the job (an edit
+# that silently failed must not look like "nothing to deploy").
+commit_change() {
+  set_image || die "could not set $NAME in $k"
+  git add -- "$k" || die "git add $k failed"
+  if git diff --cached --quiet; then return 1; fi
+  git commit -qm "$msg" || die "git commit failed"
+}
 
 changed=true pr=''
 if [[ $MODE == push ]]; then
@@ -57,7 +63,8 @@ if [[ $MODE == push ]]; then
     [[ $attempt -lt 5 ]] || die "push to $REF was rejected 5 times"
     echo "push rejected (another change landed first), redoing the edit on top of it"
     sleep $((attempt * 2))
-    git fetch -q --depth 1 origin "$REF" && git reset -q --hard FETCH_HEAD
+    git fetch -q --depth 1 origin "$REF" || die "fetching $REF failed"
+    git reset -q --hard FETCH_HEAD || die "resetting to $REF failed"
   done
 else
   ref=${TAG:-${DIGEST:7:12}}

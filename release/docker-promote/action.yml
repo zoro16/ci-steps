@@ -19,6 +19,21 @@ inputs:
     description: auto (stable versions only) | true | false
     required: false
     default: auto
+  verify:
+    description: >-
+      Check the image's cosign keyless signature before promoting (release/docker signs by default): it must come
+      from a GitHub Actions run of this repository on signed-ref. 'false' only for images CD doesn't sign; then
+      anyone able to push a tree-* tag to the registry decides what gets released.
+    required: false
+    default: 'true'
+  signed-ref:
+    description: Git ref the signing workflow run must have been on (where CD builds).
+    required: false
+    default: refs/heads/main
+  certificate-identity-regexp:
+    description: Signing workflow identity (the workflow file in the certificate), as a regular expression.
+    required: false
+    default: '^https://github\.com/[^/]+/[^/]+/\.github/workflows/[^@]+@.+$'
 outputs:
   digest:
     description: Digest of the promoted image (sha256:…), unchanged by the promotion.
@@ -29,6 +44,8 @@ outputs:
 runs:
   using: composite
   steps:
+    - if: inputs.verify == 'true'
+      uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
     - id: promote
       shell: bash
       env:
@@ -36,6 +53,10 @@ runs:
         VERSION: ${{ inputs.version }}
         FROM: ${{ inputs.from }}
         LATEST: ${{ inputs.latest }}
+        VERIFY: ${{ inputs.verify }}
+        SIGNED_REF: ${{ inputs.signed-ref }}
+        IDENTITY: ${{ inputs.certificate-identity-regexp }}
+        REPOSITORY: ${{ github.repository }}
       run: |
         source "$GITHUB_ACTION_PATH/../../lib/common.sh"
         [[ -n $FROM ]] || FROM=$(tree_tag) || die "no checkout to read the source tree from: check out first or set from"
@@ -44,6 +65,18 @@ runs:
         digest() { docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -r .digest; }
         src=$(digest "$IMAGE:$FROM") \
           || die "no image $IMAGE:$FROM. CD pushes one per source tree: was this content built on main? (A fix made only on the release branch changes the tree and needs its own build.)"
+        # Anyone who can push to the registry can push a tree-* tag: only promote what CD signed.
+        if [[ $VERIFY == true ]]; then
+          cosign verify "$IMAGE@$src" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity-regexp "$IDENTITY" \
+            --certificate-github-workflow-repository "$REPOSITORY" \
+            --certificate-github-workflow-ref "$SIGNED_REF" >/dev/null \
+            || die "$IMAGE@$src ($FROM) has no valid signature from a $REPOSITORY workflow run on $SIGNED_REF: refusing to promote"
+          echo "signature ok: $REPOSITORY on $SIGNED_REF"
+        else
+          echo "::warning::verify is false: promoting $IMAGE@$src without checking who built it"
+        fi
         args=(); for t in "${tags[@]}"; do args+=(-t "$t"); done
         docker buildx imagetools create "${args[@]}" "$IMAGE@$src"
         # One source, no annotations: imagetools re-tags the existing manifest. Check nothing was re-assembled.

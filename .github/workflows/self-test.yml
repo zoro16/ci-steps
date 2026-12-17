@@ -395,11 +395,21 @@ jobs:
           [[ $(digest 1.3.0-rc.1) == "$PRE" ]] || { echo "pre-release tag wrong"; exit 1; }
           ! grep -q ':latest$' <<<"$PRE_TAGS" || { echo "pre-release must not move latest"; exit 1; }
       # Both pushes above came from this checkout's tree, so tree-<tree> is the last one (1.3.0-rc.1).
+      - name: envsubst for sigstore/cosign-installer (GitHub runners have it; act's image doesn't)
+        run: command -v envsubst >/dev/null || { apt-get update -qq && apt-get install -y -qq gettext-base >/dev/null; }
+      # The test images are unsigned (no keyless signing here), so promotion with verify must refuse them.
+      - id: promote-unsigned
+        continue-on-error: true
+        uses: ./release/docker-promote
+        with:
+          image: ${{ env.REPO }}
+          version: 2.0.0
       - id: promote
         uses: ./release/docker-promote
         with:
           image: ${{ env.REPO }}
           version: 2.0.0
+          verify: 'false'
       - id: promote-missing
         continue-on-error: true
         uses: ./release/docker-promote
@@ -412,6 +422,7 @@ jobs:
           PRE: ${{ steps.pre.outputs.digest }}
           PROMOTED: ${{ steps.promote.outputs.digest }}
           MISSING: ${{ steps.promote-missing.outcome }}
+          UNSIGNED: ${{ steps.promote-unsigned.outcome }}
         run: |
           [[ $PROMOTED == "$PRE" ]] || { echo "promoted $PROMOTED, expected the rc digest $PRE"; exit 1; }
           for t in 2.0.0 2.0 2 latest; do
@@ -420,6 +431,7 @@ jobs:
             [[ $got == "$PRE" ]] || { echo "tag $t is $got, expected $PRE"; exit 1; }
           done
           [[ $MISSING == failure ]] || { echo "promoting a tree that was never built must fail"; exit 1; }
+          [[ $UNSIGNED == failure ]] || { echo "promoting an unsigned image with verify must fail"; exit 1; }
       - uses: ./auth/cleanup
         if: always()
       - name: logged out

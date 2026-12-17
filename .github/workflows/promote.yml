@@ -37,6 +37,16 @@ on:
         description: Move the latest tag too, auto (stable versions only) | true | false.
         type: string
         default: auto
+      verify:
+        description: >-
+          Promote only an image signed by a run of this repository on signed-ref (docker.yml signs by default).
+          false = trust whatever carries the tree-* tag.
+        type: boolean
+        default: true
+      signed-ref:
+        description: Branch CD builds and signs on.
+        type: string
+        default: refs/heads/main
       github-release:
         description: Create the git tag and GitHub release.
         type: boolean
@@ -111,6 +121,8 @@ jobs:
           image: ${{ inputs.image }}
           version: ${{ needs.version.outputs.semver }}
           latest: ${{ inputs.latest }}
+          verify: ${{ inputs.verify }}
+          signed-ref: ${{ inputs.signed-ref }}
       - id: gh
         if: inputs.github-release
         uses: zoro16/ci-steps/release/github@v1
