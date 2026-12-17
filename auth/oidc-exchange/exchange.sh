@@ -4,8 +4,10 @@
 source "$(dirname "${BASH_SOURCE[0]}")/../../lib/common.sh"
 : "${CLIENT_SECRET:=}" "${SUBJECT_TOKEN:=}" "${SUBJECT_TOKEN_TYPE:=urn:ietf:params:oauth:token-type:jwt}" "${GITHUB_AUDIENCE:=}"
 : "${AUDIENCE:=}" "${RESOURCE:=}" "${SCOPE:=}" "${CLIENT_AUTH:=none}" "${ENV_NAME:=IDP_ACCESS_TOKEN}"
-[[ $TOKEN_URL == https://* || $TOKEN_URL == http://127.0.0.1[:/]* || $TOKEN_URL == http://localhost[:/]* ]] \
-  || die "token-url must be https:// (http only for localhost)"
+# Whole-authority match, no userinfo: "http://localhost:@evil.example/" must not pass as localhost.
+[[ $TOKEN_URL =~ ^https://[^/@?#[:space:]]+(/[^[:space:]]*)?$ \
+  || $TOKEN_URL =~ ^http://(127\.0\.0\.1|localhost)(:[0-9]+)?(/[^[:space:]]*)?$ ]] \
+  || die "token-url must be https:// (http only for localhost), without user info"
 mask "$CLIENT_SECRET"
 mask "$SUBJECT_TOKEN"
 
@@ -51,7 +53,7 @@ case $CLIENT_AUTH in
 esac
 
 truncate -s -1 "$form"  # trailing '&'
-resp=$(curl -sS --retry 3 -w '\n%{http_code}' "${auth[@]}" -H 'Accept: application/json' \
+resp=$(curl -sS --proto '=https,http' --max-redirs 0 --retry 3 -w '\n%{http_code}' "${auth[@]}" -H 'Accept: application/json' \
   --data "@$form" "$TOKEN_URL") || { rm -f "$form" "$form.hdr"; die "token request to $TOKEN_URL failed"; }
 rm -f "$form" "$form.hdr"
 code=${resp##*$'\n'} body=${resp%$'\n'*}

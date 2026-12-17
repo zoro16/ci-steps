@@ -21,10 +21,13 @@ umask 077
 case $METHOD in
   kubeconfig)
     [[ -n $KUBECONFIG_CONTENT ]] || die "method kubeconfig needs the kubeconfig input"
-    # Mask the credential values, not every line (that would hide words like 'apiVersion' everywhere in the log).
-    grep -oE '(token|client-key-data|client-certificate-data|password): *[^ ]+' <<<"$KUBECONFIG_CONTENT" \
-      | while IFS= read -r l; do mask "${l#*: }"; done || true
     printf '%s\n' "$KUBECONFIG_CONTENT" >"$kc"
+    # Mask the credential values, parsed properly (quoted, block or flow YAML alike), not every line:
+    # masking lines would hide words like 'apiVersion' everywhere in the log.
+    creds=$(kubectl config view --raw -o json --kubeconfig "$kc") || die "kubeconfig input does not parse"
+    while IFS= read -r v; do mask "$v"; done < <(jq -r '.users[]?.user // {} | (.token, .password,
+      ."client-key-data", ."client-certificate-data", (."auth-provider".config // {} | .[]),
+      (.exec.env // [] | .[].value)) | select(type == "string" and . != "")' <<<"$creds")
     ;;
   token)
     [[ -n $SERVER && -n $TOKEN ]] || die "method token needs server and token"

@@ -29,17 +29,12 @@ outputs:
 runs:
   using: composite
   steps:
-    - id: tp
-      if: inputs.token == '' && inputs.dry-run != 'true'
-      uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
     - id: p
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
         VERSION: ${{ inputs.version }}
         PACKAGE: ${{ inputs.package }}
-        DRY_RUN: ${{ inputs.dry-run }}
-        CARGO_REGISTRY_TOKEN: ${{ inputs.token || steps.tp.outputs.token }}
       run: |
         source "$GITHUB_ACTION_PATH/../../lib/common.sh"
         [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]] || die "not a semver: '$VERSION'"
@@ -51,9 +46,24 @@ runs:
         grep -qE '^version\.workspace *= *true' "$manifest" && die "$manifest inherits its version from the workspace; set it there"
         sed -i -E '0,/^version *= *"[^"]*"/s//version = "'"$VERSION"'"/' "$manifest"
         name=$(cargo metadata --no-deps --format-version 1 | jq -r --arg m "$manifest" '.packages[] | select(.manifest_path == $m) | .name')
-        args=(publish "${sel[@]}" --allow-dirty)  # dirty: the version rewrite above
-        [[ $DRY_RUN == true ]] && args+=(--dry-run)
-        echo "+ cargo ${args[*]}"
-        cargo "${args[@]}"
+        # Build and verify here, with no token in the environment: build scripts and proc-macros run now.
+        cargo package "${sel[@]}" --allow-dirty  # dirty: the version rewrite above
         echo "crate=$name@$VERSION" >>"$GITHUB_OUTPUT"
-        echo "### crates.io $name@$VERSION$([[ $DRY_RUN == true ]] && echo ' — dry run')" >>"$GITHUB_STEP_SUMMARY"
+    - id: tp
+      if: inputs.token == '' && inputs.dry-run != 'true'
+      uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+    # Only this step sees the token, and --no-verify means it compiles nothing.
+    - if: inputs.dry-run != 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        PACKAGE: ${{ inputs.package }}
+        CARGO_REGISTRY_TOKEN: ${{ inputs.token || steps.tp.outputs.token }}
+      run: |
+        sel=(); if [[ -n $PACKAGE ]]; then sel=(-p "$PACKAGE"); fi
+        cargo publish "${sel[@]}" --allow-dirty --no-verify
+    - shell: bash
+      env:
+        CRATE: ${{ steps.p.outputs.crate }}
+        DRY_RUN: ${{ inputs.dry-run }}
+      run: echo "### crates.io $CRATE$([[ $DRY_RUN == true ]] && echo ' — dry run (packaged and verified, not published)')" >>"$GITHUB_STEP_SUMMARY"
