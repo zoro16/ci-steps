@@ -1,0 +1,39 @@
+name: ci-steps/static-analysis/go
+description: staticcheck plus CodeQL SAST for Go. Run setup/go first.
+inputs:
+  working-directory:
+    description: Directory containing go.mod.
+    required: false
+    default: .
+  staticcheck-version:
+    description: honnef.co/go/tools version (fetched through the Go module proxy and checksum database).
+    required: false
+    default: v0.8.2
+  command:
+    description: Shell command to run instead of staticcheck.
+    required: false
+    default: ''
+  codeql:
+    description: Run CodeQL (needs security-events write; private repos need GitHub Code Security).
+    required: false
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        COMMAND: ${{ inputs.command }}
+        DEFAULT: go run "honnef.co/go/tools/cmd/staticcheck@$STATICCHECK_VERSION" ./...
+        STATICCHECK_VERSION: ${{ inputs.staticcheck-version }}
+      run: '"$GITHUB_ACTION_PATH/../../lib/run.sh"'
+    - if: inputs.codeql == 'true'
+      uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+      with:
+        languages: go
+        build-mode: autobuild
+        source-root: ${{ inputs.working-directory }}
+    - if: inputs.codeql == 'true'
+      uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+      with:
+        category: /language:go/${{ inputs.working-directory }}

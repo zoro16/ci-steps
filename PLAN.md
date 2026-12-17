@@ -279,8 +279,9 @@ jobs:
 |---|---|---|
 | 1 ✅ | `version`, `vuln-scan/common`, `release/github`, `auth/vault` (+OpenBao), `auth/oidc-token`, `auth/command`, `auth/cleanup`, self-test harness | One real repo uses them |
 | 2 ✅ | Full stage set for the **two most-used languages** (Node.js + Docker), plus `auth/registry` and the cloud auth (aws/azure/gcp) you actually use | Two real repos migrated |
-| 3 ✅ | Fix the input conventions from phase 2 pain points; tag `v1` | Conventions frozen |
-| 4 | Remaining languages (mostly copy-and-adapt), Docker, `auth/kerberos`, `auth/ldap`, `auth/oidc-exchange`, `auth/kubernetes` | All matrix cells that apply are filled |
+| 3 ✅ | Fix the input conventions from phase 2 pain points | Conventions written down and checked in CI |
+| 4 ✅ | Remaining languages (mostly copy-and-adapt), Docker, `auth/kerberos`, `auth/ldap`, `auth/oidc-exchange`, `auth/kubernetes` | All matrix cells that apply are filled (React Native native builds pending, see below) |
+| → v1 | Push; GitHub CI green (OIDC, CodeQL, SARIF, cosign); one real repo per language family migrated; tag `v1` | The phase 1–2 "done when" criteria actually met |
 | 5 | Optional golden-path reusable workflows per language | |
 
 Not every cell of the 8 languages × 9 stages matrix applies (e.g. deploy for a Terraform module or library crate). Build only the cells someone needs.
@@ -305,7 +306,21 @@ Not every cell of the 8 languages × 9 stages matrix applies (e.g. deploy for a 
 - `unit-test/docker` `config` → `configs`.
 - Scanners now output their SARIF paths.
 
-There are no generated per-action READMEs: each `action.yml` description plus the README table is the reference. Tagged `v1.0.0` and `v1`.
+There are no generated per-action READMEs: each `action.yml` description plus the README table is the reference.
+
+`v1.0.0` / `v1` were tagged at the end of phase 3 and then **removed** (they were never pushed). The phase 1 and 2 "done when" criteria (real repos using the actions) weren't met, and nothing had run on GitHub-hosted runners. `v1` waits for the "→ v1" row above.
+
+**Phase 4 (done, 2026-12-17):** the Go, Rust, Ruby, .NET and Terraform-module stage sets, `auth/oidc-exchange`, `auth/ldap`, `auth/kerberos`, `auth/kubernetes`, `deploy/kubernetes` and `static-analysis/codeql`. Every new job passes under act against real servers: OpenLDAP with a throwaway CA, an MIT KDC built from `test/fixtures/kdc`, Keycloak 26 with a real RFC 8693 exchange, and k3s. Changes from the plan:
+- **`static-analysis/codeql`** is generic (`language` input) and replaces `static-analysis/{ruby,rust,dotnet}`. Only Node (type check) and Go (staticcheck) have their own static-analysis action, because they add a non-CodeQL tool.
+- **No `vuln-scan/{ruby,rust,terraform}`.** `vuln-scan/common`'s Trivy already reads `Gemfile.lock` and `Cargo.lock` and checks Terraform misconfig. `vuln-scan/go` (govulncheck reachability) and `vuln-scan/dotnet` add something Trivy doesn't.
+- **No static-analysis, release or deploy for Terraform modules.** Misconfig is vuln-scan's job, and a module release is a git tag (`release/github`). Root-module `deploy/terraform` (plan/apply with a backend) is left for when someone needs it.
+- **Stage steps that run one command** share `lib/run.sh` (`command` overrides the default). The lint/unit/integration defaults are listed in the README.
+- **Toolchains install themselves when missing,** because self-hosted and act runners lack them. Terraform, kubectl and rustup-init are checksum-verified and kept in the tool cache or `CI_STEPS_CACHE`. apt packages (`ldap-utils`, `krb5-user`) go through `apt_install`, which also caches with `CI_STEPS_CACHE`.
+- **Trusted publishing (OIDC) everywhere it exists:** crates.io (`rust-lang/crates-io-auth-action`), RubyGems (`configure-rubygems-credentials`), nuget.org (`NuGet/login`). Each also takes a token.
+- **`test/pins.sh`** checks that every pinned SHA is the commit its `# vX.Y.Z` comment names. It was added after a mistyped SHA got past the 40-hex check.
+- **`deploy/kubernetes` is kubectl only.** Helm users run `helm upgrade --install --wait` themselves, because wrapping it would add nothing.
+- **React Native: not done.** The JS side works with the Node actions. Native Android/iOS builds, Detox/Maestro tests and store releases need a decision first: Expo EAS or bare fastlane, Android only or iOS too (macOS runners cost about 10×). They can't be tested here (no Android SDK or macOS), so they're left out rather than shipped untested.
+- **Known gaps:** `release/goreleaser` only runs as a snapshot (a real run needs a pushed tag). The cloud kubeconfig methods (eks/aks/gke) and trusted publishing need real accounts and are lint-only. `auth/kerberos` and `auth/ldap` are Linux-only.
 
 ## 12. Risks and gotchas
 

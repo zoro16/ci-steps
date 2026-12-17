@@ -1,0 +1,24 @@
+name: ci-steps/setup/ruby
+description: Install Ruby (.ruby-version / .tool-versions / mise.toml unless given) and the bundle, cached (ruby/setup-ruby).
+inputs:
+  ruby-version:
+    description: Ruby version. 'default' = the version file in working-directory.
+    required: false
+    default: default
+  working-directory:
+    description: Directory containing the Gemfile.
+    required: false
+    default: .
+outputs:
+  ruby-prefix:
+    description: Ruby installation prefix.
+    value: ${{ steps.ruby.outputs.ruby-prefix }}
+runs:
+  using: composite
+  steps:
+    - id: ruby
+      uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+      with:
+        ruby-version: ${{ inputs.ruby-version }}
+        working-directory: ${{ inputs.working-directory }}
+        bundler-cache: true

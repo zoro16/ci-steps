@@ -1,0 +1,44 @@
+name: ci-steps/setup/dotnet
+description: Install the .NET SDK (global.json unless given) and restore packages, cached when packages.lock.json files exist.
+inputs:
+  dotnet-version:
+    description: SDK version, e.g. 10.0.x. Empty = global.json if present, else 10.0.x.
+    required: false
+    default: ''
+  working-directory:
+    description: Directory containing the solution or project.
+    required: false
+    default: .
+outputs:
+  dotnet-version:
+    description: Installed SDK version.
+    value: ${{ steps.dotnet.outputs.dotnet-version }}
+runs:
+  using: composite
+  steps:
+    - id: detect
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        VERSION: ${{ inputs.dotnet-version }}
+      run: |
+        if [[ -z $VERSION && -f global.json ]]; then echo "global-json=$(pwd)/global.json" >>"$GITHUB_OUTPUT"
+        else echo "version=${VERSION:-10.0.x}" >>"$GITHUB_OUTPUT"; fi
+        if [[ -n $(find . -name packages.lock.json -not -path '*/obj/*' -print -quit) ]]; then
+          echo "lock=$(pwd)/**/packages.lock.json" >>"$GITHUB_OUTPUT"
+        fi
+    - id: dotnet
+      uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+      with:
+        dotnet-version: ${{ steps.detect.outputs.version }}
+        global-json-file: ${{ steps.detect.outputs.global-json }}
+        cache: ${{ steps.detect.outputs.lock != '' }}
+        cache-dependency-path: ${{ steps.detect.outputs.lock }}
+    - shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        LOCKED: ${{ steps.detect.outputs.lock != '' }}
+        DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+        DOTNET_NOLOGO: '1'
+      run: |
+        if [[ $LOCKED == true ]]; then dotnet restore --locked-mode; else dotnet restore; fi

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Undo what ci-steps auth actions did in this job: revoke Vault/OpenBao tokens, docker logout, az logout,
-# blank exported env vars (incl. AWS/ARM/GCP ones), wipe state.
+# Undo what ci-steps auth actions did in this job: revoke Vault/OpenBao tokens, docker logout, az logout, kdestroy,
+# blank exported env vars (incl. AWS/ARM/GCP ones), wipe state (kubeconfig, keytab, CA files).
 # Never fails the job: problems are reported as warnings.
 # shellcheck source=lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../lib/common.sh"
@@ -26,6 +26,11 @@ if [[ -f $dir/azure ]]; then
   az logout >/dev/null 2>&1 || true
   az account clear >/dev/null 2>&1 || true
   echo "Logged out of Azure"
+fi
+
+if [[ -f $dir/kerberos ]]; then
+  if KRB5CCNAME="FILE:$dir/krb5cc" KRB5_CONFIG="$dir/krb5.conf" kdestroy 2>/dev/null; then echo "Destroyed Kerberos tickets"
+  else echo "::warning::kdestroy failed"; fi
 fi
 
 if [[ -f $dir/exported ]]; then

@@ -1,0 +1,21 @@
+name: ci-steps/unit-test/terraform
+description: Run terraform test on tests/*.tftest.hcl (use command = plan and mock providers there). Run setup/terraform first.
+inputs:
+  working-directory:
+    description: Module directory.
+    required: false
+    default: .
+  command:
+    description: Shell command to run instead of the default.
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        COMMAND: ${{ inputs.command }}
+        DEFAULT: |
+          terraform test
+      run: '"$GITHUB_ACTION_PATH/../../lib/run.sh"'

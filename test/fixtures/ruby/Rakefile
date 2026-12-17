@@ -1,0 +1,6 @@
+# frozen_string_literal: true
+
+require 'rake/testtask'
+
+Rake::TestTask.new(:test) { |t| t.pattern = 'test/unit/**/*_test.rb' }
+Rake::TestTask.new('test:integration') { |t| t.pattern = 'test/integration/**/*_test.rb' }

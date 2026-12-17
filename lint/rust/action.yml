@@ -1,0 +1,22 @@
+name: ci-steps/lint/rust
+description: cargo fmt --check and cargo clippy with warnings as errors. Run setup/rust first.
+inputs:
+  working-directory:
+    description: Directory containing Cargo.toml.
+    required: false
+    default: .
+  command:
+    description: Shell command to run instead of the default.
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        COMMAND: ${{ inputs.command }}
+        DEFAULT: |
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      run: '"$GITHUB_ACTION_PATH/../../lib/run.sh"'

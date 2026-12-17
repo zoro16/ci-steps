@@ -2,6 +2,8 @@
 
 Reusable GitHub Actions **composite actions**, one per CI step. You choose which steps run and in what order. See [PLAN.md](PLAN.md) for the full roadmap.
 
+> **Status: pre-release (0.x).** Every action except the cloud logins runs in this repo's self-test under [nektos/act](https://github.com/nektos/act), against real servers where it matters: OpenBao, Vault, OpenLDAP, an MIT KDC, Keycloak, k3s, a registry and a NuGet feed. Nothing has run on GitHub-hosted runners yet, so OIDC, CodeQL, SARIF upload, cosign signing, cloud logins (AWS/Azure/GCP, EKS/AKS/GKE) and real publishing (npm, crates.io, RubyGems, NuGet, GoReleaser) are untested end to end. `v1` gets tagged when GitHub CI is green and a real repo uses these actions. Until then, pin a commit SHA.
+
 ## Available
 
 | Action | What it does |
@@ -15,12 +17,40 @@ Reusable GitHub Actions **composite actions**, one per CI step. You choose which
 | `release/github` | Tag and GitHub release for a version; re-runs skip an existing release |
 | `auth/aws` · `auth/azure` · `auth/gcp` | Cloud login with GitHub OIDC (IAM role · Entra ID federated credential, which also exports `ARM_*` for Terraform · Workload Identity Federation) |
 | `auth/registry` | `docker login`: ECR/ACR/Artifact Registry use the cloud session, ghcr.io the job token, others username/password |
+| `auth/oidc-exchange` | **SSO / IdP** token: RFC 8693 exchange of the GitHub OIDC JWT (or any token), or client credentials with a secret or the GitHub JWT as client assertion (Entra ID federation). Okta, Entra ID, Keycloak, Auth0, Dex, Authentik |
+| `auth/ldap` | **OpenLDAP / AD** bind check over LDAPS or StartTLS (cleartext refused), then exports the bind credentials masked |
+| `auth/kerberos` | **Active Directory / Kerberos**: `kinit` from a keytab, exports `KRB5CCNAME`/`KRB5_CONFIG` for GSSAPI clients |
+| `auth/kubernetes` | kubeconfig from a secret, a server + token, or EKS/AKS/GKE via the cloud session; kept outside the workspace |
+| `deploy/kubernetes` | Server-side `kubectl apply` (files or kustomize), then wait for every rollout |
+| `static-analysis/codeql` | CodeQL for any language (ruby, rust, csharp, java-kotlin, python, …) |
 | **Node.js** | |
 | `setup/node` | Node (from `.nvmrc`/`.node-version` or LTS) and install via npm/pnpm/yarn, detected from the lockfile |
 | `lint/node` · `unit-test/node` · `integration-test/node` | Run `lint` / `test` / `test:integration` scripts (or a `command`) |
 | `static-analysis/node` | `typecheck` script (or `tsc --noEmit`) + CodeQL |
 | `vuln-scan/node` | `npm`/`pnpm`/`yarn audit`, gated at `high` |
 | `release/npm` | Set version, publish with trusted publishing (OIDC) or a token, provenance, `next` tag for pre-releases |
+| **Go** | |
+| `setup/go` | Go from `go.mod`, module and build cache |
+| `lint/go` · `unit-test/go` · `integration-test/go` | gofmt + `go vet` · `go test -race` · `go test -tags=integration` |
+| `static-analysis/go` · `vuln-scan/go` | staticcheck + CodeQL · govulncheck (reachable vulnerabilities only) |
+| `release/goreleaser` | GoReleaser binaries and GitHub release (or a snapshot) |
+| **Rust** | |
+| `setup/rust` | Toolchain from `rust-toolchain(.toml)` (installs rustup if missing), clippy, rustfmt, cargo cache |
+| `lint/rust` · `unit-test/rust` · `integration-test/rust` | `cargo fmt --check` + clippy `-D warnings` · lib/bin tests · `tests/` |
+| `release/crate` | Set version, `cargo publish` with crates.io trusted publishing or a token |
+| **Ruby** | |
+| `setup/ruby` | Ruby from `.ruby-version`, cached bundle |
+| `lint/ruby` · `unit-test/ruby` · `integration-test/ruby` | RuboCop · RSpec (`~integration` tag) or `rake test` · RSpec `integration` tag or `rake test:integration` |
+| `release/gem` | Set `VERSION`, build, push with RubyGems trusted publishing or an API key |
+| **C# / .NET** | |
+| `setup/dotnet` | SDK from `global.json`, `restore --locked-mode` with a NuGet cache when lock files exist |
+| `lint/dotnet` · `unit-test/dotnet` · `integration-test/dotnet` | `dotnet format --verify-no-changes` · `dotnet test` without / with `Category=Integration` |
+| `vuln-scan/dotnet` | `dotnet list package --vulnerable`, transitive included, gated at `high` |
+| `release/nuget` | `dotnet pack` with the version, push with nuget.org trusted publishing or an API key |
+| **Terraform modules** | |
+| `setup/terraform` | Terraform from `.terraform-version` (checksum-verified, tool-cached), `init -backend=false`, plugin cache |
+| `lint/terraform` · `unit-test/terraform` · `integration-test/terraform` | `fmt -check` + `validate` · `terraform test` · `terraform test` on `tests/integration` |
+| **React Native** | JS/TS steps: use the Node actions. Native builds and store releases aren't built yet (see PLAN.md §11) |
 | **Docker** | |
 | `setup/docker` | Buildx (+ QEMU for other architectures) |
 | `build/docker` | Build once and load locally: the image the next four steps test |
@@ -31,7 +61,7 @@ Reusable GitHub Actions **composite actions**, one per CI step. You choose which
 | `vuln-scan/docker` | Trivy image scan, SARIF |
 | `release/docker` | Multi-arch push tagged `1.2.3`/`1.2`/`1`/`latest`/`sha-…`, SBOM + provenance, cosign keyless signing |
 
-Runner requirements: bash, curl and jq for every action, plus docker (with compose) for `vuln-scan/*` and the Docker steps. GitHub-hosted Ubuntu runners have all of these.
+Runner requirements: bash, curl and jq for every action, plus docker (with compose) for `vuln-scan/common`, `vuln-scan/docker` and the Docker steps. `auth/ldap` and `auth/kerberos` install `ldap-utils` / `krb5-user` with apt when missing. GitHub-hosted Ubuntu runners have the rest. Terraform IaC misconfiguration and Ruby/Rust dependency vulnerabilities are covered by `vuln-scan/common` (Trivy reads `Gemfile.lock` and `Cargo.lock`).
 
 ## Example
 
@@ -111,9 +141,9 @@ Use the server's `ldap` auth method (`method: ldap`, `username`, `password`). Or
         with: { image: 'ghcr.io/${{ github.repository }}', version: '${{ steps.v.outputs.semver }}' }
 ```
 
-## Conventions (frozen at v1)
+## Conventions
 
-`test/conventions.sh` enforces the mechanical rules in CI. Breaking any rule below means `v2`.
+`test/conventions.sh` enforces the mechanical rules in CI, and `test/pins.sh` checks that every pinned SHA really is the tag its comment names. These rules are fixed for `v1`: once it is tagged, breaking one means `v2`.
 
 - **One action per step**, at `<stage>/<language>` (or `auth/<provider>`, `version`, `vuln-scan/common`, `release/<target>`). Each is a composite action named `ci-steps/<path>`, with a description.
 - **Names are kebab-case**, for inputs and outputs alike.
@@ -126,7 +156,7 @@ Use the server's `ldap` auth method (`method: ldap`, `username`, `password`). Or
   - `fail-on`: the gate threshold, using the tool's own levels.
   - `upload-sarif`: send scanner results to code scanning; scanners also output the SARIF path.
   - `token`: a registry or API token.
-- **Two kinds of stage steps.** Steps that run your project's own commands take `script` (a `package.json` script name) and `command` (an override). Steps that wrap a tool take that tool's config instead (`configs`, `compose-file`, `ignore`, …).
+- **Two kinds of stage steps.** Steps that run your project's own commands take `command`, which replaces the default (Node also takes `script`, a `package.json` script name). Steps that wrap a tool take that tool's config instead (`configs`, `compose-file`, `ignore`, …).
 - **Secrets never go into outputs.** They are masked env vars, and `auth/cleanup` blanks them.
 - **No `${{ }}` inside `run:`.** Values reach scripts through `env:`, which prevents script injection.
 - **Everything is pinned.** Third-party actions use full commit SHAs and container images use digests. Downloaded binaries are checksum-verified on every run.
@@ -135,7 +165,8 @@ Use the server's `ldap` auth method (`method: ldap`, `username`, `password`). Or
 
 - Secrets go to env vars only. Composite actions can't declare dynamic outputs, and outputs that contain secrets don't cross jobs.
 - `auth/vault` reads each path once, so a dynamic engine (database, ldap, aws) gives a matching username/password pair.
-- Set `CI_STEPS_CACHE` to a persistent directory (for example on self-hosted runners) to keep the Trivy DB and tool binaries between runs. Unset, they go to `RUNNER_TEMP`.
+- Set `CI_STEPS_CACHE` to a persistent directory (for example on self-hosted runners) to keep the Trivy DB, tool binaries, rustup and apt downloads between runs. Unset, they go to `RUNNER_TEMP` (rustup: its usual home).
+- Release actions rewrite the version in the checkout (`package.json`, `Cargo.toml`, `version.rb`) and don't commit it: the tag is the source of truth.
 - Env names like `PATH`, `LD_*`, `GITHUB_*` and `NODE_OPTIONS` are refused.
 
 ## Development
@@ -148,9 +179,20 @@ VAULT_ADDR=http://127.0.0.1:8200 ROOT_TOKEN=root test/auth.sh
 Run the whole self-test locally as GitHub Actions with [nektos/act](https://github.com/nektos/act):
 
 ```sh
-test/act.sh                # every job; or: test/act.sh node docker
+test/act.sh                # every job; or: test/act.sh go kubernetes
+ACT=/path/to/act test/act.sh   # if act is not on PATH
 ```
 
 Everything is downloaded once and reused: action repos (act offline mode), the Trivy DB, tool binaries and the .NET SDK (in `~/.cache/ci-steps`), Node and GitVersion (act's `act-toolcache` volume), and the npm and buildx caches (act's cache server). Logs go to `~/.cache/ci-steps/logs/`. Under act, OIDC, CodeQL and SARIF upload don't exist; the workflow skips those checks there.
 
-CI (`.github/workflows/self-test.yml`) runs actionlint and shellcheck, the auth tests against OpenBao **and** Vault, GitVersion, vuln-scan against generated bad fixtures (the gates must fail), `release/github` against a stub `gh`, the full Node stage set on a fixture package (publish as a dry run), and the full Docker stage set, pushing to a throwaway local registry and checking every tag's digest. `release.yml` (manual) releases this repo with its own actions and moves the `v1` tag.
+CI (`.github/workflows/self-test.yml`) runs:
+- actionlint, shellcheck, the conventions check and the pin check;
+- the auth tests against OpenBao **and** Vault;
+- `auth/ldap` against OpenLDAP (LDAPS, StartTLS, and the refusals for a wrong password, cleartext and an untrusted CA), `auth/kerberos` against an MIT KDC, and `auth/oidc-exchange` against Keycloak (client credentials, then a real RFC 8693 exchange);
+- `auth/kubernetes` and `deploy/kubernetes` against k3s (kubeconfig and service-account token logins, a rollout, RBAC scoping, cleanup);
+- GitVersion, and vuln-scan against generated bad fixtures (the gates must fail);
+- `release/github` against a stub `gh`;
+- the full stage set for every language on a fixture project. Publishing runs as a dry run, except NuGet (a real push to a folder feed) and Docker (a real push to a throwaway registry, then a digest check on every tag);
+- on GitHub only, CodeQL for node, go, ruby, rust and csharp.
+
+`release.yml` (manual) releases this repo with its own actions and moves the major tag.

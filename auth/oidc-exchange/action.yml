@@ -1,0 +1,81 @@
+name: ci-steps/auth/oidc-exchange
+description: >
+  SSO / IdP access token for CI (Okta, Entra ID, Keycloak, Auth0, Dex, Authentik, …). token-exchange swaps a subject
+  token (default: this job's GitHub OIDC JWT) for an IdP token (RFC 8693); client-credentials gets an app token, with
+  the client authenticated by a secret or by the GitHub OIDC JWT as client assertion (RFC 7523, e.g. Entra ID
+  workload identity federation). The token goes to a masked env var; auth/cleanup blanks it.
+inputs:
+  token-url:
+    description: IdP token endpoint, e.g. https://idp.example/realms/ci/protocol/openid-connect/token
+    required: true
+  client-id:
+    description: OAuth client ID.
+    required: true
+  grant-type:
+    description: token-exchange | client-credentials
+    required: false
+    default: token-exchange
+  client-auth:
+    description: >
+      How the client authenticates. secret-basic / secret-post use client-secret; github-assertion sends the GitHub
+      OIDC JWT as client_assertion (needs id-token write); none for public clients.
+    required: false
+    default: none
+  client-secret:
+    description: Client secret (pass a secret), for secret-basic / secret-post.
+    required: false
+    default: ''
+  subject-token:
+    description: Token to exchange (pass a secret). Empty = this job's GitHub OIDC JWT (needs id-token write).
+    required: false
+    default: ''
+  subject-token-type:
+    description: RFC 8693 type of subject-token.
+    required: false
+    default: urn:ietf:params:oauth:token-type:jwt
+  github-audience:
+    description: Audience of the GitHub OIDC JWT, which the IdP's federation trust expects.
+    required: false
+    default: ''
+  audience:
+    description: Requested audience of the new token (token-exchange 'audience').
+    required: false
+    default: ''
+  resource:
+    description: Requested resource (RFC 8707), if the IdP wants it.
+    required: false
+    default: ''
+  scope:
+    description: Space-separated scopes, e.g. api://app/.default for Entra ID.
+    required: false
+    default: ''
+  env-name:
+    description: Env var to put the access token in.
+    required: false
+    default: IDP_ACCESS_TOKEN
+outputs:
+  expires-in:
+    description: Token lifetime in seconds, as the IdP reports it.
+    value: ${{ steps.x.outputs.expires-in }}
+  issued-token-type:
+    description: RFC 8693 issued_token_type, if the IdP reports it.
+    value: ${{ steps.x.outputs.issued-token-type }}
+runs:
+  using: composite
+  steps:
+    - id: x
+      shell: bash
+      env:
+        TOKEN_URL: ${{ inputs.token-url }}
+        CLIENT_ID: ${{ inputs.client-id }}
+        GRANT_TYPE: ${{ inputs.grant-type }}
+        CLIENT_AUTH: ${{ inputs.client-auth }}
+        CLIENT_SECRET: ${{ inputs.client-secret }}
+        SUBJECT_TOKEN: ${{ inputs.subject-token }}
+        SUBJECT_TOKEN_TYPE: ${{ inputs.subject-token-type }}
+        GITHUB_AUDIENCE: ${{ inputs.github-audience }}
+        AUDIENCE: ${{ inputs.audience }}
+        RESOURCE: ${{ inputs.resource }}
+        SCOPE: ${{ inputs.scope }}
+        ENV_NAME: ${{ inputs.env-name }}
+      run: '"$GITHUB_ACTION_PATH/exchange.sh"'

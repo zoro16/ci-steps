@@ -1,0 +1,29 @@
+{
+  "realm": "ci",
+  "enabled": true,
+  "clients": [
+    {
+      "clientId": "source",
+      "secret": "source-test-secret",
+      "publicClient": false,
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "protocolMappers": [
+        {
+          "name": "audience-target",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {"included.client.audience": "target", "access.token.claim": "true", "id.token.claim": "false"}
+        }
+      ]
+    },
+    {
+      "clientId": "target",
+      "secret": "target-test-secret",
+      "publicClient": false,
+      "serviceAccountsEnabled": false,
+      "standardFlowEnabled": false,
+      "attributes": {"standard.token.exchange.enabled": "true"}
+    }
+  ]
+}

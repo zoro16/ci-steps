@@ -1,0 +1,76 @@
+name: ci-steps/auth/kubernetes
+description: >
+  Point kubectl at a cluster: a kubeconfig (e.g. from auth/vault), a server URL plus token, or EKS / AKS / GKE using the
+  session from auth/aws, auth/azure or auth/gcp. Writes a private kubeconfig outside the workspace, exports KUBECONFIG
+  and checks the connection. Installs kubectl if missing. auth/cleanup removes it.
+inputs:
+  method:
+    description: kubeconfig | token | eks | aks | gke
+    required: true
+  kubeconfig:
+    description: Kubeconfig content (pass a secret), for method kubeconfig.
+    required: false
+    default: ''
+  server:
+    description: API server URL, for method token.
+    required: false
+    default: ''
+  token:
+    description: Bearer token, e.g. a service account token (pass a secret), for method token.
+    required: false
+    default: ''
+  certificate-authority:
+    description: PEM CA bundle of the API server, for method token. Empty = the runner's trust store.
+    required: false
+    default: ''
+  cluster:
+    description: Cluster name, for eks, aks and gke.
+    required: false
+    default: ''
+  region:
+    description: AWS region (eks) or GCP location (gke).
+    required: false
+    default: ''
+  resource-group:
+    description: Azure resource group, for aks.
+    required: false
+    default: ''
+  project:
+    description: GCP project, for gke. Empty = the one from auth/gcp.
+    required: false
+    default: ''
+  namespace:
+    description: Default namespace for the context.
+    required: false
+    default: ''
+  kubectl-version:
+    description: kubectl to install when the runner has none.
+    required: false
+    default: v1.38.0
+outputs:
+  context:
+    description: Current kubectl context.
+    value: ${{ steps.k.outputs.context }}
+runs:
+  using: composite
+  steps:
+    - if: inputs.method == 'gke'
+      uses: google-github-actions/get-gke-credentials@3da1e46a907576cefaa90c484278bb5b259dd395 # v3.0.0
+      with:
+        cluster_name: ${{ inputs.cluster }}
+        location: ${{ inputs.region }}
+        project_id: ${{ inputs.project }}
+    - id: k
+      shell: bash
+      env:
+        METHOD: ${{ inputs.method }}
+        KUBECONFIG_CONTENT: ${{ inputs.kubeconfig }}
+        SERVER: ${{ inputs.server }}
+        TOKEN: ${{ inputs.token }}
+        CA: ${{ inputs.certificate-authority }}
+        CLUSTER: ${{ inputs.cluster }}
+        REGION: ${{ inputs.region }}
+        RESOURCE_GROUP: ${{ inputs.resource-group }}
+        NAMESPACE: ${{ inputs.namespace }}
+        KUBECTL_VERSION: ${{ inputs.kubectl-version }}
+      run: '"$GITHUB_ACTION_PATH/kubernetes.sh"'

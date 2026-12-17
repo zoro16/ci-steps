@@ -60,3 +60,43 @@ node_pm() {
 TRIVY_IMAGE=aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
 # shellcheck disable=SC2034
 GITLEAKS_IMAGE=ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+
+# Where downloaded tools are kept between runs: CI_STEPS_CACHE (persistent, e.g. self-hosted) or the job's temp dir.
+cache_dir() {
+  local d="${CI_STEPS_CACHE:-${RUNNER_TEMP:?}}/$1"
+  mkdir -p "$d" && printf '%s' "$d"
+}
+
+# fetch URL SHA256 DEST: download once into DEST, verify the checksum on every run (a tampered cached copy is caught too).
+fetch() {
+  local url=$1 sum=$2 dest=$3
+  if [[ ! -f $dest ]]; then curl -fsSL --retry 3 -o "$dest.part" "$url" && mv "$dest.part" "$dest"; fi
+  echo "$sum  $dest" | sha256sum -c --quiet - || { rm -f "$dest"; die "checksum mismatch for $url"; }
+}
+
+# arch: amd64 | arm64
+arch() {
+  case $(uname -m) in
+    x86_64) echo amd64 ;;
+    aarch64|arm64) echo arm64 ;;
+    *) die "unsupported architecture $(uname -m)" ;;
+  esac
+}
+
+# apt_install PKG...: install Debian/Ubuntu packages. With CI_STEPS_CACHE the package
+# lists and .debs are kept there, so repeat runs don't download them again.
+apt_install() {
+  command -v apt-get >/dev/null || die "apt-get not found: install $* on this runner first"
+  local sudo='' opts=()
+  [[ $(id -u) == 0 ]] || sudo=sudo
+  if [[ -n ${CI_STEPS_CACHE:-} ]]; then
+    local c; c=$(cache_dir apt)
+    mkdir -p "$c/lists/partial" "$c/archives/partial"
+    opts=(-o "Dir::State::Lists=$c/lists" -o "Dir::Cache::Archives=$c/archives")
+    # Refresh the lists at most once a day.
+    [[ -n $(find "$c/lists" -maxdepth 1 -name '*Packages*' -mtime -1 -print -quit) ]] || $sudo apt-get "${opts[@]}" update -qq
+  else
+    $sudo apt-get update -qq
+  fi
+  $sudo env DEBIAN_FRONTEND=noninteractive apt-get "${opts[@]}" install -y -qq --no-install-recommends "$@" >/dev/null
+}

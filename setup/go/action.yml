@@ -1,0 +1,27 @@
+name: ci-steps/setup/go
+description: Install Go (version from go.mod unless given), cache modules and the build cache, download modules.
+inputs:
+  go-version:
+    description: Go version. Empty = the go/toolchain line of go.mod.
+    required: false
+    default: ''
+  working-directory:
+    description: Directory containing go.mod.
+    required: false
+    default: .
+outputs:
+  go-version:
+    description: Installed Go version.
+    value: ${{ steps.go.outputs.go-version }}
+runs:
+  using: composite
+  steps:
+    - id: go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version: ${{ inputs.go-version }}
+        go-version-file: ${{ inputs.go-version == '' && format('{0}/go.mod', inputs.working-directory) || '' }}
+        cache-dependency-path: ${{ inputs.working-directory }}/go.*  # go.sum is absent when there are no dependencies
+    - shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: go mod download

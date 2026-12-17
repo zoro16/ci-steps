@@ -1,0 +1,70 @@
+name: ci-steps/auth/ldap
+description: >
+  OpenLDAP / Active Directory: verify a service account's bind over TLS (ldaps:// or StartTLS), then export the bind
+  credentials as masked env vars for tools that need them raw. Prefer Vault/OpenBao LDAP secrets (auth/vault) to
+  storing the password in GitHub. auth/cleanup blanks the vars.
+inputs:
+  url:
+    description: Server URL, e.g. ldaps://dc1.corp.example:636. ldap:// is allowed only with start-tls.
+    required: true
+  bind-dn:
+    description: Bind DN (cn=svc,ou=…,dc=…) or, for AD, user@corp.example.
+    required: true
+  password:
+    description: Bind password (pass a secret).
+    required: true
+  start-tls:
+    description: Upgrade an ldap:// connection with StartTLS (required for ldap://).
+    required: false
+    default: 'false'
+  ca-cert:
+    description: PEM CA bundle for the server certificate. Empty = the runner's trust store.
+    required: false
+    default: ''
+  env-prefix:
+    description: Prefix of the exported vars <prefix>URL, <prefix>BIND_DN, <prefix>BIND_PASSWORD (and <prefix>CA_CERT_FILE).
+    required: false
+    default: LDAP_
+outputs:
+  whoami:
+    description: Identity the server reports for the bind (ldapwhoami).
+    value: ${{ steps.l.outputs.whoami }}
+runs:
+  using: composite
+  steps:
+    - id: l
+      shell: bash
+      env:
+        URL: ${{ inputs.url }}
+        BIND_DN: ${{ inputs.bind-dn }}
+        PASSWORD: ${{ inputs.password }}
+        START_TLS: ${{ inputs.start-tls }}
+        CA_CERT: ${{ inputs.ca-cert }}
+        PREFIX: ${{ inputs.env-prefix }}
+      run: |
+        source "$GITHUB_ACTION_PATH/../../lib/common.sh"
+        mask "$PASSWORD"
+        case $URL in
+          ldaps://*) tls=() ;;
+          ldap://*) [[ $START_TLS == true ]] || die "ldap:// would send the password in clear text: use ldaps:// or start-tls: true"; tls=(-ZZ) ;;
+          *) die "url must start with ldaps:// or ldap://" ;;
+        esac
+        command -v ldapwhoami >/dev/null || apt_install ldap-utils
+        dir=$(state_dir)
+        if [[ -n $CA_CERT ]]; then
+          printf '%s\n' "$CA_CERT" >"$dir/ldap-ca.pem"
+          export LDAPTLS_CACERT="$dir/ldap-ca.pem"
+        fi
+        export LDAPTLS_REQCERT=demand
+        # Password via a 0600 file, never on the command line.
+        (umask 077; printf '%s' "$PASSWORD" >"$dir/ldap-pw")
+        who=$(ldapwhoami -x -H "$URL" "${tls[@]}" -D "$BIND_DN" -y "$dir/ldap-pw" 2>&1) || { rm -f "$dir/ldap-pw"; echo "$who"; die "bind as $BIND_DN failed"; }
+        rm -f "$dir/ldap-pw"
+        echo "Bound to $URL as: $who"
+        echo "whoami=$who" >>"$GITHUB_OUTPUT"
+        export_secret "${PREFIX}BIND_PASSWORD" "$PASSWORD"
+        printf '%sURL=%s\n%sBIND_DN=%s\n' "$PREFIX" "$URL" "$PREFIX" "$BIND_DN" >>"$GITHUB_ENV"
+        printf '%sURL\n%sBIND_DN\n' "$PREFIX" "$PREFIX" >>"$dir/exported"
+        if [[ -n $CA_CERT ]]; then
+          echo "${PREFIX}CA_CERT_FILE=$dir/ldap-ca.pem" >>"$GITHUB_ENV" && echo "${PREFIX}CA_CERT_FILE" >>"$dir/exported"
+        fi

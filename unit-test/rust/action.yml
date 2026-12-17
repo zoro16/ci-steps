@@ -1,0 +1,22 @@
+name: ci-steps/unit-test/rust
+description: Run unit tests (lib and bin targets; tests/ is left to integration-test/rust). Run setup/rust first.
+inputs:
+  working-directory:
+    description: Directory containing Cargo.toml.
+    required: false
+    default: .
+  command:
+    description: Shell command to run instead of the default.
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        COMMAND: ${{ inputs.command }}
+        DEFAULT: |
+          lib=$(cargo metadata --no-deps --format-version 1 | jq -r 'if any(.packages[].targets[].kind[]; test("lib|proc-macro")) then "--lib" else "" end')
+          cargo test --workspace --locked $lib --bins
+      run: '"$GITHUB_ACTION_PATH/../../lib/run.sh"'

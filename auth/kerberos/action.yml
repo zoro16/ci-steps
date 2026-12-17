@@ -1,0 +1,63 @@
+name: ci-steps/auth/kerberos
+description: >
+  Active Directory / MIT Kerberos: kinit from a keytab and export KRB5CCNAME and KRB5_CONFIG, so SQL Server, SMB,
+  WinRM, curl --negotiate and other GSSAPI clients authenticate. Keep the keytab in Vault/OpenBao (auth/vault) rather
+  than in GitHub secrets. auth/cleanup runs kdestroy and deletes the keytab.
+inputs:
+  principal:
+    description: Principal, e.g. svc-ci@CORP.EXAMPLE.
+    required: true
+  keytab:
+    description: Base64-encoded keytab (pass a secret).
+    required: true
+  kdc:
+    description: KDCs (host or host:port), one per line, e.g. the AD domain controllers. Empty = DNS SRV lookup.
+    required: false
+    default: ''
+  krb5-conf:
+    description: Complete krb5.conf content, replacing the generated one.
+    required: false
+    default: ''
+outputs:
+  principal:
+    description: Principal holding the ticket.
+    value: ${{ steps.k.outputs.principal }}
+runs:
+  using: composite
+  steps:
+    - id: k
+      shell: bash
+      env:
+        PRINCIPAL: ${{ inputs.principal }}
+        KEYTAB: ${{ inputs.keytab }}
+        KDC: ${{ inputs.kdc }}
+        KRB5_CONF: ${{ inputs.krb5-conf }}
+      run: |
+        source "$GITHUB_ACTION_PATH/../../lib/common.sh"
+        mask "$KEYTAB"
+        [[ $PRINCIPAL == *@* ]] || die "principal must include the realm: name@REALM"
+        realm=${PRINCIPAL##*@}
+        command -v kinit >/dev/null || apt_install krb5-user
+        dir=$(state_dir)
+        umask 077
+        base64 -d <<<"$KEYTAB" >"$dir/krb5.keytab" 2>/dev/null || die "keytab is not valid base64"
+        if [[ -n $KRB5_CONF ]]; then
+          printf '%s\n' "$KRB5_CONF" >"$dir/krb5.conf"
+        else
+          {
+            printf '[libdefaults]\n  default_realm = %s\n  rdns = false\n  dns_canonicalize_hostname = fallback\n' "$realm"
+            printf '  dns_lookup_kdc = %s\n  udp_preference_limit = 1\n' "$([[ -z $KDC ]] && echo true || echo false)"
+            if [[ -n $KDC ]]; then
+              printf '[realms]\n  %s = {\n' "$realm"
+              while IFS= read -r k; do if [[ -n $k ]]; then printf '    kdc = %s\n' "$k"; fi; done <<<"$KDC"
+              printf '  }\n'
+            fi
+          } >"$dir/krb5.conf"
+        fi
+        export KRB5_CONFIG="$dir/krb5.conf" KRB5CCNAME="FILE:$dir/krb5cc"
+        kinit -k -t "$dir/krb5.keytab" "$PRINCIPAL" || die "kinit failed for $PRINCIPAL"
+        klist
+        printf 'KRB5_CONFIG=%s\nKRB5CCNAME=%s\n' "$KRB5_CONFIG" "$KRB5CCNAME" >>"$GITHUB_ENV"
+        printf 'KRB5_CONFIG\nKRB5CCNAME\n' >>"$dir/exported"
+        touch "$dir/kerberos"
+        echo "principal=$PRINCIPAL" >>"$GITHUB_OUTPUT"

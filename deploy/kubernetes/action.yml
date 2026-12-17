@@ -1,0 +1,62 @@
+name: ci-steps/deploy/kubernetes
+description: >
+  kubectl apply (server-side) a manifest directory, files or kustomization, then wait for every Deployment, StatefulSet
+  and DaemonSet it touched to roll out. Run auth/kubernetes first. For Helm, run helm upgrade --install --wait directly.
+inputs:
+  manifests:
+    description: Paths to apply, one per line. A directory with kustomization.yaml is applied with -k.
+    required: true
+  namespace:
+    description: Namespace override. Empty = what the manifests or context say.
+    required: false
+    default: ''
+  timeout:
+    description: Rollout wait per workload, e.g. 5m.
+    required: false
+    default: 5m
+  wait:
+    description: Wait for rollouts.
+    required: false
+    default: 'true'
+  field-manager:
+    description: Server-side apply field manager.
+    required: false
+    default: ci-steps
+outputs:
+  applied:
+    description: Applied objects (Kind/name), one per line.
+    value: ${{ steps.apply.outputs.applied }}
+runs:
+  using: composite
+  steps:
+    - id: apply
+      shell: bash
+      env:
+        MANIFESTS: ${{ inputs.manifests }}
+        NAMESPACE: ${{ inputs.namespace }}
+        TIMEOUT: ${{ inputs.timeout }}
+        WAIT: ${{ inputs.wait }}
+        FIELD_MANAGER: ${{ inputs.field-manager }}
+      run: |
+        source "$GITHUB_ACTION_PATH/../../lib/common.sh"
+        ns=(); [[ -n $NAMESPACE ]] && ns=(-n "$NAMESPACE")
+        applied='' workloads=''
+        while IFS= read -r m; do
+          [[ -n $m ]] || continue
+          [[ -e $m ]] || die "no such manifest path: $m"
+          if [[ -f $m/kustomization.yaml || -f $m/kustomization.yml || -f $m/Kustomization ]]; then src=(-k "$m"); else src=(-f "$m"); fi
+          json=$(kubectl apply "${ns[@]}" --server-side --field-manager="$FIELD_MANAGER" "${src[@]}" -o json)
+          objs='if .kind == "List" then .items[] else . end'
+          out=$(jq -r "$objs | \"\\(.kind)/\\(.metadata.name)\"" <<<"$json")
+          echo "$out"
+          applied+="$out"$'\n'
+          workloads+=$(jq -r "$objs | select(.kind | test(\"^(Deployment|StatefulSet|DaemonSet)$\"))
+            | \"\\(.metadata.namespace // \"\")\\t\\(.kind)/\\(.metadata.name)\"" <<<"$json")$'\n'
+        done <<<"$MANIFESTS"
+        { echo 'applied<<EOF'; printf '%s' "$applied"; echo EOF; } >>"$GITHUB_OUTPUT"
+        if [[ $WAIT == true ]]; then
+          while IFS=$'\t' read -r wns obj; do
+            [[ -n $obj ]] || continue
+            kubectl rollout status ${wns:+-n "$wns"} "$obj" --timeout="$TIMEOUT" || die "$obj did not roll out within $TIMEOUT"
+          done <<<"$workloads"
+        fi

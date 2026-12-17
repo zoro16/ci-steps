@@ -1,0 +1,21 @@
+name: ci-steps/lint/dotnet
+description: Check formatting and code style with dotnet format --verify-no-changes. Run setup/dotnet first.
+inputs:
+  working-directory:
+    description: Directory containing the solution or project.
+    required: false
+    default: .
+  command:
+    description: Shell command to run instead of the default.
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        COMMAND: ${{ inputs.command }}
+        DEFAULT: |
+          dotnet format --verify-no-changes --no-restore
+      run: '"$GITHUB_ACTION_PATH/../../lib/run.sh"'

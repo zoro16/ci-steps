@@ -1,3 +1,10 @@
 .ci-steps-fixtures/
 node_modules/
 dist/
+bin/
+obj/
+target/
+.terraform/
+*.gem
+.bundle/
+vendor/bundle/

@@ -1,0 +1,19 @@
+name: ci-steps/vuln-scan/go
+description: govulncheck, which reports only vulnerabilities in code the module actually calls. Run setup/go first.
+inputs:
+  working-directory:
+    description: Directory containing go.mod.
+    required: false
+    default: .
+  govulncheck-version:
+    description: golang.org/x/vuln version (fetched through the Go module proxy and checksum database).
+    required: false
+    default: v1.11.0
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        VERSION: ${{ inputs.govulncheck-version }}
+      run: go run "golang.org/x/vuln/cmd/govulncheck@$VERSION" ./...

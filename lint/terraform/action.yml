@@ -1,0 +1,22 @@
+name: ci-steps/lint/terraform
+description: terraform fmt -check and terraform validate (add tflint through command). Run setup/terraform first.
+inputs:
+  working-directory:
+    description: Module directory.
+    required: false
+    default: .
+  command:
+    description: Shell command to run instead of the default.
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        COMMAND: ${{ inputs.command }}
+        DEFAULT: |
+          terraform fmt -check -recursive -diff
+          terraform validate
+      run: '"$GITHUB_ACTION_PATH/../../lib/run.sh"'

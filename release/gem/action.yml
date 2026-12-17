@@ -1,0 +1,77 @@
+name: ci-steps/release/gem
+description: >
+  Set the gem version (VERSION in lib/**/version.rb), build it and push it to RubyGems. With no token it uses RubyGems
+  trusted publishing (OIDC, needs id-token write and trusted-publisher-role). Run setup/ruby first.
+inputs:
+  version:
+    description: Version, e.g. steps.version.outputs.semver. RubyGems pre-releases use dots (1.2.0.rc.1); a SemVer '-' becomes '.pre.'.
+    required: true
+  working-directory:
+    description: Directory containing the .gemspec.
+    required: false
+    default: .
+  version-file:
+    description: File holding VERSION = "...". Empty = the single lib/**/version.rb.
+    required: false
+    default: ''
+  token:
+    description: RubyGems API key (pass a secret). Empty = trusted publishing.
+    required: false
+    default: ''
+  trusted-publisher-role:
+    description: RubyGems trusted publisher role token (rg_oidc_akr_…), for trusted publishing.
+    required: false
+    default: ''
+  host:
+    description: Gem server.
+    required: false
+    default: https://rubygems.org
+  dry-run:
+    description: Build without pushing.
+    required: false
+    default: 'false'
+outputs:
+  gem:
+    description: Path of the built .gem file.
+    value: ${{ steps.p.outputs.gem }}
+runs:
+  using: composite
+  steps:
+    - if: inputs.token == '' && inputs.dry-run != 'true'
+      uses: rubygems/configure-rubygems-credentials@c6ca7f4bac0e29c9bde8eeae0a0a986b27efa05f # v2.2.0
+      with:
+        role-to-assume: ${{ inputs.trusted-publisher-role }}
+        gem-server: ${{ inputs.host }}
+    - id: p
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        VERSION: ${{ inputs.version }}
+        VERSION_FILE: ${{ inputs.version-file }}
+        TOKEN: ${{ inputs.token }}
+        HOST: ${{ inputs.host }}
+        DRY_RUN: ${{ inputs.dry-run }}
+      run: |
+        source "$GITHUB_ACTION_PATH/../../lib/common.sh"
+        [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$ ]] || die "not a version: '$VERSION'"
+        gem_version=${VERSION/-/.pre.}
+        file=$VERSION_FILE
+        if [[ -z $file ]]; then
+          mapfile -t files < <(find lib -name version.rb 2>/dev/null)
+          [[ ${#files[@]} == 1 ]] || die "found ${#files[@]} lib/**/version.rb files; set version-file"
+          file=${files[0]}
+        fi
+        grep -qE "VERSION *= *['\"]" "$file" || die "no VERSION = \"...\" in $file"
+        sed -i -E "s/(VERSION *= *)['\"][^'\"]*['\"]/\1\"$gem_version\"/" "$file"
+        mapfile -t specs < <(ls ./*.gemspec)
+        [[ ${#specs[@]} == 1 ]] || die "expected one .gemspec in $(pwd), found ${#specs[@]}"
+        out=$(gem build "${specs[0]}" 2>&1) || { echo "$out"; die "gem build failed"; }
+        echo "$out"
+        gem=$(awk '/File:/{print $2}' <<<"$out")
+        [[ -f $gem ]] || die "gem build produced no file"
+        echo "gem=$(pwd)/$gem" >>"$GITHUB_OUTPUT"
+        if [[ $DRY_RUN != true ]]; then
+          [[ -n $TOKEN ]] && export GEM_HOST_API_KEY=$TOKEN
+          gem push --host "$HOST" "$gem"
+        fi
+        echo "### RubyGems $gem$([[ $DRY_RUN == true ]] && echo ' — dry run (built, not pushed)')" >>"$GITHUB_STEP_SUMMARY"

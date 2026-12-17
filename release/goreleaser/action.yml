@@ -1,0 +1,44 @@
+name: ci-steps/release/goreleaser
+description: >
+  Build and publish Go binaries with GoReleaser (.goreleaser.yaml). GoReleaser reads the version from the git tag, so
+  create the tag first (release/github) or set snapshot. Run setup/go first.
+inputs:
+  working-directory:
+    description: Directory containing .goreleaser.yaml.
+    required: false
+    default: .
+  goreleaser-version:
+    description: GoReleaser version.
+    required: false
+    default: v2.20.6
+  args:
+    description: GoReleaser arguments.
+    required: false
+    default: release --clean
+  snapshot:
+    description: Build a snapshot without publishing (release --snapshot --clean); ignores args.
+    required: false
+    default: 'false'
+  token:
+    description: Token for the GitHub release (needs contents write).
+    required: false
+    default: ${{ github.token }}
+outputs:
+  artifacts:
+    description: JSON list of built artifacts (dist/artifacts.json).
+    value: ${{ steps.gr.outputs.artifacts }}
+  metadata:
+    description: JSON release metadata (dist/metadata.json).
+    value: ${{ steps.gr.outputs.metadata }}
+runs:
+  using: composite
+  steps:
+    - id: gr
+      uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+      with:
+        distribution: goreleaser
+        version: ${{ inputs.goreleaser-version }}
+        args: ${{ inputs.snapshot == 'true' && 'release --snapshot --clean' || inputs.args }}
+        workdir: ${{ inputs.working-directory }}
+      env:
+        GITHUB_TOKEN: ${{ inputs.token }}

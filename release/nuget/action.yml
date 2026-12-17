@@ -1,0 +1,68 @@
+name: ci-steps/release/nuget
+description: >
+  dotnet pack with the given version and push the packages to NuGet. With no api-key it uses nuget.org trusted
+  publishing (OIDC, needs id-token write and the policy configured on nuget.org). Run setup/dotnet first.
+inputs:
+  version:
+    description: SemVer, e.g. steps.version.outputs.semver
+    required: true
+  working-directory:
+    description: Directory containing the solution or project to pack.
+    required: false
+    default: .
+  api-key:
+    description: NuGet API key (pass a secret). Empty = trusted publishing.
+    required: false
+    default: ''
+  user:
+    description: nuget.org profile name (not email), for trusted publishing.
+    required: false
+    default: ''
+  source:
+    description: Package source URL or local folder.
+    required: false
+    default: https://api.nuget.org/v3/index.json
+  dry-run:
+    description: Pack without pushing.
+    required: false
+    default: 'false'
+outputs:
+  packages:
+    description: Built .nupkg files, one path per line.
+    value: ${{ steps.pack.outputs.packages }}
+runs:
+  using: composite
+  steps:
+    - id: pack
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        VERSION: ${{ inputs.version }}
+      run: |
+        source "$GITHUB_ACTION_PATH/../../lib/common.sh"
+        [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]] || die "not a semver: '$VERSION'"
+        out="$RUNNER_TEMP/nupkg" && rm -rf "$out"
+        dotnet pack -c Release -p:Version="$VERSION" -o "$out"
+        mapfile -t pkgs < <(find "$out" -name '*.nupkg' | sort)
+        [[ ${#pkgs[@]} -gt 0 ]] || die "dotnet pack produced no packages (IsPackable=false everywhere?)"
+        { echo 'packages<<EOF'; printf '%s\n' "${pkgs[@]}"; echo EOF; } >>"$GITHUB_OUTPUT"
+    - id: login
+      if: inputs.api-key == '' && inputs.dry-run != 'true'
+      uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+      with:
+        user: ${{ inputs.user }}
+    - shell: bash
+      env:
+        PACKAGES: ${{ steps.pack.outputs.packages }}
+        SOURCE: ${{ inputs.source }}
+        DRY_RUN: ${{ inputs.dry-run }}
+        API_KEY: ${{ inputs.api-key || steps.login.outputs.NUGET_API_KEY }}
+      run: |
+        source "$GITHUB_ACTION_PATH/../../lib/common.sh"
+        while IFS= read -r p; do
+          if [[ $DRY_RUN == true ]]; then echo "dry run, not pushing $p"; continue; fi
+          args=(nuget push "$p" --source "$SOURCE" --skip-duplicate)
+          [[ -n $API_KEY ]] && args+=(--api-key "$API_KEY")
+          dotnet "${args[@]}"
+        done <<<"$PACKAGES"
+        echo "### NuGet $(wc -l <<<"$PACKAGES") package(s)$([[ $DRY_RUN == true ]] && echo ' — dry run')" >>"$GITHUB_STEP_SUMMARY"

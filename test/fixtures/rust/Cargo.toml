@@ -1,0 +1,7 @@
+[package]
+name = "ci-steps-fixture"
+version = "0.0.0"
+edition = "2024"
+description = "ci-steps Rust test fixture"
+license = "MIT"
+publish = true

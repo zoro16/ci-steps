@@ -1,0 +1,21 @@
+name: ci-steps/integration-test/ruby
+description: 'Run integration tests: RSpec with the integration tag if spec/ exists, else rake test:integration. Run setup/ruby first.'
+inputs:
+  working-directory:
+    description: Directory containing the Gemfile.
+    required: false
+    default: .
+  command:
+    description: Shell command to run instead of the default.
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        COMMAND: ${{ inputs.command }}
+        DEFAULT: |
+          if [[ -d spec ]]; then bundle exec rspec --tag integration; else bundle exec rake test:integration; fi
+      run: '"$GITHUB_ACTION_PATH/../../lib/run.sh"'

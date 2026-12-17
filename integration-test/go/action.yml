@@ -1,0 +1,21 @@
+name: ci-steps/integration-test/go
+description: Run go test with the integration build tag. Run setup/go first.
+inputs:
+  working-directory:
+    description: Directory containing go.mod.
+    required: false
+    default: .
+  command:
+    description: Shell command to run instead of the default.
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        COMMAND: ${{ inputs.command }}
+        DEFAULT: |
+          go test -race -tags=integration ./...
+      run: '"$GITHUB_ACTION_PATH/../../lib/run.sh"'
