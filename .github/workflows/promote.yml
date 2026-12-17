@@ -1,0 +1,120 @@
+name: promote
+# Production release of an image CD already built: on a push to the production/release branch, find the image built
+# on main for this exact source tree (merge, squash and fast-forward all keep the tree), tag it with the release
+# version without rebuilding, and create the git tag and GitHub release. Then deploy that digest with deploy.yml:
+#   on: push (production)
+#   jobs:
+#     release:
+#       uses: zoro16/ci-steps/.github/workflows/promote.yml@v1
+#       permissions: {contents: write, id-token: write}
+#       with: {image: 123456789012.dkr.ecr.eu-west-1.amazonaws.com/api, aws-role: ..., aws-region: eu-west-1}
+#     production:
+#       needs: release
+#       uses: zoro16/ci-steps/.github/workflows/deploy.yml@v1
+#       with: {environment: production, mode: pr, digest: '${{ needs.release.outputs.digest }}', version: '${{ needs.release.outputs.semver }}', ...}
+# The version comes from GitVersion on this branch: configure the branch in GitVersion.yml so it gets a stable
+# version (label ''), or the release is tagged as a pre-release.
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: Image repository, e.g. 123456789012.dkr.ecr.eu-west-1.amazonaws.com/api
+        type: string
+        required: true
+      aws-role:
+        description: IAM role to assume with OIDC, for an ECR registry. Empty = no AWS login.
+        type: string
+        default: ''
+      aws-region:
+        description: AWS region of the ECR registry.
+        type: string
+        default: ''
+      registry-username:
+        description: Registry username for registries other than ECR / ghcr.io (with secret registry-password).
+        type: string
+        default: ''
+      latest:
+        description: Move the latest tag too, auto (stable versions only) | true | false.
+        type: string
+        default: auto
+      github-release:
+        description: Create the git tag and GitHub release.
+        type: boolean
+        default: true
+      environment:
+        description: GitHub Environment for the promotion (required reviewers before production).
+        type: string
+        default: ''
+    secrets:
+      registry-password:
+        description: Registry password or token, for registries other than ECR / ghcr.io.
+        required: false
+    outputs:
+      semver:
+        description: Version released.
+        value: ${{ jobs.version.outputs.semver }}
+      digest:
+        description: Digest of the promoted image (the one dev and staging ran).
+        value: ${{ jobs.promote.outputs.digest }}
+      tag:
+        description: Tag of the GitHub release.
+        value: ${{ jobs.promote.outputs.tag }}
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      semver: ${{ steps.v.outputs.semver }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: v
+        uses: zoro16/ci-steps/version@v1
+
+  promote:
+    needs: version
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: write # git tag and GitHub release
+      id-token: write # AWS role for ECR
+      packages: write # ghcr.io
+    outputs:
+      digest: ${{ steps.promote.outputs.digest }}
+      tag: ${{ steps.gh.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: zoro16/ci-steps/setup/docker@v1
+      - if: inputs.aws-role != ''
+        uses: zoro16/ci-steps/auth/aws@v1
+        with:
+          role-to-assume: ${{ inputs.aws-role }}
+          region: ${{ inputs.aws-region }}
+      - id: registry
+        env:
+          IMAGE: ${{ inputs.image }}
+        run: echo "host=${IMAGE%%/*}" >>"$GITHUB_OUTPUT"
+      - uses: zoro16/ci-steps/auth/registry@v1
+        with:
+          registry: ${{ steps.registry.outputs.host }}
+          username: ${{ inputs.registry-username }}
+          password: ${{ secrets.registry-password }}
+      - id: promote
+        uses: zoro16/ci-steps/release/docker-promote@v1
+        with:
+          image: ${{ inputs.image }}
+          version: ${{ needs.version.outputs.semver }}
+          latest: ${{ inputs.latest }}
+      - id: gh
+        if: inputs.github-release
+        uses: zoro16/ci-steps/release/github@v1
+        with:
+          version: ${{ needs.version.outputs.semver }}
+      - if: always()
+        uses: zoro16/ci-steps/auth/cleanup@v1

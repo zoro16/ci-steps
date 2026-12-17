@@ -394,6 +394,32 @@ jobs:
           for t in 1.2.3 1.2 1 latest; do [[ $(digest "$t") == "$STABLE" ]] || { echo "tag $t != $STABLE"; exit 1; }; done
           [[ $(digest 1.3.0-rc.1) == "$PRE" ]] || { echo "pre-release tag wrong"; exit 1; }
           ! grep -q ':latest$' <<<"$PRE_TAGS" || { echo "pre-release must not move latest"; exit 1; }
+      # Both pushes above came from this checkout's tree, so tree-<tree> is the last one (1.3.0-rc.1).
+      - id: promote
+        uses: ./release/docker-promote
+        with:
+          image: ${{ env.REPO }}
+          version: 2.0.0
+      - id: promote-missing
+        continue-on-error: true
+        uses: ./release/docker-promote
+        with:
+          image: ${{ env.REPO }}
+          version: 2.0.1
+          from: tree-0000000000000000000000000000000000000000
+      - name: promotion re-tags the tested digest, never a missing one
+        env:
+          PRE: ${{ steps.pre.outputs.digest }}
+          PROMOTED: ${{ steps.promote.outputs.digest }}
+          MISSING: ${{ steps.promote-missing.outcome }}
+        run: |
+          [[ $PROMOTED == "$PRE" ]] || { echo "promoted $PROMOTED, expected the rc digest $PRE"; exit 1; }
+          for t in 2.0.0 2.0 2 latest; do
+            got=$(curl -fsSI -H 'Accept: application/vnd.oci.image.index.v1+json' "http://localhost:5000/v2/ci-steps/fixture/manifests/$t" \
+              | tr -d '\r' | awk -F': ' 'tolower($1)=="docker-content-digest"{print $2}')
+            [[ $got == "$PRE" ]] || { echo "tag $t is $got, expected $PRE"; exit 1; }
+          done
+          [[ $MISSING == failure ]] || { echo "promoting a tree that was never built must fail"; exit 1; }
       - uses: ./auth/cleanup
         if: always()
       - name: logged out
@@ -835,6 +861,7 @@ jobs:
     with:
       working-directory: test/fixtures/ruby
       codeql: false
+      skip: lint, integration-test  # skipped stages must not stop the chain (golden-chain checks release ran)
       release: true
       dry-run: true
 
@@ -855,9 +882,136 @@ jobs:
     with:
       working-directory: test/fixtures/terraform
       codeql: false
-      integration-test: true
+      skip: ''  # run the integration tests too (the terraform default skips them)
       release: true
       dry-run: true
+
+  # deploy/manifests against a local manifests repository; mode pr against a mock of GitHub's pulls API.
+  deploy-manifests:
+    runs-on: ubuntu-latest
+    env:
+      D1: sha256:1111111111111111111111111111111111111111111111111111111111111111
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: manifests repository and mock API
+        run: |
+          m=$PWD/.ci-steps-fixtures/manifests.git
+          rm -rf "$m" && git init -q --bare -b main "$m"
+          w=$(mktemp -d) && cp -r test/fixtures/manifests/apps "$w/"
+          git -C "$w" init -q -b main && git -C "$w" add -A
+          git -C "$w" -c user.name=t -c user.email=t@example.test commit -qm init && git -C "$w" push -q "$m" main
+          echo "MANIFESTS=$m" >>"$GITHUB_ENV"
+          nohup setsid python3 test/fixtures/manifests/mock-github.py 18090 "$RUNNER_TEMP/pulls.jsonl" >/dev/null 2>&1 &
+          for _ in $(seq 50); do curl -fsS -o /dev/null http://127.0.0.1:18090/ && break; sleep 0.2; done
+      - id: push
+        uses: ./deploy/manifests
+        with:
+          repository: o/manifests
+          url: ${{ env.MANIFESTS }}
+          overlay: apps/api/overlays/dev
+          name: api
+          new-name: registry.example/api
+          tag: 1.2.3
+          digest: ${{ env.D1 }}
+      - id: again
+        uses: ./deploy/manifests
+        with:
+          repository: o/manifests
+          url: ${{ env.MANIFESTS }}
+          overlay: apps/api/overlays/dev
+          name: api
+          new-name: registry.example/api
+          tag: 1.2.3
+          digest: ${{ env.D1 }}
+      - id: pr
+        uses: ./deploy/manifests
+        with:
+          repository: o/manifests
+          url: ${{ env.MANIFESTS }}
+          token: test-token
+          api-url: http://127.0.0.1:18090
+          mode: pr
+          overlay: apps/api/overlays/production
+          name: api
+          new-name: registry.example/api
+          tag: 1.2.3
+          digest: ${{ env.D1 }}
+      - id: pr-again
+        uses: ./deploy/manifests
+        with:
+          repository: o/manifests
+          url: ${{ env.MANIFESTS }}
+          token: test-token
+          api-url: http://127.0.0.1:18090
+          mode: pr
+          overlay: apps/api/overlays/production
+          name: api
+          new-name: registry.example/api
+          tag: 1.2.3
+          digest: ${{ env.D1 }}
+      - id: escape
+        continue-on-error: true
+        uses: ./deploy/manifests
+        with:
+          repository: o/manifests
+          url: ${{ env.MANIFESTS }}
+          overlay: apps/../../etc
+          name: api
+          tag: 1.2.3
+      - name: check
+        env:
+          COMMIT: ${{ steps.push.outputs.commit }}
+          CHANGED: ${{ steps.push.outputs.changed }}
+          AGAIN: ${{ steps.again.outputs.changed }}
+          PR: ${{ steps.pr.outputs.pull-request-url }}
+          PR_AGAIN: ${{ steps.pr-again.outputs.pull-request-url }}
+          ESCAPE: ${{ steps.escape.outcome }}
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          show() { git --git-dir="$MANIFESTS" show "$1:apps/api/overlays/$2/kustomization.yaml"; }
+          got=$(show main dev | yq -r '.images[0] | [.name, .newName, .newTag, .digest] | join(" ")')
+          [[ $got == "api registry.example/api 1.2.3 $D1" ]] || fail "dev overlay: $got"
+          [[ $(git --git-dir="$MANIFESTS" rev-parse main) == "$COMMIT" ]] || fail "commit output is not main"
+          [[ $CHANGED == true && $AGAIN == false ]] || fail "changed: first $CHANGED, again $AGAIN"
+          ! show main production | grep -q images || fail "mode pr must not touch main"
+          show ci-steps/deploy/apps-api-overlays-production/1.2.3 production | grep -q "$D1" || fail "pull request branch lacks the digest"
+          [[ $PR == https://github.example/o/manifests/pull/1 && $PR_AGAIN == "$PR" ]] || fail "pull request urls: $PR / $PR_AGAIN"
+          jq -se 'length == 2 and all(.path == "/repos/o/manifests/pulls" and .auth == "Bearer test-token"
+            and .body.base == "main" and .body.head == "ci-steps/deploy/apps-api-overlays-production/1.2.3")' \
+            "$RUNNER_TEMP/pulls.jsonl" >/dev/null || fail "pull request API calls: $(cat "$RUNNER_TEMP/pulls.jsonl")"
+          [[ $ESCAPE == failure ]] || fail "an overlay outside the repository must be refused"
+
+  # deploy.yml end to end (no apply: the kubernetes job covers deploy/kubernetes against k3s).
+  golden-deploy:
+    if: github.actor == 'nektos/act'
+    needs: deploy-manifests
+    uses: ./.github/workflows/deploy.yml
+    permissions: {contents: read, id-token: write}
+    with:
+      environment: dev
+      image: registry.example/api
+      image-name: api
+      digest: sha256:2222222222222222222222222222222222222222222222222222222222222222
+      version: 1.3.0+build.5
+      manifests-repository: o/manifests
+      manifests-url: .ci-steps-fixtures/manifests.git  # relative to the workspace (github.workspace is empty here)
+      overlay: apps/api/overlays/dev
+
+  golden-deploy-check:
+    if: github.actor == 'nektos/act'
+    needs: golden-deploy
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          COMMIT: ${{ needs.golden-deploy.outputs.commit }}
+          M: ${{ github.workspace }}/.ci-steps-fixtures/manifests.git
+        run: |
+          got=$(git --git-dir="$M" show main:apps/api/overlays/dev/kustomization.yaml | yq -r '.images[0] | .newTag + " " + .digest')
+          [[ $got == "1.3.0_build.5 sha256:2222222222222222222222222222222222222222222222222222222222222222" ]] || { echo "::error::dev overlay: $got"; exit 1; }
+          [[ $(git --git-dir="$M" rev-parse main) == "$COMMIT" ]] || { echo "::error::commit output"; exit 1; }
+          git --git-dir="$M" log -1 --format=%s main | grep -qx 'deploy 1.3.0_build.5 to dev'
 
   # Every chain must reach its release job: a skipped stage (codeql: false here) must not skip the rest.
   golden-chain:

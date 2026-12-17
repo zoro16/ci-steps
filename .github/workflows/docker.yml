@@ -10,6 +10,11 @@ name: docker
 on:
   workflow_call:
     inputs:
+      skip:
+        description: >-
+          Stages to skip, comma-separated: lint, unit-test, integration-test, static-analysis, vuln-scan. A skipped stage shows as skipped and the chain carries on.
+        type: string
+        default: ''
       image:
         description: Image repository to release to, e.g. ghcr.io/org/app.
         type: string
@@ -42,6 +47,14 @@ on:
         description: Upload Trivy SARIF to code scanning (the caller must grant security-events write).
         type: boolean
         default: true
+      aws-role:
+        description: IAM role to assume with OIDC before logging in, for an ECR image. Empty = no AWS login.
+        type: string
+        default: ''
+      aws-region:
+        description: AWS region of the ECR registry.
+        type: string
+        default: ''
       registry-username:
         description: Registry username. Empty = automatic (ghcr.io job token, or the cloud session for ECR/ACR/GAR).
         type: string
@@ -51,9 +64,15 @@ on:
         type: boolean
         default: true
       release:
-        description: Push the image and create the GitHub release; typically github.ref == 'refs/heads/main'.
+        description: >-
+          Push the image (tags: version, sha-<commit>, tree-<git tree> for promote.yml). For CD, push on every merge to
+          main and deploy it with deploy.yml.
         type: boolean
         default: false
+      github-release:
+        description: Also create a git tag and GitHub release. Turn off for CD pushes from main (promote.yml releases).
+        type: boolean
+        default: true
       environment:
         description: GitHub Environment for the release job.
         type: string
@@ -67,7 +86,7 @@ on:
         description: Version built (and released).
         value: ${{ jobs.version.outputs.semver }}
       tag:
-        description: Tag of the GitHub release (set on dry runs too).
+        description: Tag of the GitHub release (empty with github-release false).
         value: ${{ jobs.release.outputs.tag }}
       digest:
         description: Digest of the released image.
@@ -89,12 +108,21 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: check skip
+        env:
+          SKIP: ${{ inputs.skip }}
+        run: |
+          for s in ${SKIP//,/ }; do
+            case $s in lint|unit-test|integration-test|static-analysis|vuln-scan) echo "skipping $s" ;;
+              *) echo "::error::skip: unknown stage '$s' (lint, unit-test, integration-test, static-analysis, vuln-scan)"; exit 1 ;;
+            esac
+          done
       - id: v
         uses: zoro16/ci-steps/version@v1
 
   lint:
     needs: version
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !cancelled() && !failure() && !contains(inputs.skip, 'lint') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -143,7 +171,7 @@ jobs:
 
   unit-test:
     needs: build
-    if: ${{ !cancelled() && !failure() && inputs.structure-test-configs != '' }}
+    if: ${{ !cancelled() && !failure() && inputs.structure-test-configs != '' && !contains(inputs.skip, 'unit-test') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -163,7 +191,7 @@ jobs:
 
   integration-test:
     needs: [build, unit-test]
-    if: ${{ !cancelled() && !failure() && inputs.compose-file != '' }}
+    if: ${{ !cancelled() && !failure() && inputs.compose-file != '' && !contains(inputs.skip, 'integration-test') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -184,7 +212,7 @@ jobs:
 
   static-analysis:
     needs: [build, integration-test]
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !cancelled() && !failure() && !contains(inputs.skip, 'static-analysis') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -200,7 +228,7 @@ jobs:
 
   vuln-scan:
     needs: [build, static-analysis]
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !cancelled() && !failure() && !contains(inputs.skip, 'vuln-scan') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -241,6 +269,11 @@ jobs:
         with:
           persist-credentials: false
       - uses: zoro16/ci-steps/setup/docker@v1
+      - if: inputs.aws-role != ''
+        uses: zoro16/ci-steps/auth/aws@v1
+        with:
+          role-to-assume: ${{ inputs.aws-role }}
+          region: ${{ inputs.aws-region }}
       - id: registry
         env:
           IMAGE: ${{ inputs.image }}
@@ -261,6 +294,7 @@ jobs:
           sign: ${{ inputs.sign }}
           cache: ''  # the ci job's build could have written the GHA layer cache; release builds clean
       - id: gh
+        if: inputs.github-release
         uses: zoro16/ci-steps/release/github@v1
         with:
           version: ${{ needs.version.outputs.semver }}

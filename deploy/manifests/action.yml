@@ -1,0 +1,87 @@
+name: ci-steps/deploy/manifests
+description: >-
+  GitOps deploy step: set an image in a Kustomize overlay of a manifests repository (images: newName / newTag /
+  digest) and push the change (retrying on concurrent pushes) or open a pull request. Apply the result with
+  auth/kubernetes + deploy/kubernetes on the checkout this leaves at outputs.path, or let Argo CD / Flux sync it.
+  Needs git, jq and yq (all on GitHub-hosted runners).
+inputs:
+  repository:
+    description: Manifests repository, owner/name.
+    required: true
+  token:
+    description: >-
+      Token with contents write (and pull-requests write for mode pr) on the manifests repository: a GitHub App
+      installation token or fine-grained PAT. The job's GITHUB_TOKEN can't write to another repository.
+    required: false
+    default: ''
+  ref:
+    description: Branch of the manifests repository to update (and the base of the pull request).
+    required: false
+    default: main
+  overlay:
+    description: Directory of the overlay's kustomization.yaml in the manifests repository, e.g. apps/api/overlays/dev
+    required: true
+  name:
+    description: Image name as the base manifests write it (the images[].name kustomize matches).
+    required: true
+  new-name:
+    description: Image repository to run, e.g. 123456789012.dkr.ecr.eu-west-1.amazonaws.com/api. Empty = keep.
+    required: false
+    default: ''
+  tag:
+    description: Tag to set (newTag), e.g. the version. Empty = keep.
+    required: false
+    default: ''
+  digest:
+    description: Digest to pin (sha256:…). Recommended; kustomize then pins name@digest, so a moved tag can't change what runs.
+    required: false
+    default: ''
+  mode:
+    description: push (commit to ref) | pr (commit to a branch and open a pull request against ref).
+    required: false
+    default: push
+  message:
+    description: Commit message (and pull request title). Empty = "deploy <name> <tag or digest> to <overlay>".
+    required: false
+    default: ''
+  url:
+    description: Git URL to clone instead of <server>/<repository>.git, e.g. for GitHub Enterprise or a mirror.
+    required: false
+    default: ''
+  api-url:
+    description: GitHub API base for opening pull requests.
+    required: false
+    default: ${{ github.api_url }}
+outputs:
+  commit:
+    description: Commit that holds the change (on ref for push, on the pull request branch for pr).
+    value: ${{ steps.update.outputs.commit }}
+  changed:
+    description: "'true' when the overlay changed, 'false' when it already pointed at this image."
+    value: ${{ steps.update.outputs.changed }}
+  pull-request-url:
+    description: Pull request URL (mode pr).
+    value: ${{ steps.update.outputs.pull-request-url }}
+  path:
+    description: Local checkout of the manifests repository at commit.
+    value: ${{ steps.update.outputs.path }}
+runs:
+  using: composite
+  steps:
+    - id: update
+      shell: bash
+      env:
+        REPOSITORY: ${{ inputs.repository }}
+        TOKEN: ${{ inputs.token }}
+        REF: ${{ inputs.ref }}
+        OVERLAY: ${{ inputs.overlay }}
+        NAME: ${{ inputs.name }}
+        NEW_NAME: ${{ inputs.new-name }}
+        TAG: ${{ inputs.tag }}
+        DIGEST: ${{ inputs.digest }}
+        MODE: ${{ inputs.mode }}
+        MESSAGE: ${{ inputs.message }}
+        URL: ${{ inputs.url }}
+        SERVER: ${{ github.server_url }}
+        API: ${{ inputs.api-url }}
+      run: '"$GITHUB_ACTION_PATH/manifests.sh"'

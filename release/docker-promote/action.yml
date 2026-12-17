@@ -1,0 +1,55 @@
+name: ci-steps/release/docker-promote
+description: >-
+  Promote an image already in the registry to a release version without rebuilding: find the image CD built for this
+  commit's source tree (the tree-<git tree> tag release/docker pushes) and add the version tags (1.2.3, 1.2, 1, latest)
+  to that same digest. Production then runs exactly what dev and staging ran. Needs a checkout (for the tree) unless
+  from is given. Log in first with auth/registry.
+inputs:
+  image:
+    description: Image name without tag, e.g. 123456789012.dkr.ecr.eu-west-1.amazonaws.com/app
+    required: true
+  version:
+    description: SemVer to release, e.g. steps.version.outputs.semver.
+    required: true
+  from:
+    description: Tag of the image to promote. Empty = tree-<tree of HEAD>, the image built from this exact content.
+    required: false
+    default: ''
+  latest:
+    description: auto (stable versions only) | true | false
+    required: false
+    default: auto
+outputs:
+  digest:
+    description: Digest of the promoted image (sha256:…), unchanged by the promotion.
+    value: ${{ steps.promote.outputs.digest }}
+  tags:
+    description: Newline-separated tags added.
+    value: ${{ steps.promote.outputs.tags }}
+runs:
+  using: composite
+  steps:
+    - id: promote
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        VERSION: ${{ inputs.version }}
+        FROM: ${{ inputs.from }}
+        LATEST: ${{ inputs.latest }}
+      run: |
+        source "$GITHUB_ACTION_PATH/../../lib/common.sh"
+        [[ -n $FROM ]] || FROM=$(tree_tag) || die "no checkout to read the source tree from: check out first or set from"
+        mapfile -t tags < <(version_tags "$VERSION" "$LATEST" | sed "s|^|$IMAGE:|")
+        [[ ${#tags[@]} -gt 0 ]] || die "not a semver: '$VERSION'"
+        digest() { docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -r .digest; }
+        src=$(digest "$IMAGE:$FROM") \
+          || die "no image $IMAGE:$FROM. CD pushes one per source tree: was this content built on main? (A fix made only on the release branch changes the tree and needs its own build.)"
+        args=(); for t in "${tags[@]}"; do args+=(-t "$t"); done
+        docker buildx imagetools create "${args[@]}" "$IMAGE@$src"
+        # One source, no annotations: imagetools re-tags the existing manifest. Check nothing was re-assembled.
+        for t in "${tags[@]}"; do
+          got=$(digest "$t"); [[ $got == "$src" ]] || die "$t is $got, expected $src"
+        done
+        echo "promoted $IMAGE@$src ($FROM) to ${tags[*]##*:}"
+        { echo "digest=$src"; echo "tags<<EOF"; printf '%s\n' "${tags[@]}"; echo EOF; } >>"$GITHUB_OUTPUT"
+        { echo "### Promoted \`$src\` from \`$FROM\`"; printf -- '- `%s`\n' "${tags[@]}"; } >>"$GITHUB_STEP_SUMMARY"

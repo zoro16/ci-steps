@@ -35,7 +35,9 @@ fi
 self=$cache/self-snapshot
 rm -rf "$self" && mkdir -p "$self"
 while IFS= read -r -d '' f; do
-  if [[ -e $f ]]; then cp --parents -- "$f" "$self"; fi  # skips files deleted but not yet staged
+  # Skips files deleted but not yet staged, and the top-level .gitignore: act deletes an action's .gitignore before
+  # copying it, and with every action pointing at this one snapshot, parallel jobs race on that delete.
+  if [[ -e $f && $f != .gitignore ]]; then cp --parents -- "$f" "$self"; fi
 done < <(git ls-files -z --cached --others --exclude-standard)
 git -C "$self" init -q && git -C "$self" add -A
 git -C "$self" -c user.name=act -c user.email=act@localhost commit -qm snapshot && git -C "$self" tag v1

@@ -1,0 +1,175 @@
+name: deploy
+# GitOps deploy of one environment: point a Kustomize overlay in the manifests repository at an image (pinned by
+# digest), then apply that overlay to EKS from here (apply: true) or leave it to Argo CD / Flux (apply: false).
+# Call it once per environment, chained with needs:
+#   on: push (main)
+#   jobs:
+#     image:
+#       uses: zoro16/ci-steps/.github/workflows/docker.yml@v1
+#       with: {image: 123456789012.dkr.ecr.eu-west-1.amazonaws.com/api, release: true, github-release: false, ...}
+#     dev:
+#       needs: image
+#       uses: zoro16/ci-steps/.github/workflows/deploy.yml@v1
+#       with: {environment: dev, overlay: apps/api/overlays/dev, image: ..., digest: '${{ needs.image.outputs.digest }}', ...}
+#     staging:
+#       needs: [image, dev]
+#       uses: zoro16/ci-steps/.github/workflows/deploy.yml@v1
+#       with: {environment: staging, overlay: apps/api/overlays/staging, ...}
+# Production: promote.yml, then this with mode: pr (a reviewed change in the manifests repository).
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: GitHub Environment of this deploy (required reviewers, environment secrets, OIDC subject for the AWS role).
+        type: string
+        required: true
+      image:
+        description: Image repository, e.g. 123456789012.dkr.ecr.eu-west-1.amazonaws.com/api (the overlay's newName).
+        type: string
+        required: true
+      digest:
+        description: Image digest to run (sha256:…), from docker.yml or promote.yml.
+        type: string
+        required: true
+      version:
+        description: Version, written as the overlay's newTag so the manifests say what runs (the digest decides).
+        type: string
+        required: true
+      manifests-repository:
+        description: Manifests repository, owner/name.
+        type: string
+        required: true
+      manifests-ref:
+        description: Branch of the manifests repository.
+        type: string
+        default: main
+      overlay:
+        description: Overlay directory in the manifests repository, e.g. apps/api/overlays/dev
+        type: string
+        required: true
+      image-name:
+        description: Image name the base manifests use (kustomize images[].name). Empty = image.
+        type: string
+        default: ''
+      mode:
+        description: push (commit to manifests-ref) | pr (open a pull request; typical for production).
+        type: string
+        default: push
+      apply:
+        description: >-
+          Apply the overlay to EKS from this job and wait for the rollout. false = Argo CD / Flux syncs it. Not with
+          mode pr: the change only exists once the pull request is merged.
+        type: boolean
+        default: false
+      aws-role:
+        description: IAM role to assume with OIDC, for apply.
+        type: string
+        default: ''
+      aws-region:
+        description: AWS region of the cluster, for apply.
+        type: string
+        default: ''
+      cluster:
+        description: EKS cluster name, for apply.
+        type: string
+        default: ''
+      namespace:
+        description: Namespace override for apply. Empty = what the manifests say.
+        type: string
+        default: ''
+      timeout:
+        description: Rollout wait per workload, for apply.
+        type: string
+        default: 5m
+      app-id:
+        description: GitHub App ID (or client ID) installed on the manifests repository; with secret app-private-key. Empty = use secret manifests-token.
+        type: string
+        default: ''
+      manifests-url:
+        description: Git URL to clone instead of github.com/<manifests-repository>, e.g. GitHub Enterprise.
+        type: string
+        default: ''
+    secrets:
+      app-private-key:
+        description: Private key of the GitHub App (app-id).
+        required: false
+      manifests-token:
+        description: Fine-grained token with contents (and pull-requests, for mode pr) write on the manifests repository.
+        required: false
+    outputs:
+      commit:
+        description: Manifests commit that holds the change.
+        value: ${{ jobs.deploy.outputs.commit }}
+      pull-request-url:
+        description: Pull request in the manifests repository (mode pr).
+        value: ${{ jobs.deploy.outputs.pull-request-url }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+      id-token: write # AWS role for apply
+    outputs:
+      commit: ${{ steps.manifests.outputs.commit }}
+      pull-request-url: ${{ steps.manifests.outputs.pull-request-url }}
+    steps:
+      - id: check
+        env:
+          MODE: ${{ inputs.mode }}
+          APPLY: ${{ inputs.apply }}
+          ROLE: ${{ inputs.aws-role }}
+          REGION: ${{ inputs.aws-region }}
+          CLUSTER: ${{ inputs.cluster }}
+          VERSION: ${{ inputs.version }}
+          REPOSITORY: ${{ inputs.manifests-repository }}
+        run: |
+          if [[ $APPLY == true ]]; then
+            [[ $MODE != pr ]] || { echo "::error::apply needs mode push: a pull request is only applied once merged (by Argo CD / Flux, or a workflow in the manifests repository)"; exit 1; }
+            [[ -n $ROLE && -n $REGION && -n $CLUSTER ]] || { echo "::error::apply needs aws-role, aws-region and cluster"; exit 1; }
+          fi
+          echo "tag=${VERSION//+/_}" >>"$GITHUB_OUTPUT"   # the image tag release/docker pushed ('+' is not allowed in tags)
+          echo "repo=${REPOSITORY#*/}" >>"$GITHUB_OUTPUT"
+      - id: app
+        if: inputs.app-id != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ inputs.app-id }}
+          private-key: ${{ secrets.app-private-key }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ steps.check.outputs.repo }}
+      - id: manifests
+        uses: zoro16/ci-steps/deploy/manifests@v1
+        with:
+          repository: ${{ inputs.manifests-repository }}
+          token: ${{ steps.app.outputs.token || secrets.manifests-token }}
+          ref: ${{ inputs.manifests-ref }}
+          overlay: ${{ inputs.overlay }}
+          name: ${{ inputs.image-name || inputs.image }}
+          new-name: ${{ inputs.image }}
+          tag: ${{ steps.check.outputs.tag }}
+          digest: ${{ inputs.digest }}
+          mode: ${{ inputs.mode }}
+          message: deploy ${{ steps.check.outputs.tag }} to ${{ inputs.environment }}
+          url: ${{ inputs.manifests-url }}
+      - if: inputs.apply
+        uses: zoro16/ci-steps/auth/aws@v1
+        with:
+          role-to-assume: ${{ inputs.aws-role }}
+          region: ${{ inputs.aws-region }}
+      - if: inputs.apply
+        uses: zoro16/ci-steps/auth/kubernetes@v1
+        with:
+          method: eks
+          cluster: ${{ inputs.cluster }}
+          region: ${{ inputs.aws-region }}
+          namespace: ${{ inputs.namespace }}
+      - if: inputs.apply
+        uses: zoro16/ci-steps/deploy/kubernetes@v1
+        with:
+          manifests: ${{ steps.manifests.outputs.path }}/${{ inputs.overlay }}
+          namespace: ${{ inputs.namespace }}
+          timeout: ${{ inputs.timeout }}
+      - if: always() && inputs.apply
+        uses: zoro16/ci-steps/auth/cleanup@v1

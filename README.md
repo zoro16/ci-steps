@@ -22,6 +22,7 @@ Reusable GitHub Actions **composite actions**, one per CI step. You choose which
 | `auth/kerberos` | **Active Directory / Kerberos**: `kinit` from a keytab, exports `KRB5CCNAME`/`KRB5_CONFIG` for GSSAPI clients |
 | `auth/kubernetes` | kubeconfig from a secret, a server + token, or EKS/AKS/GKE via the cloud session; kept outside the workspace |
 | `deploy/kubernetes` | Server-side `kubectl apply` (files or kustomize), then wait for every rollout |
+| `deploy/manifests` | GitOps: set an image (tag + digest) in a Kustomize overlay of a manifests repo, then push or open a PR |
 | `static-analysis/codeql` | CodeQL for any language (ruby, rust, csharp, java-kotlin, python, …) |
 | **Node.js** | |
 | `setup/node` | Node (from `.nvmrc`/`.node-version` or LTS) and install via npm/pnpm/yarn, detected from the lockfile |
@@ -59,7 +60,8 @@ Reusable GitHub Actions **composite actions**, one per CI step. You choose which
 | `integration-test/docker` | Compose up `--wait`, run a test command, always tear down |
 | `static-analysis/docker` | dockle |
 | `vuln-scan/docker` | Trivy image scan, SARIF |
-| `release/docker` | Multi-arch push tagged `1.2.3`/`1.2`/`1`/`latest`/`sha-…`, SBOM + provenance, cosign keyless signing |
+| `release/docker` | Multi-arch push tagged `1.2.3`/`1.2`/`1`/`latest`/`sha-…`/`tree-…`, SBOM + provenance, cosign keyless signing |
+| `release/docker-promote` | Release an image already pushed (found by its source tree) by adding version tags to the same digest; no rebuild |
 
 Runner requirements: bash, curl and jq for every action, plus docker (with compose) for `vuln-scan/common`, `vuln-scan/docker` and the Docker steps. `auth/ldap` and `auth/kerberos` install `ldap-utils` / `krb5-user` with apt when missing. GitHub-hosted Ubuntu runners have the rest. Terraform IaC misconfiguration and Ruby/Rust dependency vulnerabilities are covered by `vuln-scan/common` (Trivy reads `Gemfile.lock` and `Cargo.lock`).
 
@@ -164,12 +166,102 @@ Each stage is its own job, chained with `needs:` so stages run in order and the 
 version → lint → unit-test → integration-test → static-analysis → vuln-scan → package → release
 ```
 
-- **Stage jobs** (`contents: read`; `security-events: write` only for the static-analysis and vuln-scan stages, which upload SARIF): each checks out, runs setup and its stage. They get no secrets and no OIDC token, so dependencies and build scripts can't reach publish credentials. A stage turned off by an input (`integration-test: false`, `codeql: false`) shows as skipped and the chain carries on. Per language: `package` builds the release artifact (npm tarball, `.gem`, `.nupkg`, verified crate) and only runs with `release: true`; Go and Terraform have no `package` stage, Terraform has no `static-analysis` stage, and Docker adds `build` after `lint`, which saves the image as an artifact so every later stage tests that exact image.
+- **Stage jobs** (`contents: read`; `security-events: write` only for the static-analysis and vuln-scan stages, which upload SARIF): each checks out, runs setup and its stage. They get no secrets and no OIDC token, so dependencies and build scripts can't reach publish credentials. `skip: lint, integration-test` (any of `lint`, `unit-test`, `integration-test`, `static-analysis`, `vuln-scan`; an unknown name fails the run) turns stages off; like `codeql: false`, a skipped stage shows as skipped and the chain carries on. Per language: `package` builds the release artifact (npm tarball, `.gem`, `.nupkg`, verified crate) and only runs with `release: true`; Go and Terraform have no `package` stage, Terraform has no `static-analysis` stage, and Docker adds `build` after `lint`, which saves the image as an artifact so every later stage tests that exact image.
 - **`release`** (only with `release: true`, `contents: write` + `id-token: write`, optional `environment`): publishes the artifact the `package` stage built, without installing or building anything, then creates the tag and GitHub release. Exceptions: GoReleaser and Docker build inside the release job (Dockerfile `RUN` steps execute in BuildKit, not on the runner).
 
 Trade-off: every stage job checks out and runs setup again (dependency installs come from cache), so a run uses more runner minutes than one job would.
 
-Release jobs restore no caches, because the ci job runs dependency code and could have poisoned them. `dry-run: true` runs the release job without publishing. A different order, extra services or cloud auth for integration tests means using the actions directly. The workflows reference this repo as `zoro16/ci-steps@v1` (a reusable workflow can't address its own repo any other way). A fork must replace that name everywhere, or its workflows keep running this repo's actions: `grep -rl zoro16/ci-steps . | xargs sed -i 's#zoro16/ci-steps#acme/ci-steps#g'`.
+Release jobs restore no caches, because the stage jobs run dependency code and could have poisoned them. `dry-run: true` runs the release job without publishing. A different order, extra services or cloud auth for integration tests means using the actions directly. The workflows reference this repo as `zoro16/ci-steps@v1` (a reusable workflow can't address its own repo any other way). A fork must replace that name everywhere, or its workflows keep running this repo's actions: `grep -rl zoro16/ci-steps . | xargs sed -i 's#zoro16/ci-steps#acme/ci-steps#g'`.
+
+### CI, CD and release for an app shipped as an image
+
+Typical split: **CI** on every pull request, **CD** on every merge to `main` (build the image once, push it to ECR, deploy dev, then staging), and **release** on every merge to `production` (promote that same image, deploy production). Deploying means changing a Kustomize overlay in a separate manifests repository; the workflow then applies it to EKS itself (`apply: true`) or leaves it to Argo CD / Flux. A Ruby app with a Dockerfile:
+
+```yaml
+# .github/workflows/ci.yml
+on: pull_request
+jobs:
+  ruby:
+    uses: zoro16/ci-steps/.github/workflows/ruby.yml@v1
+    permissions: {contents: write, id-token: write, actions: read, security-events: write}  # the most any job asks; stage jobs only get read
+    with:
+      skip: integration-test
+  image:   # the Dockerfile is linted, built, structure-tested and scanned too (no push)
+    uses: zoro16/ci-steps/.github/workflows/docker.yml@v1
+    permissions: {contents: write, packages: write, id-token: write, actions: read, security-events: write}
+    with:
+      image: 123456789012.dkr.ecr.eu-west-1.amazonaws.com/api
+```
+
+```yaml
+# .github/workflows/cd.yml
+on: {push: {branches: [main]}}
+jobs:
+  image:
+    uses: zoro16/ci-steps/.github/workflows/docker.yml@v1
+    permissions: {contents: write, packages: write, id-token: write, actions: read, security-events: write}
+    with:
+      image: 123456789012.dkr.ecr.eu-west-1.amazonaws.com/api
+      release: true            # push: tagged with the version, sha-<commit> and tree-<git tree>
+      github-release: false    # the GitHub release comes with the production release
+      aws-role: arn:aws:iam::123456789012:role/ecr-push
+      aws-region: eu-west-1
+  dev:
+    needs: image
+    uses: zoro16/ci-steps/.github/workflows/deploy.yml@v1
+    permissions: {contents: read, id-token: write}
+    with:
+      environment: dev                  # GitHub Environment: reviewers, secrets, the OIDC subject the AWS role trusts
+      image: 123456789012.dkr.ecr.eu-west-1.amazonaws.com/api
+      digest: ${{ needs.image.outputs.digest }}
+      version: ${{ needs.image.outputs.semver }}
+      manifests-repository: my-org/k8s-manifests
+      overlay: apps/api/overlays/dev
+      image-name: api                   # the image name the base Deployment uses
+      app-id: ${{ vars.MANIFESTS_APP_ID }}   # a GitHub App with contents (+ pull requests) write on the manifests repo
+      apply: true                       # false: Argo CD / Flux applies the commit
+      aws-role: arn:aws:iam::123456789012:role/deploy-dev
+      aws-region: eu-west-1
+      cluster: dev
+    secrets:
+      app-private-key: ${{ secrets.MANIFESTS_APP_KEY }}   # or manifests-token: a fine-grained token
+  staging:
+    needs: [image, dev]
+    uses: zoro16/ci-steps/.github/workflows/deploy.yml@v1
+    # same as dev, with environment: staging, overlay: apps/api/overlays/staging, its own role and cluster
+```
+
+```yaml
+# .github/workflows/release.yml
+on: {push: {branches: [production]}}
+jobs:
+  release:
+    uses: zoro16/ci-steps/.github/workflows/promote.yml@v1
+    permissions: {contents: write, packages: write, id-token: write}
+    with:
+      image: 123456789012.dkr.ecr.eu-west-1.amazonaws.com/api
+      aws-role: arn:aws:iam::123456789012:role/ecr-promote
+      aws-region: eu-west-1
+  production:
+    needs: release
+    uses: zoro16/ci-steps/.github/workflows/deploy.yml@v1
+    permissions: {contents: read, id-token: write}
+    with:
+      environment: production
+      mode: pr                          # a pull request in the manifests repo; apply happens when it's merged
+      digest: ${{ needs.release.outputs.digest }}
+      version: ${{ needs.release.outputs.semver }}
+      overlay: apps/api/overlays/production
+      # image, image-name, manifests-repository, app-id as above
+    secrets:
+      app-private-key: ${{ secrets.MANIFESTS_APP_KEY }}
+```
+
+How the pieces fit:
+- **Overlays pin the digest.** `deploy/manifests` sets `images: [{name: api, newName: <ECR repo>, newTag: <version>, digest: sha256:…}]` in the overlay's `kustomization.yaml`; kustomize then runs `<repo>@<digest>`, so a moved tag can't change what runs. Dev and staging are pushed to the manifests repo (retrying if another deploy pushed first); production is a pull request.
+- **Production runs the image staging ran.** CD tags every image `tree-<git tree hash>`. On `production`, `promote.yml` looks up the image for its own source tree and adds the release tags (`1.4.0`, `1.4`, `1`, `latest`) to that digest without rebuilding. Merge commits, squash merges and fast-forwards all keep the tree of `main`; a fix committed only on `production` doesn't, and the release fails rather than ship an image nobody tested (build it on `main` first).
+- **Versions** come from GitVersion on each branch. Give the production branch a stable label in your `GitVersion.yml` (`branches: {production: {regex: ^production$, label: '', is-release-branch: true}}`), or releases are tagged as pre-releases.
+- **Apply from the workflow** (`apply: true`) assumes the environment's AWS role, writes a kubeconfig for the EKS cluster and `kubectl apply`s the overlay (server-side), waiting for rollouts. It isn't available with `mode: pr`; there Argo CD / Flux applies on merge, or a workflow in the manifests repository runs `auth/aws` → `auth/kubernetes` (`method: eks`) → `deploy/kubernetes` on push.
 
 ## Conventions
 

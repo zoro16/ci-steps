@@ -7,7 +7,7 @@ inputs:
     description: Image name without tag, e.g. ghcr.io/org/app
     required: true
   version:
-    description: SemVer, e.g. steps.version.outputs.semver. 1.2.3 is tagged 1.2.3, 1.2, 1 and latest; pre-releases only get their own tag.
+    description: SemVer, e.g. steps.version.outputs.semver. 1.2.3 is tagged 1.2.3, 1.2, 1 and latest; pre-releases only get their own tag. Every push is also tagged sha-<commit> and tree-<git tree> (what release/docker-promote looks up).
     required: true
   context:
     description: Build context.
@@ -61,12 +61,11 @@ runs:
         SOURCE: ${{ github.server_url }}/${{ github.repository }}
       run: |
         source "$GITHUB_ACTION_PATH/../../lib/common.sh"
-        [[ $VERSION =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?(\+.*)?$ ]] || die "not a semver: '$VERSION'"
-        major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]} pre=${BASH_REMATCH[4]}
-        v=${VERSION//+/_}   # '+' is not allowed in docker tags
-        tags=("$IMAGE:$v" "$IMAGE:sha-${SHA:0:7}")
-        if [[ -z $pre ]]; then tags+=("$IMAGE:$major.$minor" "$IMAGE:$major"); fi
-        if [[ $LATEST == true || ($LATEST == auto && -z $pre) ]]; then tags+=("$IMAGE:latest"); fi
+        mapfile -t tags < <(version_tags "$VERSION" "$LATEST" | sed "s|^|$IMAGE:|")
+        [[ ${#tags[@]} -gt 0 ]] || die "not a semver: '$VERSION'"
+        tags+=("$IMAGE:sha-${SHA:0:7}")
+        # For release/docker-promote: find this image by its source tree.
+        if git rev-parse --git-dir >/dev/null 2>&1; then tags+=("$IMAGE:$(tree_tag)"); fi
         {
           echo "tags<<EOF"; printf '%s\n' "${tags[@]}"; echo EOF
           echo "labels<<EOF"

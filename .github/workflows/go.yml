@@ -9,16 +9,17 @@ name: go
 on:
   workflow_call:
     inputs:
+      skip:
+        description: >-
+          Stages to skip, comma-separated: lint, unit-test, integration-test, static-analysis, vuln-scan. A skipped stage shows as skipped and the chain carries on.
+        type: string
+        default: ''
       working-directory:
         description: Directory containing go.mod.
         type: string
         default: .
       codeql:
         description: Run CodeQL and upload SARIF to code scanning (the caller must grant security-events write).
-        type: boolean
-        default: true
-      integration-test:
-        description: Run go test -tags=integration.
         type: boolean
         default: true
       goreleaser:
@@ -61,12 +62,21 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: check skip
+        env:
+          SKIP: ${{ inputs.skip }}
+        run: |
+          for s in ${SKIP//,/ }; do
+            case $s in lint|unit-test|integration-test|static-analysis|vuln-scan) echo "skipping $s" ;;
+              *) echo "::error::skip: unknown stage '$s' (lint, unit-test, integration-test, static-analysis, vuln-scan)"; exit 1 ;;
+            esac
+          done
       - id: v
         uses: zoro16/ci-steps/version@v1
 
   lint:
     needs: version
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !cancelled() && !failure() && !contains(inputs.skip, 'lint') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -83,7 +93,7 @@ jobs:
 
   unit-test:
     needs: lint
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !cancelled() && !failure() && !contains(inputs.skip, 'unit-test') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -100,7 +110,7 @@ jobs:
 
   integration-test:
     needs: unit-test
-    if: ${{ !cancelled() && !failure() && inputs.integration-test }}
+    if: ${{ !cancelled() && !failure() && !contains(inputs.skip, 'integration-test') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -117,7 +127,7 @@ jobs:
 
   static-analysis:
     needs: integration-test
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !cancelled() && !failure() && !contains(inputs.skip, 'static-analysis') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -137,7 +147,7 @@ jobs:
 
   vuln-scan:
     needs: static-analysis
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !cancelled() && !failure() && !contains(inputs.skip, 'vuln-scan') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

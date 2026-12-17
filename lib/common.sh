@@ -100,3 +100,17 @@ apt_install() {
   fi
   $sudo env DEBIAN_FRONTEND=noninteractive apt-get "${opts[@]}" install -y -qq --no-install-recommends "$@" >/dev/null
 }
+
+# version_tags VERSION LATEST: the image tags a SemVer gets (without the repository), one per line.
+# 1.2.3 -> 1.2.3, 1.2, 1 (+ latest with LATEST auto|true); 1.2.3-rc.1 -> 1.2.3-rc.1 (+ latest only with LATEST true).
+version_tags() {
+  [[ $1 =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?(\+.*)?$ ]] || die "not a semver: '$1'"
+  local major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]} pre=${BASH_REMATCH[4]}
+  echo "${1//+/_}"   # '+' is not allowed in docker tags
+  if [[ -z $pre ]]; then echo "$major.$minor"; echo "$major"; fi
+  if [[ $2 == true || ($2 == auto && -z $pre) ]]; then echo latest; fi
+}
+
+# tree_tag: tag naming the source tree of HEAD. A merge, squash or fast-forward of main into a release branch keeps
+# the tree, so release/docker-promote finds the image CD built for exactly this content.
+tree_tag() { echo "tree-$(git rev-parse 'HEAD^{tree}')"; }
