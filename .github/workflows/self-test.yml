@@ -473,6 +473,20 @@ jobs:
           [[ $UNSIGNED == failure ]] || { echo "promoting an unsigned image with verify must fail"; exit 1; }
       - uses: ./auth/cleanup
         if: always()
+      # Registries with immutable tags: only the exact version, nothing that would have to move later.
+      - id: immutable
+        uses: ./release/docker
+        with:
+          image: localhost:5000/ci-steps/immutable
+          version: 3.0.0
+          context: test/fixtures/docker
+          platforms: linux/amd64
+          sign: 'false'
+          immutable-tags: 'true'
+      - name: immutable-tags pushes the version tag only
+        run: |
+          tags=$(curl -fsS http://localhost:5000/v2/ci-steps/immutable/tags/list | jq -c '.tags')
+          [[ $tags == '["3.0.0"]' ]] || { echo "::error::tags: $tags"; exit 1; }
       - name: logged out
         run: '! grep -q "localhost:5000" ~/.docker/config.json 2>/dev/null'
 

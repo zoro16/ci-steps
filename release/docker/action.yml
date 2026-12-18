@@ -37,6 +37,12 @@ inputs:
     description: auto (stable versions only) | true | false
     required: false
     default: auto
+  immutable-tags:
+    description: >
+      For registries whose tags can't move (Artifact Registry immutable tags, ECR IMMUTABLE): push only the exact
+      version tag, no 1.2 / 1 / latest / sha-* / tree-* (so release/docker-promote can't find the image by tree).
+    required: false
+    default: 'false'
   sign:
     description: Sign with cosign keyless (Sigstore public good; the signature is recorded in the public Rekor log).
     required: false
@@ -61,15 +67,20 @@ runs:
         IMAGE: ${{ inputs.image }}
         VERSION: ${{ inputs.version }}
         LATEST: ${{ inputs.latest }}
+        IMMUTABLE: ${{ inputs.immutable-tags }}
         SHA: ${{ github.sha }}
         SOURCE: ${{ github.server_url }}/${{ github.repository }}
       run: |
         source "$GITHUB_ACTION_PATH/../../lib/common.sh"
         mapfile -t tags < <(version_tags "$VERSION" "$LATEST" | sed "s|^|$IMAGE:|")
         [[ ${#tags[@]} -gt 0 ]] || die "not a semver: '$VERSION'"
-        tags+=("$IMAGE:sha-${SHA:0:7}")
-        # For release/docker-promote: find this image by its source tree.
-        if git rev-parse --git-dir >/dev/null 2>&1; then tags+=("$IMAGE:$(tree_tag)"); fi
+        if [[ $IMMUTABLE == true ]]; then
+          tags=("${tags[0]}")  # the exact version only: every other tag would have to move
+        else
+          tags+=("$IMAGE:sha-${SHA:0:7}")
+          # For release/docker-promote: find this image by its source tree.
+          if git rev-parse --git-dir >/dev/null 2>&1; then tags+=("$IMAGE:$(tree_tag)"); fi
+        fi
         {
           echo "tags<<EOF"; printf '%s\n' "${tags[@]}"; echo EOF
           echo "labels<<EOF"

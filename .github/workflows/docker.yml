@@ -63,6 +63,10 @@ on:
         description: Service account the release job impersonates. Empty = direct Workload Identity access.
         type: string
         default: ''
+      immutable-tags:
+        description: The registry's tags can't move (Artifact Registry immutable tags, ECR IMMUTABLE) - push only the exact version tag.
+        type: boolean
+        default: false
       build-args:
         description: Docker build arguments, newline-separated KEY=value.
         type: string
@@ -370,6 +374,7 @@ jobs:
           build-args: ${{ inputs.build-args }}
           secret-files: ${{ steps.secrets.outputs.files }}
           platforms: ${{ inputs.platforms }}
+          immutable-tags: ${{ inputs.immutable-tags }}
           sign: ${{ inputs.sign }}
           cache: ''  # the ci job's build could have written the GHA layer cache; release builds clean
       - id: gh
