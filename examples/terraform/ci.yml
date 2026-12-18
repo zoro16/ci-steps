@@ -1,5 +1,7 @@
 # Copy to .github/workflows/ci.yml in a terraform repository: every pull request runs the terraform stages
 # (version -> lint -> unit-test -> integration-test -> static-analysis -> vuln-scan). Nothing is published.
+# Two modes: publish a package with release.yml next to this file, or ship an image with ../image/ (ci.yml with
+# docker: true, cd.yml, release.yml).
 name: ci
 on: pull_request
 jobs:

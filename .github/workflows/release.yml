@@ -110,7 +110,14 @@ on:
         description: Rollout wait per workload, for apply.
         type: string
         default: 5m
+      notify-on:
+        description: When to post to secret notify-webhooks. always, failure or never.
+        type: string
+        default: always
     secrets:
+      notify-webhooks:
+        description: Webhook URLs for Slack, Teams, Google Chat, Discord or JSON, one per line (see notify/webhook). Empty = no messages.
+        required: false
       registry-password:
         description: Registry password or token, for registries other than ECR / ghcr.io.
         required: false
@@ -174,3 +181,16 @@ jobs:
     secrets:
       app-private-key: ${{ secrets.app-private-key }}
       manifests-token: ${{ secrets.manifests-token }}
+
+  # Posts the outcome to chat; does nothing without secret notify-webhooks.
+  notify:
+    needs: [production, promote]
+    if: ${{ always() && (inputs.notify-on == 'always' || (inputs.notify-on == 'failure' && contains(needs.*.result, 'failure'))) }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - uses: zoro16/ci-steps/notify/webhook@v1
+        with:
+          webhooks: ${{ secrets.notify-webhooks }}
+          jobs: ${{ toJSON(needs) }}
+          title: ${{ github.repository }} production release ${{ needs.promote.outputs.semver }}

@@ -1,0 +1,14 @@
+# Copy to .github/workflows/release.yml in a terraform repository: every merge to production runs the terraform
+# stages again, then creates the tag and GitHub release for the module.
+# Shipping an image instead? Use ../image/. Copy ../GitVersion.yml too, so production gets plain versions.
+name: release
+on: {push: {branches: [production]}}
+jobs:
+  release:
+    uses: zoro16/ci-steps/.github/workflows/terraform.yml@v1
+    permissions: {contents: write, id-token: write, actions: read, security-events: write}
+    with:
+      release: true
+      environment: release       # optional: a GitHub Environment with required reviewers before publishing
+    secrets:
+      notify-webhooks: ${{ secrets.NOTIFY_WEBHOOKS }}   # optional: Slack / Teams / Google Chat / Discord, one per line

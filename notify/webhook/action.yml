@@ -1,0 +1,47 @@
+name: ci-steps/notify/webhook
+description: >
+  Post a run's outcome to chat and other apps through incoming webhooks: Slack (and Mattermost), Microsoft Teams
+  (Workflows webhooks, Adaptive Card), Google Chat, Discord, or any URL as JSON. A failed post is a warning: it never
+  fails the run it reports on.
+inputs:
+  webhooks:
+    description: >
+      Webhook URLs, one per line; pass a secret. The app is read from the host (hooks.slack.com, *.webhook.office.com,
+      *.logic.azure.com, *.powerplatform.com, chat.googleapis.com, discord.com); prefix kind= to choose it:
+      slack=, teams=, google-chat=, discord=, json= (e.g. slack=https://mattermost.example/hooks/x). A trailing
+      " # comment" is ignored. Empty = no-op.
+    default: ''
+  status:
+    description: success, failure or cancelled. Empty = from jobs.
+    default: ''
+  jobs:
+    description: >
+      The calling job's needs as JSON (toJSON(needs)). Gives the status when status is empty (failure if any job failed,
+      cancelled if any was cancelled, success otherwise) and lists the jobs that failed or were cancelled.
+    default: '{}'
+  title:
+    description: First line of the message, e.g. "release api 1.4.0".
+    required: true
+  details:
+    description: More lines of text under the title.
+    default: ''
+  url:
+    description: Link in the message. Empty = this workflow run.
+    default: ''
+outputs:
+  sent:
+    description: How many webhooks accepted the message.
+    value: ${{ steps.post.outputs.sent }}
+runs:
+  using: composite
+  steps:
+    - id: post
+      shell: bash
+      env:
+        WEBHOOKS: ${{ inputs.webhooks }}
+        STATUS: ${{ inputs.status }}
+        JOBS: ${{ inputs.jobs }}
+        TITLE: ${{ inputs.title }}
+        DETAILS: ${{ inputs.details }}
+        URL: ${{ inputs.url }}
+      run: '"$GITHUB_ACTION_PATH/notify.sh"'

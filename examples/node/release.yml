@@ -1,0 +1,16 @@
+# Copy to .github/workflows/release.yml in a node repository: every merge to production runs the node stages again,
+# then packs the npm package, publishes it to npm (trusted publishing, or NPM_TOKEN) and creates the tag and GitHub
+# release.
+# Shipping an image instead? Use ../image/. Copy ../GitVersion.yml too, so production gets plain versions.
+name: release
+on: {push: {branches: [production]}}
+jobs:
+  release:
+    uses: zoro16/ci-steps/.github/workflows/node.yml@v1
+    permissions: {contents: write, id-token: write, actions: read, security-events: write}
+    with:
+      release: true
+      environment: release       # optional: a GitHub Environment with required reviewers before publishing
+    secrets:
+      npm-token: ${{ secrets.NPM_TOKEN }}               # omit for npm trusted publishing
+      notify-webhooks: ${{ secrets.NOTIFY_WEBHOOKS }}   # optional: Slack / Teams / Google Chat / Discord, one per line

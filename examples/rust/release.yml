@@ -1,0 +1,15 @@
+# Copy to .github/workflows/release.yml in a rust repository: every merge to production runs the rust stages again,
+# then packages the crate, publishes it to crates.io and creates the tag and GitHub release.
+# Shipping an image instead? Use ../image/. Copy ../GitVersion.yml too, so production gets plain versions.
+name: release
+on: {push: {branches: [production]}}
+jobs:
+  release:
+    uses: zoro16/ci-steps/.github/workflows/rust.yml@v1
+    permissions: {contents: write, id-token: write, actions: read, security-events: write}
+    with:
+      release: true
+      environment: release       # optional: a GitHub Environment with required reviewers before publishing
+    secrets:
+      cargo-token: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+      notify-webhooks: ${{ secrets.NOTIFY_WEBHOOKS }}   # optional: Slack / Teams / Google Chat / Discord, one per line

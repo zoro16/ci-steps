@@ -23,6 +23,7 @@ Reusable GitHub Actions **composite actions**, one per CI step. You choose which
 | `auth/kubernetes` | kubeconfig from a secret, a server + token, or EKS/AKS/GKE via the cloud session; kept outside the workspace |
 | `deploy/kubernetes` | Server-side `kubectl apply` (files or kustomize), then wait for every rollout |
 | `deploy/manifests` | GitOps: set an image (tag + digest) in a Kustomize overlay of a manifests repo, then push or open a PR |
+| `notify/webhook` | Post a run's outcome to **Slack** (and Mattermost), **Microsoft Teams**, **Google Chat**, **Discord** or any URL as JSON, via incoming webhooks; a failed post only warns |
 | `static-analysis/codeql` | CodeQL for any language (ruby, rust, csharp, java-kotlin, python, …) |
 | **Node.js** | |
 | `setup/node` | Node (from `.nvmrc`/`.node-version` or LTS) and install via npm/pnpm/yarn, detected from the lockfile |
@@ -175,7 +176,26 @@ Release jobs restore no caches, because the stage jobs run dependency code and c
 
 ### CI, CD and release for an app shipped as an image
 
-Ready-to-copy callers live in [`examples/`](examples): a `ci.yml` per language (`node`, `go`, `rust`, `ruby`, `dotnet`, `terraform`, `docker` for an image-only repository) and, in `ruby-docker/`, the full set (`ci.yml`, `cd.yml`, `release.yml`, `GitVersion.yml`). Each runs under act against the fixtures (`test/workflows/golden.yml`).
+Every language has two modes; ready-to-copy callers live in [`examples/`](examples):
+
+- **Package** (`examples/<language>/`): `ci.yml` on pull requests, `release.yml` on merges to production, which runs the stages again and publishes the package (npm, crates.io, RubyGems, NuGet, GoReleaser binaries, or a tag and GitHub release for Go and Terraform modules).
+- **Image** (`examples/image/`): `ci.yml` (the language's stages, then the image's), `cd.yml` (push to ECR, deploy to dev and staging) and `release.yml` (promote to production). Set `language:` to the app's language, or `none` for a repository that is only a Dockerfile.
+
+Copy `examples/GitVersion.yml` too, so the production branch gets plain versions. `ci.yml` runs under act once per language against the fixtures (`test/workflows/golden.yml`).
+
+### Notifications
+
+Every workflow that releases or deploys (`<language>.yml` and `docker.yml` with `release: true`, `cd.yml`, `release.yml`) ends with a `notify` job that posts the outcome (✅ success, ❌ failure with the failed jobs, ⚪ cancelled) and a link to the run. Put the webhook URLs in one secret, one per line, and pass it as `notify-webhooks`:
+
+```
+https://hooks.slack.com/services/T000/B000/XXXX
+https://prod-00.westeurope.logic.azure.com/workflows/…    # Teams: a Workflows "post to a channel when a webhook request is received" URL
+https://chat.googleapis.com/v1/spaces/…/messages?key=…
+slack=https://mattermost.example.com/hooks/xxx            # kind= picks the format when the host doesn't tell it
+json=https://n8n.example.com/webhook/releases             # any other app: status, title, details, url, repository, ref, sha
+```
+
+The app is detected from the host; prefix `slack=`, `teams=`, `google-chat=`, `discord=` or `json=` otherwise (Mattermost and Rocket.Chat take Slack's format; Zapier, n8n, Power Automate flows or your own service take `json`). `notify-on: failure` posts only broken runs, `never` turns it off. Without the secret the job does nothing. `notify/webhook` also works as a step in your own workflows.
 
 Three entry points, one per trigger. A Ruby app with a Dockerfile and a separate Kustomize manifests repository needs these three files:
 

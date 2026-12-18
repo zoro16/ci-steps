@@ -1,5 +1,5 @@
 # Copy to .github/workflows/ci.yml: every pull request. The Ruby stages, then the image's (built and scanned, not
-# pushed). Swap ruby for node | go | rust | dotnet | terraform for an app in another language.
+# pushed). Swap ruby for node | go | rust | dotnet | terraform, or none for a repository that is only a Dockerfile.
 name: ci
 on: pull_request
 jobs:
@@ -10,3 +10,6 @@ jobs:
       language: ruby
       docker: true
       skip: integration-test     # any of lint, unit-test, integration-test, static-analysis, vuln-scan
+      # structure-test-configs: container-structure-test.yaml   # optional image unit tests
+      # compose-file: compose.yaml                               # optional image integration test (uses $IMAGE)
+      # integration-command: curl -fsS http://127.0.0.1:8080/health

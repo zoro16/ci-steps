@@ -22,3 +22,4 @@ jobs:
       staging-cluster: staging
     secrets:
       app-private-key: ${{ secrets.MANIFESTS_APP_KEY }}   # or manifests-token: a fine-grained token
+      notify-webhooks: ${{ secrets.NOTIFY_WEBHOOKS }}      # optional: Slack / Teams / Google Chat / Discord, one per line

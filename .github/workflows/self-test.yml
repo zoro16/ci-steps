@@ -274,8 +274,11 @@ jobs:
           [[ $PKG == @ci-steps/fixture-node@1.2.3-rc.1 ]] || { echo "pkg=$PKG"; exit 1; }
           [[ $(jq -r .version .ci-steps-fixtures/npm/package.json) == 1.2.3-rc.1 ]]
 
+  # Code scanning is free on public repositories; a private one needs GitHub Advanced Security (set variable CODE_SCANNING).
   codeql:
-    if: github.actor != 'nektos/act' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: >-
+      github.actor != 'nektos/act' && (!github.event.repository.private || vars.CODE_SCANNING == 'true')
+      && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     strategy:
       fail-fast: false
       matrix:
@@ -994,6 +997,55 @@ jobs:
             and .body.base == "main" and .body.head == "ci-steps/deploy/apps-api-overlays-production/1.2.3")' \
             "$RUNNER_TEMP/pulls.jsonl" >/dev/null || fail "pull request API calls: $(cat "$RUNNER_TEMP/pulls.jsonl")"
           [[ $ESCAPE == failure ]] || fail "an overlay outside the repository must be refused"
+
+  # notify/webhook: each app's payload against a mock; a rejected webhook warns and doesn't fail the step.
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          nohup setsid python3 test/fixtures/manifests/mock-github.py 18091 "$RUNNER_TEMP/hooks.jsonl" >/dev/null 2>&1 &
+          for _ in $(seq 50); do curl -fsS -o /dev/null http://127.0.0.1:18091/ && break; sleep 0.2; done
+      - id: notify
+        uses: ./notify/webhook
+        with:
+          webhooks: |
+            slack=http://127.0.0.1:18091/hooks/slack
+            teams=http://127.0.0.1:18091/hooks/teams
+            google-chat=http://127.0.0.1:18091/hooks/google-chat
+            discord=http://127.0.0.1:18091/hooks/discord   # comments are ignored
+
+            http://127.0.0.1:18091/hooks/json
+            json=http://127.0.0.1:18091/hooks/fail
+          status: failure
+          title: release api 1.2.3
+          details: deploy to production failed
+      - id: none
+        uses: ./notify/webhook
+        with:
+          status: success
+          title: nothing
+      - uses: ./notify/webhook
+        with:
+          webhooks: http://127.0.0.1:18091/hooks/derived
+          jobs: '{"lint": {"result": "success", "outputs": {}}, "unit-test": {"result": "failure", "outputs": {}}, "release": {"result": "skipped", "outputs": {}}}'
+          title: derived
+      - env:
+          SENT: ${{ steps.notify.outputs.sent }}
+          NONE: ${{ steps.none.outputs.sent }}
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          [[ $SENT == 5 && $NONE == 0 ]] || fail "sent: $SENT, with no webhooks: $NONE"
+          body() { jq -c --arg p "/hooks/$1" 'select(.path == $p) | .body' "$RUNNER_TEMP/hooks.jsonl"; }
+          body slack | jq -e '.text | startswith("❌ release api 1.2.3: failure\ndeploy to production failed\n<http")' >/dev/null || fail "slack: $(body slack)"
+          body google-chat | jq -e '.text | test("View run>$")' >/dev/null || fail "google-chat: $(body google-chat)"
+          body discord | jq -e '.content | test("\\[View run\\]\\(http.*/actions/runs/[0-9]+\\)$")' >/dev/null || fail "discord: $(body discord)"
+          body teams | jq -e '.attachments[0].content | .type == "AdaptiveCard" and .body[0].color == "Attention"
+            and .body[1].text == "deploy to production failed" and (.actions[0].url | test("/actions/runs/"))' >/dev/null || fail "teams: $(body teams)"
+          body json | jq -e '.status == "failure" and .title == "release api 1.2.3" and .repository != ""' >/dev/null || fail "json: $(body json)"
+          body derived | jq -e '.status == "failure" and .details == "unit-test: failure"' >/dev/null || fail "derived: $(body derived)"
 
   # deploy.yml end to end (no apply: the kubernetes job covers deploy/kubernetes against k3s).
   golden-deploy:

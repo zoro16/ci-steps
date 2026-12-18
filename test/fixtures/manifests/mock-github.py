@@ -1,5 +1,6 @@
 """Minimal GitHub pulls API for testing deploy/manifests mode pr: the first POST opens a pull request, later ones
-answer 422 (already exists) like GitHub, and GET lists it. Each request body is appended to the file in argv[2]."""
+answer 422 (already exists) like GitHub, and GET lists it. It also stands in for chat webhooks: POST /hooks/<name>
+answers 200 (500 for /hooks/fail). Each request body is appended to the file in argv[2]."""
 import http.server
 import json
 import sys
@@ -19,10 +20,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         global posts
-        posts += 1
         body = self.rfile.read(int(self.headers["Content-Length"]))
         with open(sys.argv[2], "a") as f:
             f.write(json.dumps({"path": self.path, "auth": self.headers.get("Authorization"), "body": json.loads(body)}) + "\n")
+        if self.path.startswith("/hooks/"):
+            return self.reply(500 if self.path == "/hooks/fail" else 200, {})
+        posts += 1
         if posts == 1:
             self.reply(201, {"html_url": URL})
         else:

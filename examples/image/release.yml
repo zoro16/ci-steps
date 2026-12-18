@@ -1,5 +1,6 @@
 # Copy to .github/workflows/release.yml: every merge to production. Promote the image main built and staging ran
-# (same digest, no rebuild), tag the release, then open a pull request for the production overlay.
+# (same digest, no rebuild), tag the release, then open a pull request for the production overlay. Copy
+# ../GitVersion.yml too, so production gets plain versions.
 name: release
 on: {push: {branches: [production]}}
 jobs:
@@ -16,3 +17,4 @@ jobs:
       production-overlay: apps/api/overlays/production   # opened as a pull request in the manifests repo
     secrets:
       app-private-key: ${{ secrets.MANIFESTS_APP_KEY }}
+      notify-webhooks: ${{ secrets.NOTIFY_WEBHOOKS }}      # optional: Slack / Teams / Google Chat / Discord, one per line
