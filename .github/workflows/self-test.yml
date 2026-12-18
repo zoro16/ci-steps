@@ -1106,7 +1106,7 @@ jobs:
           c=$PWD/.ci-steps-fixtures/gce && rm -rf "$c" && mkdir -p "$c/state"
           # shellcheck disable=SC2016 # ${IMAGE_WEB} is for compose, written literally
           printf '%s\n' 'services:' '  web:' '    image: ${IMAGE_WEB:-none}' "    ports: ['127.0.0.1:18083:8080']" >"$c/compose.yaml"
-          printf '%s\n' "COMPOSE_DIR=$c" 'SERVICES="web"' 'ALLOWED_IMAGES="localhost:5001/ci-steps/"' 'HEALTH_TIMEOUT=60' \
+          printf '%s\n' "COMPOSE_DIR=$c" 'SERVICES="web"' 'ALLOWED_IMAGES="localhost:5001/ci-steps"' 'HEALTH_TIMEOUT=60' \
             "METADATA_URL=$MOCK/computeMetadata/v1" "STATE_DIR=$c/state" >"$c/agent.env"
           echo "COMPOSE_DIR=$c" >>"$GITHUB_ENV"
           nohup setsid python3 test/fixtures/gce/mock-metadata.py 18092 >/dev/null 2>&1 &
@@ -1157,6 +1157,17 @@ jobs:
           service: web
           image: docker.io/library/busybox@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d
           timeout: '60'
+      # Shares only a prefix with the allowed path (no trailing / in ALLOWED_IMAGES): must be refused.
+      - id: lookalike
+        continue-on-error: true
+        uses: ./deploy/gce
+        with:
+          project: nonprod
+          zone: me-central2-a
+          instances: vm-1
+          service: web
+          image: localhost:5001/ci-steps-evil/gce@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d
+          timeout: '60'
       - id: unpinned
         continue-on-error: true
         uses: ./deploy/gce
@@ -1169,10 +1180,12 @@ jobs:
       - name: refusals
         env:
           FOREIGN: ${{ steps.foreign.outcome }}
+          LOOKALIKE: ${{ steps.lookalike.outcome }}
           UNPINNED: ${{ steps.unpinned.outcome }}
         run: |
           cat "$COMPOSE_DIR/agent.log"
-          [[ $FOREIGN == failure && $UNPINNED == failure ]] || { echo "::error::foreign $FOREIGN, unpinned $UNPINNED"; exit 1; }
+          [[ $FOREIGN == failure && $LOOKALIKE == failure && $UNPINNED == failure ]] || { echo "::error::foreign $FOREIGN, lookalike $LOOKALIKE, unpinned $UNPINNED"; exit 1; }
+          [[ $(grep -c 'failed: image is not under ALLOWED_IMAGES' "$COMPOSE_DIR/agent.log") == 2 ]] || { echo "::error::agent did not refuse both images"; exit 1; }
           grep -q 'failed: image is not under ALLOWED_IMAGES' "$COMPOSE_DIR/agent.log" || { echo "::error::agent did not refuse the foreign image"; exit 1; }
           [[ $(cd "$COMPOSE_DIR" && docker inspect -f '{{.Config.Image}}' "$(docker compose ps -q web)") == "$IMAGE" ]] || { echo "::error::refused image replaced the service"; exit 1; }
       - if: always()

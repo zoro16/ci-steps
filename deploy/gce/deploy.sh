@@ -12,9 +12,10 @@ set -euo pipefail
 read -ra vms <<<"${INSTANCES//$'\n'/ }"
 (( ${#vms[@]} )) || die "no instances"
 
-# Unique per image, so an earlier report never counts for a different image; the same image again is a no-op.
-digest=${IMAGE##*@sha256:}
-id="${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}-$SERVICE-${digest:0:12}"
+# Unique per image reference (registry, path and digest), so an earlier report never counts for a different image;
+# the same image again is a no-op.
+ref=$(printf '%s' "$IMAGE" | sha256sum)
+id="${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}-$SERVICE-${ref:0:12}"
 echo "deploy-id=$id" >>"$GITHUB_OUTPUT"
 value=$(mktemp)
 jq -nc --arg id "$id" --arg service "$SERVICE" --arg image "$IMAGE" '{id: $id, service: $service, image: $image}' >"$value"

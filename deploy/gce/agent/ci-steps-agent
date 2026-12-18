@@ -32,9 +32,14 @@ run() { # service image
   local svc=$1 image=$2 host token var cid state i ok=0
   [[ " $SERVICES " == *" $svc "* ]] || { echo "service $svc is not in SERVICES"; return 1; }
   [[ $image =~ ^[a-z0-9.-]+(:[0-9]+)?/[a-z0-9._/-]+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$ ]] || { echo "image is not pinned by digest"; return 1; }
-  for p in $ALLOWED_IMAGES; do [[ $image == "$p"* ]] && ok=1; done
-  (( ok )) || { echo "image is not under ALLOWED_IMAGES"; return 1; }
   host=${image%%/*}
+  # Each entry is registry-host/path/: the host must match exactly (the VM's token goes to it) and the path on a
+  # segment boundary, so me-central2-docker.pkg.dev/p/r/ allows neither ...pkg.dev.evil.com nor .../r-other/.
+  for p in $ALLOWED_IMAGES; do
+    p=${p%/}/
+    [[ $p == */* && $host == "${p%%/*}" && $image == "$p"* ]] && ok=1
+  done
+  (( ok )) || { echo "image is not under ALLOWED_IMAGES"; return 1; }
   token=$(md "$MD/instance/service-accounts/default/token" | jq -r .access_token) || { echo "no service account token"; return 1; }
   printf '%s' "$token" | docker login "$host" --username oauth2accesstoken --password-stdin >/dev/null 2>&1 \
     || { echo "docker login $host failed"; return 1; }
@@ -49,7 +54,10 @@ run() { # service image
     state=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$cid" 2>/dev/null)
     case $state in
       healthy | running) return 0 ;;
-      unhealthy | exited | dead) echo "container is $state: $(docker logs --tail 3 "$cid" 2>&1 | tr '\n' ' ' | cut -c1-150)"; return 1 ;;
+      unhealthy | exited | dead)
+        # Logs stay on the VM (journalctl -u ci-steps-agent): guest attributes are readable by anyone who can read the VM.
+        docker logs --tail 20 "$cid" 2>&1 | sed 's/^/  /' >&2
+        echo "container is $state (logs: journalctl -u ci-steps-agent on the VM)"; return 1 ;;
     esac
     sleep 2
   done
