@@ -1,0 +1,6 @@
+# Copy to the repository root: releases from production get a plain version (1.4.0), not a pre-release label.
+branches:
+  production:
+    regex: ^production$
+    label: ''
+    is-release-branch: true

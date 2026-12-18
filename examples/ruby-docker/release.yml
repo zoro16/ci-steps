@@ -1,0 +1,18 @@
+# Copy to .github/workflows/release.yml: every merge to production. Promote the image main built and staging ran
+# (same digest, no rebuild), tag the release, then open a pull request for the production overlay.
+name: release
+on: {push: {branches: [production]}}
+jobs:
+  release:
+    uses: zoro16/ci-steps/.github/workflows/release.yml@v1
+    permissions: {contents: write, packages: write, id-token: write}
+    with:
+      image: 123456789012.dkr.ecr.eu-west-1.amazonaws.com/api
+      aws-region: eu-west-1
+      promote-aws-role: arn:aws:iam::123456789012:role/ecr-promote
+      manifests-repository: my-org/k8s-manifests
+      image-name: api
+      app-id: ${{ vars.MANIFESTS_APP_ID }}
+      production-overlay: apps/api/overlays/production   # opened as a pull request in the manifests repo
+    secrets:
+      app-private-key: ${{ secrets.MANIFESTS_APP_KEY }}

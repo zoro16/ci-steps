@@ -1,0 +1,16 @@
+# Copy to .github/workflows/ci.yml in a repository that is only a Dockerfile: every pull request lints, builds,
+# tests and scans the image (lint -> build -> unit-test -> integration-test -> static-analysis -> vuln-scan).
+# Nothing is pushed. For an app in a language plus a Dockerfile, see ruby-docker/.
+name: ci
+on: pull_request
+jobs:
+  ci:
+    uses: zoro16/ci-steps/.github/workflows/ci.yml@v1
+    permissions: {contents: write, packages: write, id-token: write, actions: read, security-events: write}
+    with:
+      language: none
+      docker: true
+      context: .
+      structure-test-configs: container-structure-test.yaml   # optional: image unit tests
+      compose-file: compose.yaml                               # optional: image integration test
+      integration-command: curl -fsS http://127.0.0.1:8080/health

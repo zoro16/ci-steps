@@ -175,6 +175,8 @@ Release jobs restore no caches, because the stage jobs run dependency code and c
 
 ### CI, CD and release for an app shipped as an image
 
+Ready-to-copy callers live in [`examples/`](examples): a `ci.yml` per language (`node`, `go`, `rust`, `ruby`, `dotnet`, `terraform`, `docker` for an image-only repository) and, in `ruby-docker/`, the full set (`ci.yml`, `cd.yml`, `release.yml`, `GitVersion.yml`). Each runs under act against the fixtures (`test/workflows/golden.yml`).
+
 Three entry points, one per trigger. A Ruby app with a Dockerfile and a separate Kustomize manifests repository needs these three files:
 
 ```yaml
@@ -299,6 +301,7 @@ CI (`.github/workflows/self-test.yml`) runs:
 - `release/github` against a stub `gh`;
 - the full stage set for every language on a fixture project. Publishing runs as a dry run, except NuGet (a real push to a folder feed) and Docker (a real push to a throwaway registry, then a digest check on every tag);
 - every golden-path workflow end to end, with the release job as a dry run (Docker: stage jobs only, since its release is covered above). The subdirectory secret-history scan must find a leak that was committed and later deleted;
+- under act only, `test/workflows/golden.yml`: `ci.yml` once per language, as the callers in `examples/` use it. GitHub resolves `ci.yml`'s nested `@v1` calls while parsing any workflow that calls it, so these can't sit in `.github/workflows` until a `v1` tag exists (the conventions check enforces that);
 - on GitHub only, CodeQL for node, go, ruby, rust and csharp.
 
 `self-release.yml` (manual) releases this repo with its own actions and moves the major tag.

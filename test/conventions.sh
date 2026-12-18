@@ -44,6 +44,8 @@ done < <(jq -c '.[]' <<<"$json")
 # Workflows: third-party actions pinned too. The golden-path workflows call this repo's own actions as
 # zoro16/ci-steps/<path>@v1 (a reusable workflow can't address its own repo any other way).
 self_ref='^zoro16/ci-steps/(.+)@v1$'
+# This repo's workflows, the act-only ones under test/workflows and the callers under examples/.
+mapfile -t workflows < <(ls .github/workflows/*.yml test/workflows/*.yml; find examples -name '*.yml' -not -name GitVersion.yml | sort)
 while IFS= read -r line; do
   ref=$(sed -E 's/.*uses:[[:space:]]*([^[:space:]#]+).*/\1/' <<<"$line")
   if [[ $ref =~ $self_ref ]]; then
@@ -51,11 +53,11 @@ while IFS= read -r line; do
     continue
   fi
   [[ $ref == ./* || $ref =~ $sha_ref ]] || bad "${line%%:*}" "'$ref' must be pinned to a full commit SHA"
-done < <(grep -Hn 'uses:' .github/workflows/*.yml)
+done < <(grep -Hn 'uses:' "${workflows[@]}")
 
 # Workflow steps that call this repo's actions (./x or zoro16/ci-steps/x@v1) must pass only declared inputs and
 # every required one.
-wfjson=$(docker run --rm -i -v "$PWD:/w:ro" -w /w "$YQ" ea -o=json -I0 '[{"file": filename, "doc": .}]' .github/workflows/*.yml)
+wfjson=$(docker run --rm -i -v "$PWD:/w:ro" -w /w "$YQ" ea -o=json -I0 '[{"file": filename, "doc": .}]' "${workflows[@]}")
 while IFS=$'\x1f' read -r wf job path given; do
   a=$(jq -c --arg f "$path/action.yml" '.[] | select(.file == $f) | .doc' <<<"$json")
   [[ -n $a ]] || continue  # missing actions are reported above
@@ -93,6 +95,16 @@ done < <(jq -r '.[] | .file as $f | (.doc.jobs // {}) | to_entries[] | .key as $
   | select($p != null)
   | [$f, $j, $p, ((.value.with // {}) | keys | join(",")),
      (if (.value.secrets | type) == "object" then (.value.secrets | keys | join(",")) else "*" end)] | join("\u001f")' <<<"$wfjson")
+
+# GitHub resolves a reusable workflow's nested calls while parsing the caller, whether or not the job would run. Until
+# a v1 tag exists, a triggered workflow here that calls (through ./) one calling zoro16/ci-steps/.github/workflows/*@v1
+# is rejected as invalid; those runs belong in test/workflows (act only).
+while IFS=$'\x1f' read -r wf job path; do
+  bad "$wf" "job $job: $path calls zoro16/ci-steps/.github/workflows/*@v1, which GitHub resolves at parse time; move the job to test/workflows"
+done < <(jq -r '(map(select(.doc.jobs != null and ([.doc.jobs[] | .uses // empty | select(test("^zoro16/ci-steps/\\.github/workflows/"))] | length > 0)) | .file)) as $nested
+  | .[] | select(.file | startswith(".github/workflows/")) | select((.doc.on | type == "object" and has("workflow_call")) | not) | .file as $f
+  | (.doc.jobs // {}) | to_entries[] | select(.value.uses != null) | (.value.uses | ltrimstr("./")) as $p | select($nested | index($p))
+  | [$f, .key, $p] | join("\u001f")' <<<"$wfjson")
 
 echo "${#files[@]} actions and $calls workflow calls checked, $n violation(s)"
 (( n == 0 ))

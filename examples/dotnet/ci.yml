@@ -1,0 +1,11 @@
+# Copy to .github/workflows/ci.yml in a dotnet repository: every pull request runs the dotnet stages
+# (version -> lint -> unit-test -> integration-test -> static-analysis -> vuln-scan). Nothing is published.
+name: ci
+on: pull_request
+jobs:
+  ci:
+    uses: zoro16/ci-steps/.github/workflows/ci.yml@v1
+    permissions: {contents: write, packages: write, id-token: write, actions: read, security-events: write}
+    with:
+      language: dotnet
+      working-directory: .       # where the project lives

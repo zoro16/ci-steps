@@ -1,0 +1,62 @@
+name: golden
+# The entry points (ci.yml, ...) call the language workflows as zoro16/ci-steps/.github/workflows/<x>.yml@v1, and
+# GitHub resolves such nested calls while parsing the caller: before a v1 tag exists, any workflow under
+# .github/workflows that reaches them is rejected as invalid. So these runs live here, outside .github/workflows, and
+# run under act only (test/act.sh maps the @v1 refs to the working tree). One job per language, as in examples/.
+on: push
+
+permissions:
+  contents: read
+
+jobs:
+  ci-node:
+    uses: ./.github/workflows/ci.yml
+    permissions: {contents: write, packages: write, id-token: write, actions: read, security-events: write}
+    with: {language: node, working-directory: test/fixtures/node, codeql: false}
+
+  ci-go:
+    uses: ./.github/workflows/ci.yml
+    permissions: {contents: write, packages: write, id-token: write, actions: read, security-events: write}
+    with: {language: go, working-directory: test/fixtures/go, codeql: false}
+
+  ci-rust:
+    uses: ./.github/workflows/ci.yml
+    permissions: {contents: write, packages: write, id-token: write, actions: read, security-events: write}
+    with: {language: rust, working-directory: test/fixtures/rust, codeql: false}
+
+  ci-dotnet:
+    uses: ./.github/workflows/ci.yml
+    permissions: {contents: write, packages: write, id-token: write, actions: read, security-events: write}
+    with: {language: dotnet, working-directory: test/fixtures/dotnet, codeql: false}
+
+  ci-terraform:
+    uses: ./.github/workflows/ci.yml
+    permissions: {contents: write, packages: write, id-token: write, actions: read, security-events: write}
+    with: {language: terraform, working-directory: test/fixtures/terraform, codeql: false}
+
+  # Ruby code shipped as an image: the Ruby stages, then the image's.
+  ci-ruby:
+    uses: ./.github/workflows/ci.yml
+    permissions: {contents: write, packages: write, id-token: write, actions: read, security-events: write}
+    with:
+      language: ruby
+      working-directory: test/fixtures/ruby
+      codeql: false
+      docker: true
+      context: test/fixtures/docker
+      structure-test-configs: test/fixtures/docker/container-structure-test.yaml
+      compose-file: test/fixtures/docker/compose.yaml
+      integration-command: curl -fsS http://127.0.0.1:18081/ | grep -q 'ci-steps fixture'
+
+  # Image only.
+  ci-docker:
+    uses: ./.github/workflows/ci.yml
+    permissions: {contents: write, packages: write, id-token: write, actions: read, security-events: write}
+    with:
+      language: none
+      docker: true
+      codeql: false
+      context: test/fixtures/docker
+      structure-test-configs: test/fixtures/docker/container-structure-test.yaml
+      compose-file: test/fixtures/docker/compose.yaml
+      integration-command: curl -fsS http://127.0.0.1:18081/ | grep -q 'ci-steps fixture'

@@ -1,0 +1,24 @@
+# Copy to .github/workflows/cd.yml: every merge to main. Image to ECR (signed), then dev, then staging, by updating
+# the Kustomize overlays in the manifests repository.
+name: cd
+on: {push: {branches: [main]}}
+jobs:
+  cd:
+    uses: zoro16/ci-steps/.github/workflows/cd.yml@v1
+    permissions: {contents: write, packages: write, id-token: write, actions: read, security-events: write}
+    with:
+      image: 123456789012.dkr.ecr.eu-west-1.amazonaws.com/api
+      aws-region: eu-west-1
+      push-aws-role: arn:aws:iam::123456789012:role/ecr-push
+      manifests-repository: my-org/k8s-manifests
+      image-name: api                       # the image name the base Deployment uses
+      app-id: ${{ vars.MANIFESTS_APP_ID }}  # GitHub App with contents (+ pull requests) write on the manifests repo
+      dev-overlay: apps/api/overlays/dev
+      staging-overlay: apps/api/overlays/staging
+      apply: true                           # false: Argo CD / Flux applies the commits
+      dev-aws-role: arn:aws:iam::123456789012:role/deploy-dev
+      dev-cluster: dev
+      staging-aws-role: arn:aws:iam::123456789012:role/deploy-staging
+      staging-cluster: staging
+    secrets:
+      app-private-key: ${{ secrets.MANIFESTS_APP_KEY }}   # or manifests-token: a fine-grained token
