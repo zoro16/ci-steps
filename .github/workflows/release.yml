@@ -114,6 +114,14 @@ on:
         description: When to post to secret notify-webhooks. always, failure or never.
         type: string
         default: always
+      version-config:
+        description: GitVersion config file, e.g. services/api/GitVersion.yml for one project of a monorepo. Empty = GitVersion.yml at the root.
+        type: string
+        default: ''
+      tag-prefix:
+        description: Git tag prefix, e.g. api/v in a monorepo; must match the tag-prefix in the GitVersion config.
+        type: string
+        default: v
     secrets:
       notify-webhooks:
         description: Webhook URLs for Slack, Teams, Google Chat, Discord or JSON, one per line (see notify/webhook). Empty = no messages.
@@ -145,6 +153,8 @@ jobs:
   promote:
     uses: zoro16/ci-steps/.github/workflows/promote.yml@v1
     with:
+      version-config: ${{ inputs.version-config }}
+      tag-prefix: ${{ inputs.tag-prefix }}
       image: ${{ inputs.image }}
       aws-role: ${{ inputs.promote-aws-role }}
       aws-region: ${{ inputs.aws-region }}

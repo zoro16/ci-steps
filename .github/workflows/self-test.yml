@@ -26,7 +26,7 @@ jobs:
       - name: pinned SHAs match their tags
         run: test/pins.sh
       - name: shellcheck
-        run: docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.12.0@sha256:58f379f5dc85dd049c9795f66706745f7cf9c8638f5149f4a5b87c0d42de4149 -x lib/*.sh test/*.sh ./*/*/*.sh
+        run: docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.12.0@sha256:58f379f5dc85dd049c9795f66706745f7cf9c8638f5149f4a5b87c0d42de4149 -x lib/*.sh test/*.sh ./*/*/*.sh deploy/gce/agent/ci-steps-agent
 
   version:
     runs-on: ubuntu-latest
@@ -40,6 +40,42 @@ jobs:
       - env:
           SEMVER: ${{ steps.v.outputs.semver }}
         run: '[[ $SEMVER =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || { echo "bad semver: $SEMVER"; exit 1; }'
+      # Monorepo: each project has its own GitVersion config (tag prefix, commits outside it ignored).
+      - name: two projects in one repository
+        run: |
+          r=.ci-steps-fixtures/mono && rm -rf "$r" && mkdir -p "$r" && g() { git -C "$r" -c user.name=t -c user.email=t@example.test "$@"; }
+          for p in api web; do
+            mkdir -p "$r/services/$p" && echo 1 >"$r/services/$p/src"
+            printf '%s\n' 'workflow: GitHubFlow/v1' 'calculation:' "  tag-prefix: '$p/v'" '  ignore:' "    paths: ['^(?!/?services/$p/)']" >"$r/services/$p/GitVersion.yml"
+          done
+          g init -q -b main && g add -A && g commit -qm init && g tag api/v1.0.0 && g tag web/v2.0.0
+          echo 2 >"$r/services/web/src" && g commit -qam "web change"
+          echo "MONO=$PWD/$r" >>"$GITHUB_ENV"
+      - id: api
+        uses: ./version
+        with:
+          working-directory: .ci-steps-fixtures/mono
+          config-file: services/api/GitVersion.yml
+      - id: web
+        uses: ./version
+        with:
+          working-directory: .ci-steps-fixtures/mono
+          config-file: services/web/GitVersion.yml
+      - run: echo 2 >"$MONO/services/api/src" && git -C "$MONO" -c user.name=t -c user.email=t@example.test commit -qam "api change"
+      - id: api2
+        uses: ./version
+        with:
+          working-directory: .ci-steps-fixtures/mono
+          config-file: services/api/GitVersion.yml
+      - env:
+          API: ${{ steps.api.outputs.semver }}
+          WEB: ${{ steps.web.outputs.major-minor-patch }}
+          API2: ${{ steps.api2.outputs.major-minor-patch }}
+        run: |
+          echo "api $API, web $WEB, api after its own change $API2"
+          [[ $API == 1.0.0 ]] || { echo "::error::a web-only commit changed the api version: $API"; exit 1; }
+          [[ $WEB == 2.0.1 ]] || { echo "::error::web: $WEB"; exit 1; }
+          [[ $API2 == 1.0.1 ]] || { echo "::error::api after an api commit: $API2"; exit 1; }
 
   vuln-scan:
     runs-on: ubuntu-latest
@@ -1046,6 +1082,103 @@ jobs:
             and .body[1].text == "deploy to production failed" and (.actions[0].url | test("/actions/runs/"))' >/dev/null || fail "teams: $(body teams)"
           body json | jq -e '.status == "failure" and .title == "release api 1.2.3" and .repository != ""' >/dev/null || fail "json: $(body json)"
           body derived | jq -e '.status == "failure" and .details == "unit-test: failure"' >/dev/null || fail "derived: $(body derived)"
+
+  # deploy/gce and its VM agent, without GCP: a mock metadata server plays the VM's metadata and the GCE API (through a
+  # gcloud stub); the agent runs the image with docker compose from a local registry.
+  deploy-gce:
+    runs-on: ubuntu-latest
+    services:
+      registry:
+        image: registry:3@sha256:41d26afe8fcc6a4207477775043700b6a3af939268b9d5b44b8af9bd6aeef2c0
+        ports: ['5001:5000']
+    env:
+      MOCK: http://127.0.0.1:18092
+      COMPOSE_PROJECT_NAME: ci-steps-gce
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: image in a local registry, a compose project, the mock and the agent
+        run: |
+          docker build -q -t localhost:5001/ci-steps/gce:1 test/fixtures/docker >/dev/null
+          docker push -q localhost:5001/ci-steps/gce:1 >/dev/null
+          echo "IMAGE=$(docker inspect -f '{{index .RepoDigests 0}}' localhost:5001/ci-steps/gce:1)" >>"$GITHUB_ENV"
+          c=$PWD/.ci-steps-fixtures/gce && rm -rf "$c" && mkdir -p "$c/state"
+          # shellcheck disable=SC2016 # ${IMAGE_WEB} is for compose, written literally
+          printf '%s\n' 'services:' '  web:' '    image: ${IMAGE_WEB:-none}' "    ports: ['127.0.0.1:18083:8080']" >"$c/compose.yaml"
+          printf '%s\n' "COMPOSE_DIR=$c" 'SERVICES="web"' 'ALLOWED_IMAGES="localhost:5001/ci-steps/"' 'HEALTH_TIMEOUT=60' \
+            "METADATA_URL=$MOCK/computeMetadata/v1" "STATE_DIR=$c/state" >"$c/agent.env"
+          echo "COMPOSE_DIR=$c" >>"$GITHUB_ENV"
+          nohup setsid python3 test/fixtures/gce/mock-metadata.py 18092 >/dev/null 2>&1 &
+          for _ in $(seq 50); do curl -fsS -o /dev/null "$MOCK/" && break; sleep 0.2; done
+          CI_STEPS_AGENT_CONFIG=$c/agent.env nohup setsid deploy/gce/agent/ci-steps-agent >"$c/agent.log" 2>&1 &
+          mkdir -p "$RUNNER_TEMP/bin"
+          cat >"$RUNNER_TEMP/bin/gcloud" <<'EOF'
+          #!/usr/bin/env bash
+          # gcloud stub: compute instances add-metadata / get-guest-attributes against the mock.
+          echo "$*" >>"$RUNNER_TEMP/gcloud.log"
+          args=("$@")
+          for i in "${!args[@]}"; do
+            case ${args[$i]} in
+              --metadata-from-file) mf=${args[$((i + 1))]} ;;
+              --query-path) qp=${args[$((i + 1))]} ;;
+            esac
+          done
+          case "$1 $2 $3" in
+            "compute instances add-metadata") curl -fsS -o /dev/null --data-binary "@${mf#*=}" "$MOCK/admin/attributes/${mf%%=*}" ;;
+            "compute instances get-guest-attributes") curl -fsS "$MOCK/admin/guest/$qp" ;;
+            *) exit 2 ;;
+          esac
+          EOF
+          chmod +x "$RUNNER_TEMP/bin/gcloud" && echo "$RUNNER_TEMP/bin" >>"$GITHUB_PATH"
+      - id: deploy
+        uses: ./deploy/gce
+        with:
+          project: nonprod
+          zone: me-central2-a
+          instances: vm-1
+          service: web
+          image: ${{ env.IMAGE }}
+          timeout: '120'
+      - name: the agent ran the image
+        run: |
+          fail() { echo "::error::$*"; cat "$COMPOSE_DIR/agent.log"; exit 1; }
+          grep -qx "IMAGE_WEB=$IMAGE" "$COMPOSE_DIR/.env" || fail ".env: $(cat "$COMPOSE_DIR/.env")"
+          [[ $(cd "$COMPOSE_DIR" && docker inspect -f '{{.Config.Image}}' "$(docker compose ps -q web)") == "$IMAGE" ]] || fail "container image"
+          curl -fsS http://127.0.0.1:18083/ | grep -q 'ci-steps fixture' || fail "service not answering"
+          grep -q -- "--project nonprod --zone me-central2-a" "$RUNNER_TEMP/gcloud.log" || fail "gcloud args: $(cat "$RUNNER_TEMP/gcloud.log")"
+      - id: foreign
+        continue-on-error: true
+        uses: ./deploy/gce
+        with:
+          project: nonprod
+          zone: me-central2-a
+          instances: vm-1
+          service: web
+          image: docker.io/library/busybox@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d
+          timeout: '60'
+      - id: unpinned
+        continue-on-error: true
+        uses: ./deploy/gce
+        with:
+          project: nonprod
+          zone: me-central2-a
+          instances: vm-1
+          service: web
+          image: localhost:5001/ci-steps/gce:1
+      - name: refusals
+        env:
+          FOREIGN: ${{ steps.foreign.outcome }}
+          UNPINNED: ${{ steps.unpinned.outcome }}
+        run: |
+          cat "$COMPOSE_DIR/agent.log"
+          [[ $FOREIGN == failure && $UNPINNED == failure ]] || { echo "::error::foreign $FOREIGN, unpinned $UNPINNED"; exit 1; }
+          grep -q 'failed: image is not under ALLOWED_IMAGES' "$COMPOSE_DIR/agent.log" || { echo "::error::agent did not refuse the foreign image"; exit 1; }
+          [[ $(cd "$COMPOSE_DIR" && docker inspect -f '{{.Config.Image}}' "$(docker compose ps -q web)") == "$IMAGE" ]] || { echo "::error::refused image replaced the service"; exit 1; }
+      - if: always()
+        run: |
+          pkill -f ci-steps-agent || true; pkill -f mock-metadata.py || true
+          (cd "$COMPOSE_DIR" && docker compose down -v) >/dev/null 2>&1 || true
 
   # deploy.yml end to end (no apply: the kubernetes job covers deploy/kubernetes against k3s).
   golden-deploy:

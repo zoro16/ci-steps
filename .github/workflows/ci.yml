@@ -53,6 +53,18 @@ on:
         description: Command run once the compose stack is healthy.
         type: string
         default: ''
+      version-config:
+        description: GitVersion config file, e.g. services/api/GitVersion.yml for one project of a monorepo. Empty = GitVersion.yml at the root.
+        type: string
+        default: ''
+      build-args:
+        description: Docker build arguments, newline-separated KEY=value.
+        type: string
+        default: ''
+      build-secrets:
+        description: BuildKit secret ids the Dockerfile mounts, as id=projects/<p>/secrets/<name> lines (docker.yml); pull-request builds get empty files.
+        type: string
+        default: ''
     outputs:
       semver:
         description: Version built.
@@ -77,6 +89,7 @@ jobs:
     if: inputs.language == 'node'
     uses: zoro16/ci-steps/.github/workflows/node.yml@v1
     with:
+      version-config: ${{ inputs.version-config }}
       working-directory: ${{ inputs.working-directory }}
       skip: ${{ inputs.skip }}
       codeql: ${{ inputs.codeql }}
@@ -86,6 +99,7 @@ jobs:
     if: inputs.language == 'go'
     uses: zoro16/ci-steps/.github/workflows/go.yml@v1
     with:
+      version-config: ${{ inputs.version-config }}
       working-directory: ${{ inputs.working-directory }}
       skip: ${{ inputs.skip }}
       codeql: ${{ inputs.codeql }}
@@ -95,6 +109,7 @@ jobs:
     if: inputs.language == 'rust'
     uses: zoro16/ci-steps/.github/workflows/rust.yml@v1
     with:
+      version-config: ${{ inputs.version-config }}
       working-directory: ${{ inputs.working-directory }}
       skip: ${{ inputs.skip }}
       codeql: ${{ inputs.codeql }}
@@ -104,6 +119,7 @@ jobs:
     if: inputs.language == 'ruby'
     uses: zoro16/ci-steps/.github/workflows/ruby.yml@v1
     with:
+      version-config: ${{ inputs.version-config }}
       working-directory: ${{ inputs.working-directory }}
       skip: ${{ inputs.skip }}
       codeql: ${{ inputs.codeql }}
@@ -113,6 +129,7 @@ jobs:
     if: inputs.language == 'dotnet'
     uses: zoro16/ci-steps/.github/workflows/dotnet.yml@v1
     with:
+      version-config: ${{ inputs.version-config }}
       working-directory: ${{ inputs.working-directory }}
       skip: ${{ inputs.skip }}
       codeql: ${{ inputs.codeql }}
@@ -122,6 +139,7 @@ jobs:
     if: inputs.language == 'terraform'
     uses: zoro16/ci-steps/.github/workflows/terraform.yml@v1
     with:
+      version-config: ${{ inputs.version-config }}
       working-directory: ${{ inputs.working-directory }}
       skip: ${{ inputs.skip || 'integration-test' }}  # terraform.yml's default: integration tests usually need cloud credentials
       codeql: ${{ inputs.codeql }}
@@ -132,6 +150,7 @@ jobs:
     if: ${{ !cancelled() && !failure() && inputs.docker }}
     uses: zoro16/ci-steps/.github/workflows/docker.yml@v1
     with:
+      version-config: ${{ inputs.version-config }}
       image: ci-steps/pull-request  # never pushed: release is off
       context: ${{ inputs.context }}
       file: ${{ inputs.file }}
@@ -140,3 +159,5 @@ jobs:
       integration-command: ${{ inputs.integration-command }}
       codeql: ${{ inputs.codeql }}
       skip: ${{ inputs.skip }}
+      build-args: ${{ inputs.build-args }}
+      build-secrets: ${{ inputs.build-secrets }}

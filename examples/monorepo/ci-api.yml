@@ -1,0 +1,14 @@
+# Copy to .github/workflows/ci-api.yml in a monorepo: pull requests that touch services/api run its stages only.
+# One such file per project; each project versions on its own (services/api/GitVersion.yml next to this example).
+name: ci-api
+on:
+  pull_request:
+    paths: ['services/api/**']
+jobs:
+  ci:
+    uses: zoro16/ci-steps/.github/workflows/ci.yml@v1
+    permissions: {contents: write, packages: write, id-token: write, actions: read, security-events: write}
+    with:
+      language: node
+      working-directory: services/api
+      version-config: services/api/GitVersion.yml

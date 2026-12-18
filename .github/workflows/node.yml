@@ -42,6 +42,14 @@ on:
         description: When to post to secret notify-webhooks about the release (with release true). always, failure or never.
         type: string
         default: always
+      version-config:
+        description: GitVersion config file, e.g. services/api/GitVersion.yml for one project of a monorepo (with its own tag-prefix and ignore paths). Empty = GitVersion.yml at the root.
+        type: string
+        default: ''
+      tag-prefix:
+        description: Git tag prefix, e.g. api/v in a monorepo; must match the tag-prefix in the GitVersion config.
+        type: string
+        default: v
     secrets:
       notify-webhooks:
         description: Webhook URLs for Slack, Teams, Google Chat, Discord or JSON, one per line (see notify/webhook). Empty = no messages.
@@ -84,6 +92,8 @@ jobs:
           done
       - id: v
         uses: zoro16/ci-steps/version@v1
+        with:
+          config-file: ${{ inputs.version-config }}
 
   lint:
     needs: version
@@ -234,6 +244,7 @@ jobs:
       - id: gh
         uses: zoro16/ci-steps/release/github@v1
         with:
+          tag-prefix: ${{ inputs.tag-prefix }}
           version: ${{ needs.version.outputs.semver }}
           dry-run: ${{ inputs.dry-run }}
 

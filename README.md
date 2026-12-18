@@ -22,6 +22,7 @@ Reusable GitHub Actions **composite actions**, one per CI step. You choose which
 | `auth/kerberos` | **Active Directory / Kerberos**: `kinit` from a keytab, exports `KRB5CCNAME`/`KRB5_CONFIG` for GSSAPI clients |
 | `auth/kubernetes` | kubeconfig from a secret, a server + token, or EKS/AKS/GKE via the cloud session; kept outside the workspace |
 | `deploy/kubernetes` | Server-side `kubectl apply` (files or kustomize), then wait for every rollout |
+| `deploy/gce` | Compute Engine VMs without SSH: set instance metadata; the ci-steps agent on the VM pulls the image, runs `docker compose up` and reports back through guest attributes |
 | `deploy/manifests` | GitOps: set an image (tag + digest) in a Kustomize overlay of a manifests repo, then push or open a PR |
 | `notify/webhook` | Post a run's outcome to **Slack** (and Mattermost), **Microsoft Teams**, **Google Chat**, **Discord** or any URL as JSON, via incoming webhooks; a failed post only warns |
 | `static-analysis/codeql` | CodeQL for any language (ruby, rust, csharp, java-kotlin, python, …) |
@@ -183,6 +184,36 @@ Every language has two modes; ready-to-copy callers live in [`examples/`](exampl
 
 Copy `examples/GitVersion.yml` too, so the production branch gets plain versions. `ci.yml` runs under act once per language against the fixtures (`test/workflows/golden.yml`).
 
+### Monorepos
+
+Give each project its own GitVersion config and tag prefix (`examples/monorepo/`):
+
+```yaml
+# services/api/GitVersion.yml (GitVersion 7)
+workflow: GitHubFlow/v1
+calculation:
+  tag-prefix: api/v                   # tags api/v1.2.0; other projects' tags don't count
+  ignore:
+    paths: ['^(?!/?services/api/)']   # commits that change nothing under services/api don't count
+```
+
+and pass `version-config: services/api/GitVersion.yml` and `tag-prefix: api/v` to the workflow (every golden workflow, `ci.yml`, `cd.yml`, `release.yml` and `promote.yml` take them), with `on: … paths: ['services/api/**']` so each project's pipeline runs only for its changes. A commit that touches only `services/web` leaves the API's version alone (the self-test checks exactly that). GoReleaser reads tags itself and isn't monorepo-aware.
+
+### Build arguments and secrets
+
+`docker.yml` (and `ci.yml`) take `build-args` and `build-secrets`. Build secrets are BuildKit secrets read from GCP Secret Manager, `id=projects/<project>/secrets/<name>[/versions/<v>]`, one per line; the Dockerfile reads them with `RUN --mount=type=secret,id=<id>` and they never land in an image layer. Only the release job reads them (it needs `gcp-workload-identity-provider`, and `gcp-service-account` with `secretmanager.secretAccessor`); pull-request builds get empty files, so stage jobs, which run untrusted code, never see a secret. For a frontend that bakes its env file into the bundle (Vite, CRA), build one image per environment.
+
+### Compute Engine VMs without SSH
+
+`deploy-gce.yml` (or the `deploy/gce` action after `auth/gcp`) deploys an image, pinned by digest, to a docker compose service on Compute Engine VMs:
+
+1. GitHub OIDC → Workload Identity → a service account with `compute.instances.setMetadata` and `compute.instances.get` on the VMs (nothing else: no SSH key, no OS Login, no open port).
+2. It sets instance metadata `ci-steps-deploy-<service>` = `{id, service, image}` on each VM.
+3. The ci-steps agent on the VM (`deploy/gce/agent`, a systemd service) sees the change at once (metadata `wait_for_change`), refuses images outside its `ALLOWED_IMAGES` prefixes or not pinned by digest and services outside `SERVICES`, logs in to Artifact Registry as the VM's service account, pulls, writes `IMAGE_<SERVICE>=<image>` to the compose project's `.env`, runs `docker compose up -d <service>` and waits for the healthcheck.
+4. It reports `ok` or `failed: <reason>` in guest attribute `ci-steps/<service>`; the job waits for every VM and fails with the reason.
+
+VM setup (once): docker with compose, `jq`, the compose file with `image: ${IMAGE_DEVELOPMENT:-…}` per service, `/etc/ci-steps/agent.env` (`examples/gce-vm/agent.env`), `examples/gce-vm/install-agent.sh`, metadata `enable-guest-attributes=TRUE`, and the VM's service account allowed to read the registry. Because the VM pulls and the agent only accepts your registry, someone who can write the metadata still can't run an arbitrary image. Tested against a mock of the metadata server and GCE API (`deploy-gce` in the self-test), not yet on a real VM.
+
 ### Notifications
 
 Every workflow that releases or deploys (`<language>.yml` and `docker.yml` with `release: true`, `cd.yml`, `release.yml`) ends with a `notify` job that posts the outcome (✅ success, ❌ failure with the failed jobs, ⚪ cancelled) and a link to the run. Put the webhook URLs in one secret, one per line, and pass it as `notify-webhooks`:
@@ -261,7 +292,7 @@ The `permissions` are the most any job inside asks for (GitHub checks that befor
 How the pieces fit:
 - **Overlays pin the digest.** `deploy/manifests` sets `images: [{name: api, newName: <ECR repo>, newTag: <version>, digest: sha256:…}]` in the overlay's `kustomization.yaml`; kustomize then runs `<repo>@<digest>`, so a moved tag can't change what runs. Dev and staging are pushed to the manifests repo (retrying if another deploy pushed first); production is a pull request.
 - **Production runs the image staging ran.** CD tags every image `tree-<git tree hash>`. On `production`, `promote.yml` looks up the image for its own source tree and adds the release tags (`1.4.0`, `1.4`, `1`, `latest`) to that digest without rebuilding. Merge commits, squash merges and fast-forwards all keep the tree of `main`; a fix committed only on `production` doesn't, and the release fails rather than ship an image nobody tested (build it on `main` first). Before tagging, it checks the image's cosign signature: it must come from a workflow run of this repository on `main` (CD signs by default) and name this same source tree, so someone who can only push to the registry can neither plant a `tree-*` image nor point the tag at an older signed one.
-- **Versions** come from GitVersion on each branch. Give the production branch a stable label in your `GitVersion.yml` (`branches: {production: {regex: ^production$, label: '', is-release-branch: true}}`), or releases are tagged as pre-releases.
+- **Versions** come from GitVersion on each branch. Give the production branch a stable label in your `GitVersion.yml` (`calculation: {branches: {production: {regex: ^production$, label: '', is-release-branch: true}}}`, GitVersion 7's layout; see `examples/GitVersion.yml`), or releases are tagged as pre-releases.
 - **Apply from the workflow** (`apply: true`) assumes the environment's AWS role, writes a kubeconfig for the EKS cluster and `kubectl apply`s the overlay (server-side), waiting for rollouts. It isn't available with `mode: pr`; there Argo CD / Flux applies on merge, or a workflow in the manifests repository runs `auth/aws` → `auth/kubernetes` (`method: eks`) → `deploy/kubernetes` on push.
 
 ## Conventions

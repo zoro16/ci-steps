@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# ci-steps deploy agent for Compute Engine VMs (see deploy/gce). Waits for instance metadata
+# ci-steps-deploy-<service> = {"id", "service", "image"}, then pulls the image, writes IMAGE_<SERVICE>=<image> to the
+# compose project's .env, runs `docker compose up -d <service>`, waits until it is healthy (or running, without a
+# healthcheck) and reports "<id> ok" or "<id> failed: <reason>" in guest attribute ci-steps/<service>.
+# Config (/etc/ci-steps/agent.env, or $CI_STEPS_AGENT_CONFIG):
+#   COMPOSE_DIR=/srv/app                 directory of compose.yaml / docker-compose.yml, whose services use
+#                                        image: ${IMAGE_<SERVICE>} (upper case, - becomes _)
+#   SERVICES="development stage"         services CI may update
+#   ALLOWED_IMAGES="me-central2-docker.pkg.dev/my-project/my-repo/"   image prefixes CI may run (space-separated)
+#   HEALTH_TIMEOUT=180                   seconds to wait for the container
+# Needs: bash, curl, jq, docker with compose; the VM's service account needs read access to the registry, and the VM
+# metadata enable-guest-attributes=TRUE.
+set -uo pipefail
+CONFIG=${CI_STEPS_AGENT_CONFIG:-/etc/ci-steps/agent.env}
+# shellcheck source=/dev/null
+[[ -f $CONFIG ]] && source "$CONFIG"
+: "${COMPOSE_DIR:?set COMPOSE_DIR in $CONFIG}" "${SERVICES:?set SERVICES in $CONFIG}" "${ALLOWED_IMAGES:?set ALLOWED_IMAGES in $CONFIG}"
+HEALTH_TIMEOUT=${HEALTH_TIMEOUT:-180}
+MD=${METADATA_URL:-http://metadata.google.internal/computeMetadata/v1}
+STATE=${STATE_DIR:-/var/lib/ci-steps}
+
+log() { echo "ci-steps-agent: $*" >&2; }
+md() { curl -fsS -H 'Metadata-Flavor: Google' "$@"; }
+report() { # service value
+  md -X PUT --data-binary "$2" "$MD/instance/guest-attributes/ci-steps/$1" >/dev/null || log "could not report $1: $2"
+  log "$1: $2"
+}
+
+# Prints a reason and returns 1 on failure.
+run() { # service image
+  local svc=$1 image=$2 host token var cid state i ok=0
+  [[ " $SERVICES " == *" $svc "* ]] || { echo "service $svc is not in SERVICES"; return 1; }
+  [[ $image =~ ^[a-z0-9.-]+(:[0-9]+)?/[a-z0-9._/-]+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$ ]] || { echo "image is not pinned by digest"; return 1; }
+  for p in $ALLOWED_IMAGES; do [[ $image == "$p"* ]] && ok=1; done
+  (( ok )) || { echo "image is not under ALLOWED_IMAGES"; return 1; }
+  host=${image%%/*}
+  token=$(md "$MD/instance/service-accounts/default/token" | jq -r .access_token) || { echo "no service account token"; return 1; }
+  printf '%s' "$token" | docker login "$host" --username oauth2accesstoken --password-stdin >/dev/null 2>&1 \
+    || { echo "docker login $host failed"; return 1; }
+  docker pull -q "$image" >/dev/null 2>&1 || { echo "docker pull failed"; return 1; }
+  var=IMAGE_$(tr 'a-z-' 'A-Z_' <<<"$svc")
+  if ! { touch "$COMPOSE_DIR/.env" && sed -i "/^$var=/d" "$COMPOSE_DIR/.env" && echo "$var=$image" >>"$COMPOSE_DIR/.env"; }; then
+    echo "could not write $COMPOSE_DIR/.env"; return 1
+  fi
+  (cd "$COMPOSE_DIR" && docker compose up -d --no-deps "$svc" >/dev/null 2>&1) || { echo "docker compose up failed"; return 1; }
+  cid=$(cd "$COMPOSE_DIR" && docker compose ps -q "$svc")
+  for ((i = 0; i < HEALTH_TIMEOUT; i += 2)); do
+    state=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$cid" 2>/dev/null)
+    case $state in
+      healthy | running) return 0 ;;
+      unhealthy | exited | dead) echo "container is $state: $(docker logs --tail 3 "$cid" 2>&1 | tr '\n' ' ' | cut -c1-150)"; return 1 ;;
+    esac
+    sleep 2
+  done
+  echo "container not healthy after ${HEALTH_TIMEOUT}s (state: $state)"
+  return 1
+}
+
+mkdir -p "$STATE"
+etag=0
+while true; do
+  hdr=$(mktemp)
+  # Returns at once on the first call (etag 0), then blocks until the metadata changes.
+  if ! body=$(md -D "$hdr" "$MD/instance/attributes/?recursive=true&wait_for_change=true&timeout_sec=300&last_etag=$etag"); then
+    rm -f "$hdr"; sleep 5; continue
+  fi
+  etag=$(awk -F': *' 'tolower($1) == "etag" { gsub("\r", "", $2); print $2 }' "$hdr"); rm -f "$hdr"
+  while IFS=$'\t' read -r svc id image; do
+    [[ $svc =~ ^[a-z0-9][a-z0-9_-]*$ && -n $id ]] || { log "ignoring malformed request for '$svc'"; continue; }
+    [[ -f $STATE/$svc.id && $(<"$STATE/$svc.id") == "$id" ]] && continue
+    report "$svc" "$id running"
+    if reason=$(run "$svc" "$image"); then report "$svc" "$id ok"; else report "$svc" "$id failed: $reason"; fi
+    echo "$id" >"$STATE/$svc.id"
+  done < <(jq -r 'to_entries[] | select(.key | startswith("ci-steps-deploy-")) | (.key | ltrimstr("ci-steps-deploy-")) as $svc
+    | (.value | fromjson? // {}) | [$svc, (.id // ""), (.image // "")] | @tsv' <<<"$body")
+done

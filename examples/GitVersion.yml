@@ -1,6 +1,9 @@
 # Copy to the repository root: releases from production get a plain version (1.4.0), not a pre-release label.
-branches:
-  production:
-    regex: ^production$
-    label: ''
-    is-release-branch: true
+# GitVersion 7 configuration (settings under calculation:).
+workflow: GitHubFlow/v1
+calculation:
+  branches:
+    production:
+      regex: ^production$
+      label: ''
+      is-release-branch: true

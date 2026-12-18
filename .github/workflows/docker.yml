@@ -55,6 +55,25 @@ on:
         description: AWS region of the ECR registry.
         type: string
         default: ''
+      gcp-workload-identity-provider:
+        description: Workload Identity provider for the release job (GitHub OIDC), for an Artifact Registry image or build-secrets. Empty = no GCP login.
+        type: string
+        default: ''
+      gcp-service-account:
+        description: Service account the release job impersonates. Empty = direct Workload Identity access.
+        type: string
+        default: ''
+      build-args:
+        description: Docker build arguments, newline-separated KEY=value.
+        type: string
+        default: ''
+      build-secrets:
+        description: >
+          BuildKit secrets from GCP Secret Manager, newline-separated id=projects/<project>/secrets/<name>[/versions/<v>]
+          (read with RUN --mount=type=secret,id=<id>). The release job reads them (with gcp-workload-identity-provider);
+          pull-request builds get empty files, so the stage jobs never see them.
+        type: string
+        default: ''
       registry-username:
         description: Registry username. Empty = automatic (ghcr.io job token, or the cloud session for ECR/ACR/GAR).
         type: string
@@ -81,6 +100,14 @@ on:
         description: When to post to secret notify-webhooks about the release (with release true). always, failure or never.
         type: string
         default: always
+      version-config:
+        description: GitVersion config file, e.g. services/api/GitVersion.yml for one project of a monorepo (with its own tag-prefix and ignore paths). Empty = GitVersion.yml at the root.
+        type: string
+        default: ''
+      tag-prefix:
+        description: Git tag prefix, e.g. api/v in a monorepo; must match the tag-prefix in the GitVersion config.
+        type: string
+        default: v
     secrets:
       notify-webhooks:
         description: Webhook URLs for Slack, Teams, Google Chat, Discord or JSON, one per line (see notify/webhook). Empty = no messages.
@@ -126,6 +153,8 @@ jobs:
           done
       - id: v
         uses: zoro16/ci-steps/version@v1
+        with:
+          config-file: ${{ inputs.version-config }}
 
   lint:
     needs: version
@@ -159,11 +188,28 @@ jobs:
         with:
           persist-credentials: false
       - uses: zoro16/ci-steps/setup/docker@v1
+      - id: secrets
+        name: empty build secrets (the real ones are for the release job only)
+        env:
+          BUILD_SECRETS: ${{ inputs.build-secrets }}
+        run: |
+          d=$RUNNER_TEMP/build-secrets && mkdir -p "$d"
+          {
+            echo 'files<<EOF'
+            while IFS= read -r line; do
+              [[ -n ${line// } ]] || continue
+              id=${line%%=*} && [[ $id =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "::error::bad build secret id in '$line'"; exit 1; }
+              : >"$d/$id" && echo "$id=$d/$id"
+            done <<<"$BUILD_SECRETS"
+            echo EOF
+          } >>"$GITHUB_OUTPUT"
       - id: build
         uses: zoro16/ci-steps/build/docker@v1
         with:
           context: ${{ inputs.context }}
           file: ${{ inputs.file }}
+          build-args: ${{ inputs.build-args }}
+          secret-files: ${{ steps.secrets.outputs.files }}
           image: ci-steps/candidate:${{ github.run_id }}
       - name: save the image for the next stages (so they all test this exact image)
         env:
@@ -281,6 +327,30 @@ jobs:
         with:
           role-to-assume: ${{ inputs.aws-role }}
           region: ${{ inputs.aws-region }}
+      - if: inputs.gcp-workload-identity-provider != ''
+        uses: zoro16/ci-steps/auth/gcp@v1
+        with:
+          workload-identity-provider: ${{ inputs.gcp-workload-identity-provider }}
+          service-account: ${{ inputs.gcp-service-account }}
+      - id: secrets
+        name: build secrets from Secret Manager
+        env:
+          BUILD_SECRETS: ${{ inputs.build-secrets }}
+        run: |
+          d=$RUNNER_TEMP/build-secrets && rm -rf "$d" && mkdir -m 700 "$d"
+          {
+            echo 'files<<EOF'
+            while IFS= read -r line; do
+              [[ -n ${line// } ]] || continue
+              [[ $line =~ ^([A-Za-z0-9_.-]+)=projects/([^/]+)/secrets/([^/]+)(/versions/([^/]+))?$ ]] \
+                || { echo "::error::build secret must be id=projects/<project>/secrets/<name>[/versions/<v>], not '$line'"; exit 1; }
+              id=${BASH_REMATCH[1]}
+              (umask 077; gcloud secrets versions access "${BASH_REMATCH[5]:-latest}" --secret "${BASH_REMATCH[3]}" \
+                --project "${BASH_REMATCH[2]}" --out-file "$d/$id") || { echo "::error::could not read secret ${line#*=}"; exit 1; }
+              echo "$id=$d/$id"
+            done <<<"$BUILD_SECRETS"
+            echo EOF
+          } >>"$GITHUB_OUTPUT"
       - id: registry
         env:
           IMAGE: ${{ inputs.image }}
@@ -297,6 +367,8 @@ jobs:
           version: ${{ needs.version.outputs.semver }}
           context: ${{ inputs.context }}
           file: ${{ inputs.file }}
+          build-args: ${{ inputs.build-args }}
+          secret-files: ${{ steps.secrets.outputs.files }}
           platforms: ${{ inputs.platforms }}
           sign: ${{ inputs.sign }}
           cache: ''  # the ci job's build could have written the GHA layer cache; release builds clean
@@ -304,7 +376,10 @@ jobs:
         if: inputs.github-release
         uses: zoro16/ci-steps/release/github@v1
         with:
+          tag-prefix: ${{ inputs.tag-prefix }}
           version: ${{ needs.version.outputs.semver }}
+      - if: always()
+        run: rm -rf "$RUNNER_TEMP/build-secrets"
       - uses: zoro16/ci-steps/auth/cleanup@v1
         if: always()
 

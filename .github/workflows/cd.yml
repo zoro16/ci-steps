@@ -138,6 +138,10 @@ on:
         description: When to post to secret notify-webhooks. always, failure or never.
         type: string
         default: always
+      version-config:
+        description: GitVersion config file, e.g. services/api/GitVersion.yml for one project of a monorepo. Empty = GitVersion.yml at the root.
+        type: string
+        default: ''
     secrets:
       notify-webhooks:
         description: Webhook URLs for Slack, Teams, Google Chat, Discord or JSON, one per line (see notify/webhook). Empty = no messages.
@@ -169,6 +173,7 @@ jobs:
   image:
     uses: zoro16/ci-steps/.github/workflows/docker.yml@v1
     with:
+      version-config: ${{ inputs.version-config }}
       image: ${{ inputs.image }}
       context: ${{ inputs.context }}
       file: ${{ inputs.file }}

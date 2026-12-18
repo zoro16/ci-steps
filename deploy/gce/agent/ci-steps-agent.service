@@ -1,0 +1,13 @@
+[Unit]
+Description=ci-steps deploy agent (deploy/gce)
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/ci-steps-agent
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

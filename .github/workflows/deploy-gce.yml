@@ -1,0 +1,90 @@
+name: deploy-gce
+# Deploy one image (pinned by digest) to a docker compose service on Compute Engine VMs, without SSH: GitHub OIDC ->
+# Workload Identity -> instance metadata, which the ci-steps agent on each VM applies (see deploy/gce).
+#   jobs:
+#     dev:
+#       needs: image
+#       uses: zoro16/ci-steps/.github/workflows/deploy-gce.yml@v1
+#       permissions: {contents: read, id-token: write}
+#       with:
+#         environment: dev
+#         image: ${{ needs.image.outputs.image }}@${{ needs.image.outputs.digest }}
+#         workload-identity-provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+#         service-account: ${{ vars.GCP_NONPROD_DEPLOY_SA }}
+#         project: my-nonprod-project
+#         zone: me-central2-a
+#         instances: app-nonprod-1
+#         service: development
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: GitHub Environment of the job (protection rules, and the subject Workload Identity can trust).
+        type: string
+        required: true
+      image:
+        description: Image pinned by digest, registry/name@sha256:...
+        type: string
+        required: true
+      workload-identity-provider:
+        description: projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>
+        type: string
+        required: true
+      service-account:
+        description: Service account to impersonate (compute.instances.setMetadata and get on the VMs). Empty = direct Workload Identity access.
+        type: string
+        default: ''
+      project:
+        description: GCP project of the VMs.
+        type: string
+        required: true
+      zone:
+        description: Zone of the VMs.
+        type: string
+        required: true
+      instances:
+        description: VM names, space- or newline-separated.
+        type: string
+        required: true
+      service:
+        description: docker compose service to update.
+        type: string
+        required: true
+      timeout:
+        description: Seconds to wait for every VM to report.
+        type: string
+        default: '600'
+    outputs:
+      deploy-id:
+        description: ID of the deploy, as the VMs report it.
+        value: ${{ jobs.deploy.outputs.deploy-id }}
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      deploy-id: ${{ steps.deploy.outputs.deploy-id }}
+    steps:
+      - uses: zoro16/ci-steps/auth/gcp@v1
+        with:
+          workload-identity-provider: ${{ inputs.workload-identity-provider }}
+          service-account: ${{ inputs.service-account }}
+          project-id: ${{ inputs.project }}
+      - id: deploy
+        uses: zoro16/ci-steps/deploy/gce@v1
+        with:
+          project: ${{ inputs.project }}
+          zone: ${{ inputs.zone }}
+          instances: ${{ inputs.instances }}
+          service: ${{ inputs.service }}
+          image: ${{ inputs.image }}
+          timeout: ${{ inputs.timeout }}
+      - uses: zoro16/ci-steps/auth/cleanup@v1
+        if: always()

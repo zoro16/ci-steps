@@ -19,6 +19,10 @@ inputs:
     description: Newline-separated KEY=value.
     required: false
     default: ''
+  secret-files:
+    description: BuildKit secrets, newline-separated id=path (RUN --mount=type=secret,id=<id> reads them; never stored in the image).
+    required: false
+    default: ''
   image:
     description: Local tag for the built image.
     required: false
@@ -44,6 +48,7 @@ runs:
         file: ${{ inputs.file }}
         target: ${{ inputs.target }}
         build-args: ${{ inputs.build-args }}
+        secret-files: ${{ inputs.secret-files }}
         tags: ${{ inputs.image }}
         load: true
         push: false

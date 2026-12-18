@@ -1,0 +1,18 @@
+# Copy to .github/workflows/release-api.yml in a monorepo: merges to production that touch services/api publish it,
+# tagged api/v<version> so each project's tags and GitHub releases stay apart.
+name: release-api
+on:
+  push:
+    branches: [production]
+    paths: ['services/api/**']
+jobs:
+  release:
+    uses: zoro16/ci-steps/.github/workflows/node.yml@v1
+    permissions: {contents: write, id-token: write, actions: read, security-events: write}
+    with:
+      working-directory: services/api
+      version-config: services/api/GitVersion.yml
+      tag-prefix: api/v       # the same prefix as tag-prefix in the GitVersion config
+      release: true
+    secrets:
+      notify-webhooks: ${{ secrets.NOTIFY_WEBHOOKS }}

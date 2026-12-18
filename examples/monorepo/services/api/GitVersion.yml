@@ -1,0 +1,11 @@
+# services/api/GitVersion.yml: this project's version only moves with its own commits and its own tags.
+workflow: GitHubFlow/v1
+calculation:
+  tag-prefix: api/v                       # tags api/v1.2.0; other projects' tags don't count
+  ignore:
+    paths: ['^(?!/?services/api/)']       # commits that change nothing under services/api don't count
+  branches:
+    production:
+      regex: ^production$
+      label: ''
+      is-release-branch: true

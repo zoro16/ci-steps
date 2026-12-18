@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Ask the ci-steps agent on each VM to run an image, through instance metadata, and wait for its guest-attribute report.
+# shellcheck source=lib/common.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../lib/common.sh"
+set -euo pipefail
+: "${PROJECT:?}" "${ZONE:?}" "${INSTANCES:?}" "${SERVICE:?}" "${IMAGE:?}" "${TIMEOUT:?}"
+
+[[ $SERVICE =~ ^[a-z0-9][a-z0-9_-]*$ ]] || die "service must be a docker compose service name, not '$SERVICE'"
+[[ $IMAGE =~ ^[a-z0-9.-]+(:[0-9]+)?/[a-z0-9._/-]+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$ ]] \
+  || die "image must be pinned by digest (registry/name@sha256:...), not '$IMAGE'"
+[[ $TIMEOUT =~ ^[0-9]+$ ]] || die "timeout must be seconds, not '$TIMEOUT'"
+read -ra vms <<<"${INSTANCES//$'\n'/ }"
+(( ${#vms[@]} )) || die "no instances"
+
+# Unique per image, so an earlier report never counts for a different image; the same image again is a no-op.
+digest=${IMAGE##*@sha256:}
+id="${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}-$SERVICE-${digest:0:12}"
+echo "deploy-id=$id" >>"$GITHUB_OUTPUT"
+value=$(mktemp)
+jq -nc --arg id "$id" --arg service "$SERVICE" --arg image "$IMAGE" '{id: $id, service: $service, image: $image}' >"$value"
+
+for vm in "${vms[@]}"; do
+  gcloud compute instances add-metadata "$vm" --project "$PROJECT" --zone "$ZONE" \
+    --metadata-from-file "ci-steps-deploy-$SERVICE=$value" >/dev/null || die "$vm: could not set metadata (needs compute.instances.setMetadata)"
+  echo "$vm: asked to run $IMAGE as $SERVICE ($id)"
+done
+
+# The agent writes guest attribute ci-steps/<service> = "<deploy-id> running|ok|failed: <reason>".
+deadline=$((SECONDS + TIMEOUT)) pending=("${vms[@]}") failed=0
+while (( ${#pending[@]} )); do
+  left=()
+  for vm in "${pending[@]}"; do
+    report=$(gcloud compute instances get-guest-attributes "$vm" --project "$PROJECT" --zone "$ZONE" \
+      --query-path "ci-steps/$SERVICE" --format json 2>/dev/null | jq -r '.[0].value // ""' || true)
+    case $report in
+      "$id ok") echo "$vm: $SERVICE is running $IMAGE" ;;
+      "$id failed"*) echo "::error::$vm: ${report#"$id "}"; failed=1 ;;
+      *) left+=("$vm") ;;
+    esac
+  done
+  pending=("${left[@]}")
+  (( ${#pending[@]} )) || break
+  if (( SECONDS >= deadline )); then
+    die "no report after ${TIMEOUT}s from: ${pending[*]} (is the ci-steps agent running there, with guest attributes enabled?)"
+  fi
+  sleep 5
+done
+(( failed == 0 )) || die "deploy failed on at least one VM"
+echo "### Deployed \`$IMAGE\` as \`$SERVICE\` to ${vms[*]}" >>"$GITHUB_STEP_SUMMARY"

@@ -59,6 +59,14 @@ on:
         description: GitHub Environment for the promotion (required reviewers before production).
         type: string
         default: ''
+      version-config:
+        description: GitVersion config file, e.g. services/api/GitVersion.yml for one project of a monorepo (with its own tag-prefix and ignore paths). Empty = GitVersion.yml at the root.
+        type: string
+        default: ''
+      tag-prefix:
+        description: Git tag prefix, e.g. api/v in a monorepo; must match the tag-prefix in the GitVersion config.
+        type: string
+        default: v
     secrets:
       registry-password:
         description: Registry password or token, for registries other than ECR / ghcr.io.
@@ -88,6 +96,8 @@ jobs:
           persist-credentials: false
       - id: v
         uses: zoro16/ci-steps/version@v1
+        with:
+          config-file: ${{ inputs.version-config }}
 
   promote:
     needs: version
@@ -132,6 +142,7 @@ jobs:
         if: inputs.github-release
         uses: zoro16/ci-steps/release/github@v1
         with:
+          tag-prefix: ${{ inputs.tag-prefix }}
           version: ${{ needs.version.outputs.semver }}
       - if: always()
         uses: zoro16/ci-steps/auth/cleanup@v1
