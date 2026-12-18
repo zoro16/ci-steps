@@ -12,3 +12,12 @@ jobs:
       language: terraform
       working-directory: .       # where the project lives
       skip: integration-test   # the default for terraform: integration tests usually need cloud credentials
+
+  # Monthly cost of the change as a pull request comment (Infracost; add secret INFRACOST_API_KEY, free at infracost.io).
+  cost:
+    uses: zoro16/ci-steps/.github/workflows/terraform-cost.yml@v1
+    permissions: {contents: read, pull-requests: write}
+    with:
+      config-file: infracost.yml   # one project per environment; or working-directory + terraform-var-files
+    secrets:
+      infracost-api-key: ${{ secrets.INFRACOST_API_KEY }}

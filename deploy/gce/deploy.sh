@@ -12,6 +12,26 @@ set -euo pipefail
 read -ra vms <<<"${INSTANCES//$'\n'/ }"
 (( ${#vms[@]} )) || die "no instances"
 
+if [[ ${METHOD:-agent} == iap-ssh ]]; then
+  [[ $COMPOSE_DIR =~ ^/[A-Za-z0-9._/-]+$ ]] || die "compose-dir must be an absolute path, not '$COMPOSE_DIR'"
+  agent=$(dirname "${BASH_SOURCE[0]}")/agent/ci-steps-agent
+  # The VM gets the agent script on stdin; sudo, because docker needs root (OS Login admin).
+  remote=$(printf '%q ' sudo env "COMPOSE_DIR=$COMPOSE_DIR" "SERVICES=$SERVICE" "ALLOWED_IMAGES=${IMAGE%/*}/" \
+    "HEALTH_TIMEOUT=$TIMEOUT" bash -s -- run "$SERVICE" "$IMAGE")
+  failed=0
+  for vm in "${vms[@]}"; do
+    if out=$(ssh -o BatchMode=yes "$vm" "$remote" <"$agent" 2>"$RUNNER_TEMP/ssh-$vm.err"); then
+      echo "$vm: $SERVICE is running $IMAGE"
+    else
+      echo "::error::$vm: ${out:-ssh failed: $(tail -1 "$RUNNER_TEMP/ssh-$vm.err")}"; failed=1
+    fi
+  done
+  (( failed == 0 )) || die "deploy failed on at least one VM"
+  echo "### Deployed \`$IMAGE\` as \`$SERVICE\` to ${vms[*]} (IAP SSH)" >>"$GITHUB_STEP_SUMMARY"
+  exit 0
+fi
+[[ ${METHOD:-agent} == agent ]] || die "method must be agent or iap-ssh, not '$METHOD'"
+
 # Unique per image reference (registry, path and digest), so an earlier report never counts for a different image;
 # the same image again is a no-op.
 ref=$(printf '%s' "$IMAGE" | sha256sum)

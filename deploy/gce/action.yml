@@ -1,8 +1,9 @@
 name: ci-steps/deploy/gce
 description: >
-  Deploy an image to a docker compose service on Compute Engine VMs without SSH: sets instance metadata
+  Deploy an image to a docker compose service on Compute Engine VMs. method agent (no SSH): sets instance metadata
   ci-steps-deploy-<service> (GCE API, after auth/gcp), which the ci-steps agent on each VM (deploy/gce/agent) picks up,
-  pulls, starts with docker compose and reports back through guest attributes; waits for every VM to report.
+  pulls, starts with docker compose and reports back through guest attributes. method iap-ssh: after auth/gcp-ssh, runs
+  the same steps over IAP + OS Login SSH with sudo; nothing installed on the VM. Waits for every VM either way.
 inputs:
   project:
     description: GCP project of the VMs.
@@ -19,8 +20,16 @@ inputs:
   image:
     description: Image to run, pinned by digest (registry/name@sha256:... or registry/name:tag@sha256:...).
     required: true
+  method:
+    description: agent (metadata + the ci-steps agent on the VM) or iap-ssh (after auth/gcp-ssh for these VMs).
+    required: false
+    default: agent
+  compose-dir:
+    description: method iap-ssh only. Directory of the compose project on the VMs.
+    required: false
+    default: ''
   timeout:
-    description: Seconds to wait for every VM to report.
+    description: Seconds to wait for every VM to report (iap-ssh, per VM, for the container to become healthy).
     required: false
     default: '600'
 outputs:
@@ -39,4 +48,6 @@ runs:
         SERVICE: ${{ inputs.service }}
         IMAGE: ${{ inputs.image }}
         TIMEOUT: ${{ inputs.timeout }}
+        METHOD: ${{ inputs.method }}
+        COMPOSE_DIR: ${{ inputs.compose-dir }}
       run: '"$GITHUB_ACTION_PATH/deploy.sh"'

@@ -45,7 +45,7 @@ done < <(jq -c '.[]' <<<"$json")
 # zoro16/ci-steps/<path>@v1 (a reusable workflow can't address its own repo any other way).
 self_ref='^zoro16/ci-steps/(.+)@v1$'
 # This repo's workflows, the act-only ones under test/workflows and the callers under examples/.
-mapfile -t workflows < <(ls .github/workflows/*.yml test/workflows/*.yml; find examples -name '*.yml' -not -name GitVersion.yml | sort)
+mapfile -t workflows < <(ls .github/workflows/*.yml test/workflows/*.yml; find examples -name '*.yml' -not -name GitVersion.yml -not -name infracost.yml | sort)
 while IFS= read -r line; do
   ref=$(sed -E 's/.*uses:[[:space:]]*([^[:space:]#]+).*/\1/' <<<"$line")
   if [[ $ref =~ $self_ref ]]; then

@@ -1193,6 +1193,143 @@ jobs:
           pkill -f ci-steps-agent || true; pkill -f mock-metadata.py || true
           (cd "$COMPOSE_DIR" && docker compose down -v) >/dev/null 2>&1 || true
 
+  # auth/gcp-ssh + deploy/gce method iap-ssh: a container with sshd stands in for the VM; the gcloud stub plays OS Login
+  # (key registration), guest-attribute host keys and the IAP tunnel.
+  deploy-gce-ssh:
+    runs-on: ubuntu-latest
+    services:
+      registry:
+        image: registry:3@sha256:41d26afe8fcc6a4207477775043700b6a3af939268b9d5b44b8af9bd6aeef2c0
+        ports: ['5002:5000']
+    env:
+      MOCK: http://127.0.0.1:18093
+      COMPOSE_PROJECT_NAME: ci-steps-gce-ssh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: image, the VM container, the metadata mock and a gcloud stub
+        run: |
+          docker build -q -t localhost:5002/ci-steps/gce:1 test/fixtures/docker >/dev/null
+          docker push -q localhost:5002/ci-steps/gce:1 >/dev/null
+          echo "IMAGE=$(docker inspect -f '{{index .RepoDigests 0}}' localhost:5002/ci-steps/gce:1)" >>"$GITHUB_ENV"
+          f=$PWD/.ci-steps-fixtures/gce-ssh && rm -rf "$f" && mkdir -p "$f/keys" "$f/app" "$f/etc"
+          # shellcheck disable=SC2016 # ${IMAGE_WEB} is for compose, written literally
+          printf '%s\n' 'services:' '  web:' '    image: ${IMAGE_WEB:-none}' "    ports: ['127.0.0.1:18084:8080']" >"$f/app/compose.yaml"
+          echo "METADATA_URL=$MOCK/computeMetadata/v1" >"$f/etc/agent.env"
+          : >"$f/keys/authorized_keys"
+          echo "F=$f" >>"$GITHUB_ENV"
+          docker build -q -t ci-steps/test-vm test/fixtures/gce/vm >/dev/null
+          docker rm -f ci-steps-test-vm >/dev/null 2>&1 || true
+          docker run -d --name ci-steps-test-vm --network host -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$f/keys:/keys" -v "$f/app:$f/app" -v "$f/etc:/etc/ci-steps:ro" ci-steps/test-vm >/dev/null
+          docker exec ci-steps-test-vm sh -c 'cat /etc/ssh/ssh_host_ed25519_key.pub' >"$f/hostkey.pub"
+          nohup setsid python3 test/fixtures/gce/mock-metadata.py 18093 >/dev/null 2>&1 &
+          for _ in $(seq 50); do curl -fsS -o /dev/null "$MOCK/" && break; sleep 0.2; done
+          mkdir -p "$RUNNER_TEMP/bin"
+          cat >"$RUNNER_TEMP/bin/gcloud" <<'EOF'
+          #!/usr/bin/env bash
+          echo "$*" >>"$RUNNER_TEMP/gcloud.log"
+          args=("$@")
+          for i in "${!args[@]}"; do [[ ${args[$i]} == --key-file ]] && kf=${args[$((i + 1))]}; done
+          case "$1 $2 $3 $4" in
+            "compute os-login ssh-keys add")
+              cat "$kf" >>"$F/keys/authorized_keys"
+              echo '{"loginProfile": {"posixAccounts": [{"primary": true, "username": "sa_1234"}]}}' ;;
+            "compute os-login ssh-keys remove")
+              grep -vxF "$(cat "$kf")" "$F/keys/authorized_keys" >"$F/keys/ak.new" || true; mv "$F/keys/ak.new" "$F/keys/authorized_keys" ;;
+            "compute instances get-guest-attributes "*)
+              read -r type key _ <"$F/hostkey.pub"; jq -nc --arg t "$type" --arg k "$key" '[{namespace: "hostkeys", key: $t, value: $k}]' ;;
+            "compute start-iap-tunnel "*)
+              exec python3 -c '
+          import os, socket, threading
+          s = socket.create_connection(("127.0.0.1", 2222))
+          def up():
+              while (d := os.read(0, 65536)):
+                  s.sendall(d)
+              s.shutdown(socket.SHUT_WR)
+          threading.Thread(target=up, daemon=True).start()
+          while (d := s.recv(65536)):
+              os.write(1, d)' ;;
+            *) exit 2 ;;
+          esac
+          EOF
+          chmod +x "$RUNNER_TEMP/bin/gcloud" && echo "$RUNNER_TEMP/bin" >>"$GITHUB_PATH"
+      - id: ssh
+        uses: ./auth/gcp-ssh
+        with:
+          project: nonprod
+          zone: me-central2-a
+          instances: test-vm
+      - name: plain ssh works, host key pinned
+        env:
+          USER_: ${{ steps.ssh.outputs.user }}
+        run: |
+          [[ $USER_ == sa_1234 ]] || { echo "::error::user $USER_"; exit 1; }
+          [[ $(ssh -o BatchMode=yes test-vm whoami) == sa_1234 ]]
+          grep -q 'StrictHostKeyChecking yes' "${{ steps.ssh.outputs.ssh-config }}"
+      - id: deploy
+        uses: ./deploy/gce
+        with:
+          method: iap-ssh
+          project: nonprod
+          zone: me-central2-a
+          instances: test-vm
+          service: web
+          image: ${{ env.IMAGE }}
+          compose-dir: ${{ env.F }}/app
+          timeout: '60'
+      - id: refused
+        continue-on-error: true
+        uses: ./deploy/gce
+        with:
+          method: iap-ssh
+          project: nonprod
+          zone: me-central2-a
+          instances: test-vm
+          service: web
+          image: ${{ env.IMAGE }}
+          compose-dir: ../app
+      - uses: ./auth/cleanup
+      - name: deployed, refused, and the key removed
+        env:
+          REFUSED: ${{ steps.refused.outcome }}
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          grep -qx "IMAGE_WEB=$IMAGE" "$F/app/.env" || fail ".env: $(cat "$F/app/.env")"
+          curl -fsS http://127.0.0.1:18084/ | grep -q 'ci-steps fixture' || fail "service not answering"
+          [[ $REFUSED == failure ]] || fail "relative compose-dir accepted"
+          [[ ! -s $F/keys/authorized_keys ]] || fail "OS Login key not removed"
+          ! grep -q ci-steps ~/.ssh/config 2>/dev/null || fail "ssh include left in ~/.ssh/config"
+      - if: always()
+        run: |
+          pkill -f 'mock-metadata.py 18093' || true
+          (cd "$F/app" && docker compose down -v) >/dev/null 2>&1 || true
+          docker rm -f ci-steps-test-vm >/dev/null 2>&1 || true
+
+  # cost/terraform without Infracost itself (it needs an API key): no key skips, and it refuses to run off a pull request.
+  terraform-cost:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: nokey
+        uses: ./cost/terraform
+        with:
+          working-directory: test/fixtures/terraform
+      - id: nopr
+        if: github.event_name != 'pull_request'
+        continue-on-error: true
+        uses: ./cost/terraform
+        with:
+          api-key: not-a-real-key
+          working-directory: test/fixtures/terraform
+      - env:
+          NOKEY: ${{ steps.nokey.outcome }}
+          NOPR: ${{ steps.nopr.outcome }}
+        run: '[[ $NOKEY == success && $NOPR == failure ]] || { echo "::error::no key: $NOKEY, not a pull request: $NOPR"; exit 1; }'
+
   # deploy.yml end to end (no apply: the kubernetes job covers deploy/kubernetes against k3s).
   golden-deploy:
     if: github.actor == 'nektos/act'

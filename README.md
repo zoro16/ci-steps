@@ -16,6 +16,7 @@ Reusable GitHub Actions **composite actions**, one per CI step. You choose which
 | `vuln-scan/common` | Trivy (dependencies + IaC misconfig) and gitleaks (secrets), SARIF to code scanning. Linux runners |
 | `release/github` | Tag and GitHub release for a version; re-runs skip an existing release |
 | `auth/aws` · `auth/azure` · `auth/gcp` | Cloud login with GitHub OIDC (IAM role · Entra ID federated credential, which also exports `ARM_*` for Terraform · Workload Identity Federation) |
+| `auth/gcp-ssh` | **IAP + OS Login SSH** as the Workload Identity service account: short-lived OS Login key, host keys pinned from guest attributes, ssh config with an IAP ProxyCommand (ssh, scp, Ansible by VM name; no public IP, no port 22, no stored key) |
 | `auth/registry` | `docker login`: ECR/ACR/Artifact Registry use the cloud session, ghcr.io the job token, others username/password |
 | `auth/oidc-exchange` | **SSO / IdP** token: RFC 8693 exchange of the GitHub OIDC JWT (or any token), or client credentials with a secret or the GitHub JWT as client assertion (Entra ID federation). Okta, Entra ID, Keycloak, Auth0, Dex, Authentik |
 | `auth/ldap` | **OpenLDAP / AD** bind check over LDAPS or StartTLS (cleartext refused), then exports the bind credentials masked |
@@ -23,6 +24,7 @@ Reusable GitHub Actions **composite actions**, one per CI step. You choose which
 | `auth/kubernetes` | kubeconfig from a secret, a server + token, or EKS/AKS/GKE via the cloud session; kept outside the workspace |
 | `deploy/kubernetes` | Server-side `kubectl apply` (files or kustomize), then wait for every rollout |
 | `deploy/gce` | Compute Engine VMs without SSH: set instance metadata; the ci-steps agent on the VM pulls the image, runs `docker compose up` and reports back through guest attributes |
+| `cost/terraform` | Infracost on a pull request: monthly cost of base vs head from the HCL (no cloud credentials), one updated PR comment, optional `fail-above` |
 | `deploy/manifests` | GitOps: set an image (tag + digest) in a Kustomize overlay of a manifests repo, then push or open a PR |
 | `notify/webhook` | Post a run's outcome to **Slack** (and Mattermost), **Microsoft Teams**, **Google Chat**, **Discord** or any URL as JSON, via incoming webhooks; a failed post only warns |
 | `static-analysis/codeql` | CodeQL for any language (ruby, rust, csharp, java-kotlin, python, …) |
@@ -213,6 +215,15 @@ and pass `version-config: services/api/GitVersion.yml` and `tag-prefix: api/v` t
 4. It reports `ok` or `failed: <reason>` in guest attribute `ci-steps/<service>`; the job waits for every VM and fails with the reason.
 
 VM setup (once): docker with compose, `jq`, the compose file with `image: ${IMAGE_DEVELOPMENT:-…}` per service, `/etc/ci-steps/agent.env` (`examples/gce-vm/agent.env`), `examples/gce-vm/install-agent.sh`, metadata `enable-guest-attributes=TRUE`, and the VM's service account allowed to read the registry. Because the VM pulls and the agent only accepts your registry, someone who can write the metadata still can't run an arbitrary image. Tested against a mock of the metadata server and GCE API (`deploy-gce` in the self-test), not yet on a real VM.
+
+### GCP: Workload Identity per environment, IAP SSH, Terraform cost
+
+Two ways into GCP from a workflow, both keyless:
+
+- **`auth/gcp`**: GitHub OIDC → Workload Identity → a service account (impersonation). Lock the provider to your organisation (`attribute_condition = "assertion.repository_owner_id == '<numeric id>'"`; the numeric id survives an org rename) and bind each service account to one repository **and GitHub Environment** (`principal://…/subject/repo:<org>/<repo>:environment:<env>`). Only jobs that run in that environment can impersonate it, so pull requests and other branches can't; protect the environment (required reviewers, deployment branches). Every ci-steps job that authenticates takes `environment` (`docker.yml`'s release job, `deploy-gce.yml`, `deploy.yml`).
+- **`auth/gcp-ssh`** (after `auth/gcp`): SSH to VMs through **IAP with OS Login** as that service account. A fresh key is registered with OS Login for `ttl` and removed by `auth/cleanup`; host keys come from the VM's guest attributes. The service account needs `roles/iap.tunnelResourceAccessor` and `roles/compute.osAdminLogin` on the VMs it deploys to (not project-wide), `roles/compute.viewer`, and `roles/iam.serviceAccountUser` on each VM's own service account. `deploy-gce.yml` with `method: iap-ssh` and `compose-dir` deploys this way, with nothing installed on the VM; `method: agent` (below) needs `compute.instances.setMetadata` instead of SSH.
+
+**Terraform cost**: `terraform-cost.yml` (a separate job next to `ci.yml`, because it needs `pull-requests: write`) runs Infracost on every pull request and keeps one comment with the monthly cost change per project (`examples/terraform/ci.yml`, `examples/terraform/infracost.yml` for one module priced per environment's tfvars). It reads only the HCL, with no cloud credentials; the Infracost API key (free) is used to look up prices. Without the key, as in pull requests from forks, the check is skipped with a notice. `fail-above: 100` fails the check when the monthly cost goes up by more than 100 USD.
 
 ### Notifications
 

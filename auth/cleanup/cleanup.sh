@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Undo what ci-steps auth actions did in this job: revoke Vault/OpenBao tokens, docker logout, az logout, kdestroy,
-# blank exported env vars (incl. AWS/ARM/GCP ones), wipe state (kubeconfig, keytab, CA files).
+# remove OS Login keys and ssh includes, blank exported env vars (incl. AWS/ARM/GCP ones), wipe state (kubeconfig,
+# keytab, CA files, ssh keys).
 # Never fails the job: problems are reported as warnings.
 # shellcheck source=lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../lib/common.sh"
@@ -31,6 +32,20 @@ fi
 if [[ -f $dir/kerberos ]]; then
   if KRB5CCNAME="FILE:$dir/krb5cc" KRB5_CONFIG="$dir/krb5.conf" kdestroy 2>/dev/null; then echo "Destroyed Kerberos tickets"
   else echo "::warning::kdestroy failed"; fi
+fi
+
+if [[ -f $dir/oslogin-keys ]]; then
+  sort -u "$dir/oslogin-keys" | while IFS= read -r pub; do
+    if gcloud compute os-login ssh-keys remove --key-file "$pub" >/dev/null 2>&1; then echo "Removed OS Login key $(basename "$pub")"
+    else echo "::warning::could not remove OS Login key $(basename "$pub"); it expires with its ttl"; fi
+  done
+fi
+
+if [[ -f $dir/ssh-includes ]]; then
+  sort -u "$dir/ssh-includes" | while IFS= read -r f; do
+    [[ -f ~/.ssh/config ]] && sed -i "\#^Include $f\$#d" ~/.ssh/config
+  done
+  echo "Removed ssh config includes"
 fi
 
 if [[ -f $dir/exported ]]; then

@@ -1,0 +1,40 @@
+name: ci-steps/auth/gcp-ssh
+description: >
+  SSH to Compute Engine VMs through Identity-Aware Proxy with OS Login, as the service account auth/gcp impersonated
+  (Workload Identity, no stored key): registers a fresh key with OS Login for ttl only, pins each VM's host keys from its
+  guest attributes and writes an ssh config, so ssh, scp, rsync and Ansible reach the VMs by name with no public IP or
+  open port 22. Run after auth/gcp (with service-account); auth/cleanup removes the key. The service account needs
+  roles/iap.tunnelResourceAccessor and roles/compute.osLogin (or osAdminLogin for sudo) on the VMs, compute.viewer, and
+  roles/iam.serviceAccountUser on each VM's service account.
+inputs:
+  project:
+    description: GCP project of the VMs.
+    required: true
+  zone:
+    description: Zone of the VMs (VMs in other zones need another call).
+    required: true
+  instances:
+    description: VM names, space- or newline-separated; each becomes an ssh host alias.
+    required: true
+  ttl:
+    description: Lifetime of the OS Login key, e.g. 30m or 1h (removed earlier by auth/cleanup).
+    required: false
+    default: 1h
+outputs:
+  user:
+    description: OS Login username of the service account.
+    value: ${{ steps.ssh.outputs.user }}
+  ssh-config:
+    description: ssh config file (also included from ~/.ssh/config), e.g. for ansible --ssh-common-args="-F <file>".
+    value: ${{ steps.ssh.outputs.ssh-config }}
+runs:
+  using: composite
+  steps:
+    - id: ssh
+      shell: bash
+      env:
+        PROJECT: ${{ inputs.project }}
+        ZONE: ${{ inputs.zone }}
+        INSTANCES: ${{ inputs.instances }}
+        TTL: ${{ inputs.ttl }}
+      run: '"$GITHUB_ACTION_PATH/ssh.sh"'

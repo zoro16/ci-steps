@@ -1,0 +1,67 @@
+name: terraform-cost
+# Infracost on every pull request: the monthly cost of the change, as one comment on the pull request (updated on each
+# push). A separate workflow rather than a stage of terraform.yml, because the comment needs pull-requests write and a
+# reusable workflow's callers must grant every permission its jobs ask for.
+#   on: pull_request
+#   jobs:
+#     cost:
+#       uses: zoro16/ci-steps/.github/workflows/terraform-cost.yml@v1
+#       permissions: {contents: read, pull-requests: write}
+#       with: {config-file: infracost.yml}            # or working-directory + terraform-var-files
+#       secrets: {infracost-api-key: ${{ secrets.INFRACOST_API_KEY }}}
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: Terraform root module, used when config-file is empty.
+        type: string
+        default: .
+      terraform-var-files:
+        description: tfvars files relative to working-directory, one per line.
+        type: string
+        default: ''
+      config-file:
+        description: infracost.yml listing several projects (e.g. one per environment's tfvars), relative to the repository root.
+        type: string
+        default: ''
+      fail-above:
+        description: Fail when the monthly cost goes up by more than this many USD. Empty = never fail.
+        type: string
+        default: ''
+    secrets:
+      infracost-api-key:
+        description: Infracost API key (free at infracost.io). Missing (e.g. fork pull requests) = the check is skipped.
+        required: false
+    outputs:
+      monthly-cost:
+        description: Total monthly cost of the pull request, USD.
+        value: ${{ jobs.cost.outputs.monthly-cost }}
+      monthly-diff:
+        description: Monthly cost change against the base branch, USD.
+        value: ${{ jobs.cost.outputs.monthly-diff }}
+
+permissions:
+  contents: read
+
+jobs:
+  cost:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    outputs:
+      monthly-cost: ${{ steps.cost.outputs.monthly-cost }}
+      monthly-diff: ${{ steps.cost.outputs.monthly-diff }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: cost
+        uses: zoro16/ci-steps/cost/terraform@v1
+        with:
+          api-key: ${{ secrets.infracost-api-key }}
+          working-directory: ${{ inputs.working-directory }}
+          terraform-var-files: ${{ inputs.terraform-var-files }}
+          config-file: ${{ inputs.config-file }}
+          fail-above: ${{ inputs.fail-above }}

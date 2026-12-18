@@ -3,7 +3,8 @@
 # ci-steps-deploy-<service> = {"id", "service", "image"}, then pulls the image, writes IMAGE_<SERVICE>=<image> to the
 # compose project's .env, runs `docker compose up -d <service>`, waits until it is healthy (or running, without a
 # healthcheck) and reports "<id> ok" or "<id> failed: <reason>" in guest attribute ci-steps/<service>.
-# Config (/etc/ci-steps/agent.env, or $CI_STEPS_AGENT_CONFIG):
+# `ci-steps-agent run <service> <image>` does one deploy and exits (deploy/gce method iap-ssh pipes it over ssh).
+# Config (/etc/ci-steps/agent.env, or $CI_STEPS_AGENT_CONFIG, or the environment):
 #   COMPOSE_DIR=/srv/app                 directory of compose.yaml / docker-compose.yml, whose services use
 #                                        image: ${IMAGE_<SERVICE>} (upper case, - becomes _)
 #   SERVICES="development stage"         services CI may update
@@ -64,6 +65,13 @@ run() { # service image
   echo "container not healthy after ${HEALTH_TIMEOUT}s (state: $state)"
   return 1
 }
+
+# One-shot, for deploy/gce method iap-ssh: `ci-steps-agent run <service> <image>`, config from the environment.
+if [[ ${1:-} == run ]]; then
+  [[ $# == 3 && $2 =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "usage: ci-steps-agent run <service> <image>"; exit 2; }
+  if reason=$(run "$2" "$3"); then echo "ok"; exit 0; fi
+  echo "failed: $reason"; exit 1
+fi
 
 mkdir -p "$STATE"
 etag=0

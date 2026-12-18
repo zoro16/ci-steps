@@ -1,6 +1,7 @@
 name: deploy-gce
-# Deploy one image (pinned by digest) to a docker compose service on Compute Engine VMs, without SSH: GitHub OIDC ->
-# Workload Identity -> instance metadata, which the ci-steps agent on each VM applies (see deploy/gce).
+# Deploy one image (pinned by digest) to a docker compose service on Compute Engine VMs. GitHub OIDC -> Workload Identity
+# -> service account, then either method agent (instance metadata, which the ci-steps agent on each VM applies; no SSH)
+# or method iap-ssh (IAP + OS Login SSH with sudo, nothing installed on the VM). See deploy/gce and auth/gcp-ssh.
 #   jobs:
 #     dev:
 #       needs: image
@@ -50,6 +51,14 @@ on:
         description: docker compose service to update.
         type: string
         required: true
+      method:
+        description: agent (needs compute.instances.setMetadata) or iap-ssh (needs iap.tunnelResourceAccessor + compute.osAdminLogin on the VMs).
+        type: string
+        default: agent
+      compose-dir:
+        description: method iap-ssh only. Directory of the compose project on the VMs.
+        type: string
+        default: ''
       timeout:
         description: Seconds to wait for every VM to report.
         type: string
@@ -77,6 +86,13 @@ jobs:
           workload-identity-provider: ${{ inputs.workload-identity-provider }}
           service-account: ${{ inputs.service-account }}
           project-id: ${{ inputs.project }}
+      - if: inputs.method == 'iap-ssh'
+        uses: zoro16/ci-steps/auth/gcp-ssh@v1
+        with:
+          project: ${{ inputs.project }}
+          zone: ${{ inputs.zone }}
+          instances: ${{ inputs.instances }}
+          ttl: 30m
       - id: deploy
         uses: zoro16/ci-steps/deploy/gce@v1
         with:
@@ -86,5 +102,7 @@ jobs:
           service: ${{ inputs.service }}
           image: ${{ inputs.image }}
           timeout: ${{ inputs.timeout }}
+          method: ${{ inputs.method }}
+          compose-dir: ${{ inputs.compose-dir }}
       - uses: zoro16/ci-steps/auth/cleanup@v1
         if: always()

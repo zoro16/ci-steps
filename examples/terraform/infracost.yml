@@ -1,0 +1,9 @@
+# infracost.yml at the repository root: price each environment with its own tfvars (one root module, two stacks).
+version: 0.1
+projects:
+  - path: terraform
+    name: prod
+    terraform_var_files: [envs/prod.tfvars]
+  - path: terraform
+    name: nonprod
+    terraform_var_files: [envs/nonprod.tfvars]

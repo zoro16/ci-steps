@@ -1,0 +1,65 @@
+name: ci-steps/cost/terraform
+description: >
+  Terraform cost check for a pull request with Infracost: prices the base branch and the pull request from the HCL (no
+  cloud credentials, no plan), posts or updates one comment with the monthly cost difference, and optionally fails
+  above a monthly increase. Needs actions/checkout of the pull request, pull-requests write and an Infracost API key
+  (free at infracost.io; only used to look up prices, the code stays on the runner).
+inputs:
+  api-key:
+    description: Infracost API key (pass a secret). Empty = skip with a notice (e.g. pull requests from forks).
+    required: false
+    default: ''
+  working-directory:
+    description: Terraform root module, used when config-file is empty.
+    required: false
+    default: .
+  terraform-var-files:
+    description: tfvars files relative to working-directory, one per line (with working-directory only).
+    required: false
+    default: ''
+  config-file:
+    description: >
+      infracost.yml listing several projects (e.g. one per environment's tfvars), relative to the repository root.
+      Takes precedence over working-directory.
+    required: false
+    default: ''
+  comment:
+    description: Post or update the cost comment on the pull request.
+    required: false
+    default: 'true'
+  fail-above:
+    description: Fail when the monthly cost goes up by more than this many USD. Empty = never fail.
+    required: false
+    default: ''
+  github-token:
+    description: Token with pull-requests write, for the comment and for fetching the base branch.
+    required: false
+    default: ${{ github.token }}
+  version:
+    description: Infracost version (checksums are pinned for this one).
+    required: false
+    default: v0.10.54
+outputs:
+  monthly-cost:
+    description: Total monthly cost of the pull request, USD.
+    value: ${{ steps.cost.outputs.monthly-cost }}
+  monthly-diff:
+    description: Monthly cost change against the base branch, USD.
+    value: ${{ steps.cost.outputs.monthly-diff }}
+runs:
+  using: composite
+  steps:
+    - id: cost
+      shell: bash
+      env:
+        INFRACOST_API_KEY: ${{ inputs.api-key }}
+        WORKDIR: ${{ inputs.working-directory }}
+        VAR_FILES: ${{ inputs.terraform-var-files }}
+        CONFIG: ${{ inputs.config-file }}
+        COMMENT: ${{ inputs.comment }}
+        FAIL_ABOVE: ${{ inputs.fail-above }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        VERSION: ${{ inputs.version }}
+        BASE_REF: ${{ github.base_ref }}
+        PR: ${{ github.event.pull_request.number }}
+      run: '"$GITHUB_ACTION_PATH/cost.sh"'
