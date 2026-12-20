@@ -44,11 +44,11 @@ on:
         type: string
         default: main
       overlay:
-        description: Overlay directory in the manifests repository, e.g. apps/api/overlays/dev
+        description: Overlay directory in the manifests repository, e.g. apps/api/overlays/dev, or a Helm values file (apps/api/values-dev.yaml; set image-name to its image key).
         type: string
         required: true
       image-name:
-        description: Image name the base manifests use (kustomize images[].name). Empty = image.
+        description: Image name the base manifests use (kustomize images[].name), or the image key of a Helm values file (image, api.image). Empty = the image input.
         type: string
         default: ''
       mode:
@@ -124,8 +124,10 @@ jobs:
           CLUSTER: ${{ inputs.cluster }}
           VERSION: ${{ inputs.version }}
           REPOSITORY: ${{ inputs.manifests-repository }}
+          OVERLAY: ${{ inputs.overlay }}
         run: |
           if [[ $APPLY == true ]]; then
+            [[ ! $OVERLAY =~ \.ya?ml$ ]] || { echo "::error::apply needs a kustomize overlay directory; Argo CD / Flux renders a Helm values file"; exit 1; }
             [[ $MODE != pr ]] || { echo "::error::apply needs mode push: a pull request is only applied once merged (by Argo CD / Flux, or a workflow in the manifests repository)"; exit 1; }
             [[ -n $ROLE && -n $REGION && -n $CLUSTER ]] || { echo "::error::apply needs aws-role, aws-region and cluster"; exit 1; }
           fi

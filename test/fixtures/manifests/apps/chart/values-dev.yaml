@@ -1,0 +1,6 @@
+# helm create style: repository:tag, no digest key
+replicaCount: 1
+image:
+  repository: old/api
+  tag: "0.0.1"
+  pullPolicy: IfNotPresent

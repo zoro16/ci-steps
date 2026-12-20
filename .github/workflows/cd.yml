@@ -87,7 +87,7 @@ on:
         type: string
         default: main
       image-name:
-        description: Image name the base manifests use (kustomize images[].name). Empty = image.
+        description: Image name the base manifests use (kustomize images[].name), or the image key of a Helm values file (image, api.image). Empty = the image input.
         type: string
         default: ''
       app-id:
@@ -111,7 +111,7 @@ on:
         type: string
         default: dev
       dev-overlay:
-        description: Dev overlay directory in the manifests repository, e.g. apps/api/overlays/dev
+        description: Dev overlay directory in the manifests repository, e.g. apps/api/overlays/dev, or a Helm values file.
         type: string
         required: true
       dev-aws-role:

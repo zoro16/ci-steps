@@ -1057,6 +1057,34 @@ jobs:
           new-name: registry.example/api
           tag: 1.2.3
           digest: ${{ env.D1 }}
+      # Helm values files: the image map at a key path; the digest goes into the tag unless the chart has a digest key.
+      - uses: ./deploy/manifests
+        with:
+          repository: o/manifests
+          url: ${{ env.MANIFESTS }}
+          overlay: apps/chart/values-dev.yaml
+          name: image
+          new-name: registry.example/api
+          tag: 1.2.3
+          digest: ${{ env.D1 }}
+      - uses: ./deploy/manifests
+        with:
+          repository: o/manifests
+          url: ${{ env.MANIFESTS }}
+          overlay: apps/chart/values-umbrella.yaml
+          name: api.image
+          new-name: registry.example/api
+          tag: 1.2.3
+          digest: ${{ env.D1 }}
+      - id: helm-bad-key
+        continue-on-error: true
+        uses: ./deploy/manifests
+        with:
+          repository: o/manifests
+          url: ${{ env.MANIFESTS }}
+          overlay: apps/chart/values-dev.yaml
+          name: registry.example/api   # what deploy.yml passes when image-name is empty
+          tag: 1.2.3
       - id: escape
         continue-on-error: true
         uses: ./deploy/manifests
@@ -1074,12 +1102,13 @@ jobs:
           PR: ${{ steps.pr.outputs.pull-request-url }}
           PR_AGAIN: ${{ steps.pr-again.outputs.pull-request-url }}
           ESCAPE: ${{ steps.escape.outcome }}
+          HELM_BAD_KEY: ${{ steps.helm-bad-key.outcome }}
         run: |
           fail() { echo "::error::$*"; exit 1; }
           show() { git --git-dir="$MANIFESTS" show "$1:apps/api/overlays/$2/kustomization.yaml"; }
           got=$(show main dev | yq -r '.images[0] | [.name, .newName, .newTag, .digest] | join(" ")')
           [[ $got == "api registry.example/api 1.2.3 $D1" ]] || fail "dev overlay: $got"
-          [[ $(git --git-dir="$MANIFESTS" rev-parse main) == "$COMMIT" ]] || fail "commit output is not main"
+          [[ $(git --git-dir="$MANIFESTS" log -1 --format=%H main -- apps/api/overlays/dev) == "$COMMIT" ]] || fail "commit output is not the dev overlay's commit on main"
           [[ $CHANGED == true && $AGAIN == false ]] || fail "changed: first $CHANGED, again $AGAIN"
           ! show main production | grep -q images || fail "mode pr must not touch main"
           show ci-steps/deploy/apps-api-overlays-production/1.2.3 production | grep -q "$D1" || fail "pull request branch lacks the digest"
@@ -1088,6 +1117,12 @@ jobs:
             and .body.base == "main" and .body.head == "ci-steps/deploy/apps-api-overlays-production/1.2.3")' \
             "$RUNNER_TEMP/pulls.jsonl" >/dev/null || fail "pull request API calls: $(cat "$RUNNER_TEMP/pulls.jsonl")"
           [[ $ESCAPE == failure ]] || fail "an overlay outside the repository must be refused"
+          values() { git --git-dir="$MANIFESTS" show "main:apps/chart/$1" | yq -r "$2 | [.repository, .tag, .digest // \"-\", .pullPolicy // \"-\"] | join(\" \")"; }
+          got=$(values values-dev.yaml .image)
+          [[ $got == "registry.example/api 1.2.3@$D1 - IfNotPresent" ]] || fail "helm values (digest in tag): $got"
+          got=$(values values-umbrella.yaml .api.image)
+          [[ $got == "registry.example/api 1.2.3 $D1 -" ]] || fail "helm values (digest key): $got"
+          [[ $HELM_BAD_KEY == failure ]] || fail "a values file needs a key path as name, not an image reference"
 
   # notify/webhook: each app's payload against a mock; a rejected webhook warns and doesn't fail the step.
   notify:

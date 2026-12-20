@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Set an image in a kustomize overlay of a manifests repository, then push the commit or open a pull request.
+# Set an image in a kustomize overlay (or a Helm values file) of a manifests repository, then push the commit or open
+# a pull request.
 # shellcheck source=lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../lib/common.sh"
 set -euo pipefail
@@ -25,17 +26,39 @@ git clone -q --depth 1 --branch "$REF" -- "$url" "$dir"
 cd "$dir"
 git config user.name 'github-actions[bot]'
 git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-k=''
+[[ ${OVERLAY##*/} =~ ^(kustomization\.ya?ml|Kustomization)$ ]] && OVERLAY=$(dirname -- "$OVERLAY")  # the file, not its dir
+k='' helm=false
 for f in kustomization.yaml kustomization.yml Kustomization; do
   if [[ -f $OVERLAY/$f ]]; then k=$OVERLAY/$f; break; fi
 done
-[[ -n $k ]] || die "no kustomization.yaml in $OVERLAY of $REPOSITORY@$REF"
+if [[ -z $k && -f $OVERLAY && $OVERLAY =~ \.ya?ml$ ]]; then
+  k=$OVERLAY helm=true  # a Helm values file: NAME is the key path of the image map (image, api.image, ...)
+  [[ $NAME =~ ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$ ]] || die "name must be a values key path like image or api.image for a values file, not '$NAME'"
+  vpath=".\"${NAME//./\".\"}\""  # api.image -> ."api"."image" (the check above rules out quotes)
+fi
+[[ -n $k ]] || die "no kustomization.yaml in $OVERLAY, and it is not a values file, in $REPOSITORY@$REF"
 
 # The images entry: only the fields given. A new tag without a digest drops an old digest, which would win over it.
 export ENTRY
 ENTRY=$(jq -nc --arg n "$NAME" --arg nn "$NEW_NAME" --arg t "$TAG" --arg d "$DIGEST" \
   '{name: $n} + ({newName: $nn, newTag: $t, digest: $d} | with_entries(select(.value != "")))')
+# Helm: repository, tag and digest under the image map. A chart without a digest key gets the digest in the tag
+# (1.2.3@sha256:...), which a "repository:tag" template renders as a pinned reference.
+set_values() {
+  # shellcheck disable=SC2016 # yq expression, not shell
+  yq -i "(strenv(ENTRY) | from_json) as \$e | $vpath |= ("'
+    (if (type == "!!map" or type == "!!null") then (. // {}) else error(strenv(NAME) + " is not a map") end)
+    | (if ($e | has("newName")) then .repository = $e.newName else . end)
+    | (if has("digest") then
+         (if ($e | has("newTag")) then .tag = $e.newTag else . end) | .digest = ($e.digest // "")
+       else
+         ($e.newTag // ((.tag // "") | sub("@.*"; ""))) as $base
+         | (if $base == "" then error("no tag to pin the digest to: set tag") else . end)
+         | .tag = (if ($e | has("digest")) then $base + "@" + $e.digest else $base end)
+       end))' "$k"
+}
 set_image() {
+  if [[ $helm == true ]]; then set_values; return; fi
   yq -i '(strenv(ENTRY) | from_json) as $e
     | .images = (
         if ((.images // []) | any_c(.name == $e.name))
@@ -86,7 +109,8 @@ else
 fi
 
 commit=$(git rev-parse HEAD)
-if [[ $changed == true ]]; then echo "$k: $(yq -o=json -I0 '.images[] | select(.name == strenv(NAME))' "$k") at $commit"
+if [[ $changed == true && $helm == true ]]; then echo "$k: $(yq -o=json -I0 "$vpath" "$k") at $commit"
+elif [[ $changed == true ]]; then echo "$k: $(yq -o=json -I0 '.images[] | select(.name == strenv(NAME))' "$k") at $commit"
 else echo "$k already sets $NAME this way; nothing to do"; fi
 {
   echo "commit=$commit"; echo "changed=$changed"; echo "pull-request-url=$pr"; echo "path=$dir"

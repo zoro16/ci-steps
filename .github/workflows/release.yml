@@ -75,7 +75,7 @@ on:
         type: string
         default: main
       image-name:
-        description: Image name the base manifests use (kustomize images[].name). Empty = image.
+        description: Image name the base manifests use (kustomize images[].name), or the image key of a Helm values file (image, api.image). Empty = the image input.
         type: string
         default: ''
       app-id:
@@ -87,7 +87,7 @@ on:
         type: string
         default: production
       production-overlay:
-        description: Production overlay directory in the manifests repository, e.g. apps/api/overlays/production
+        description: Production overlay directory in the manifests repository, e.g. apps/api/overlays/production, or a Helm values file.
         type: string
         required: true
       production-mode:

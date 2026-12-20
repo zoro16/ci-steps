@@ -1,0 +1,7 @@
+# umbrella chart with a digest key (bitnami style)
+api:
+  image:
+    registry: docker.io
+    repository: old/api
+    tag: "0.0.1"
+    digest: ""

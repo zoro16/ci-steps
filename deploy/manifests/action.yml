@@ -1,7 +1,7 @@
 name: ci-steps/deploy/manifests
 description: >-
   GitOps deploy step: set an image in a Kustomize overlay of a manifests repository (images: newName / newTag /
-  digest) and push the change (retrying on concurrent pushes) or open a pull request. Apply the result with
+  digest), or in a Helm values file (repository / tag / digest), and push the change (retrying on concurrent pushes) or open a pull request. Apply the result with
   auth/kubernetes + deploy/kubernetes on the checkout this leaves at outputs.path, or let Argo CD / Flux sync it.
   Needs git, jq and yq (all on GitHub-hosted runners).
 inputs:
@@ -19,10 +19,12 @@ inputs:
     required: false
     default: main
   overlay:
-    description: Directory of the overlay's kustomization.yaml in the manifests repository, e.g. apps/api/overlays/dev
+    description: Directory of the overlay's kustomization.yaml in the manifests repository, e.g. apps/api/overlays/dev, or a Helm values file, e.g. apps/api/values-dev.yaml
     required: true
   name:
-    description: Image name as the base manifests write it (the images[].name kustomize matches).
+    description: >-
+      Image name as the base manifests write it (the images[].name kustomize matches). For a values file: the key
+      path of the image map, e.g. image or api.image; without a digest key there, the digest goes into the tag (1.2.3@sha256:…).
     required: true
   new-name:
     description: Image repository to run, e.g. 123456789012.dkr.ecr.eu-west-1.amazonaws.com/api. Empty = keep.
