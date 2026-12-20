@@ -8,4 +8,5 @@ calculation:
     production:
       regex: ^production$
       label: ''
-      is-release-branch: true
+      increment: Patch            # the version main is on (0.0.1 while main is 0.0.1-3)
+      mode: ContinuousDeployment  # a plain 1.2.3, not 1.2.3-<commits>

@@ -76,6 +76,22 @@ jobs:
           [[ $API == 1.0.0 ]] || { echo "::error::a web-only commit changed the api version: $API"; exit 1; }
           [[ $WEB == 2.0.1 ]] || { echo "::error::web: $WEB"; exit 1; }
           [[ $API2 == 1.0.1 ]] || { echo "::error::api after an api commit: $API2"; exit 1; }
+      # examples/GitVersion.yml: production gets plain versions (it once gave 0.0.0-1 and dragged main back).
+      # GitVersion takes the branch from GITHUB_REF under Actions, so run it without the build agent.
+      - name: examples/GitVersion.yml releases plain versions from production
+        env:
+          DO_NOT_TRACK: '1'
+        run: |
+          r=.ci-steps-fixtures/gv-production && rm -rf "$r" && mkdir -p "$r" && cp examples/GitVersion.yml "$r/"
+          g() { git -C "$r" -c user.name=t -c user.email=t@example.test "$@"; }
+          gv=("$RUNNER_TOOL_CACHE"/GitVersion.Tool/*/linux-x64/dotnet-gitversion)
+          v() { env -u GITHUB_ACTIONS "${gv[0]}" --roll-forward Major "$r" --output json --show-variable FullSemVer | tail -1; }
+          want() { [[ $1 == "$2" ]] || { echo "::error::$3: $1, expected $2"; exit 1; }; }
+          g init -q -b main && g add -A && g commit -qm init
+          want "$(v)" 0.0.1-1 main
+          g checkout -qb production && want "$(v)" 0.0.1 "release 1 (fast-forward)" && g tag v0.0.1
+          g checkout -q main && echo 1 >"$r/a" && g add -A && g commit -qm feat && want "$(v)" 0.0.2-1 "main after a release"
+          g checkout -q production && g merge -q --no-ff -m release main && want "$(v)" 0.0.2 "release 2 (merge commit)"
 
   vuln-scan:
     runs-on: ubuntu-latest
