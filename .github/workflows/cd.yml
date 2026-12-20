@@ -74,6 +74,10 @@ on:
         description: Sign with cosign keyless. release.yml only promotes signed images unless told otherwise.
         type: boolean
         default: true
+      immutable-tags:
+        description: The registry's tags can't move (Artifact Registry immutable tags, ECR IMMUTABLE) - skip the moving tags 1.2 / 1 / latest.
+        type: boolean
+        default: false
       manifests-repository:
         description: Manifests repository, owner/name.
         type: string
@@ -184,6 +188,7 @@ jobs:
       skip: ${{ inputs.skip }}
       codeql: ${{ inputs.codeql }}
       sign: ${{ inputs.sign }}
+      immutable-tags: ${{ inputs.immutable-tags }}
       aws-role: ${{ inputs.push-aws-role }}
       aws-region: ${{ inputs.aws-region }}
       registry-username: ${{ inputs.registry-username }}

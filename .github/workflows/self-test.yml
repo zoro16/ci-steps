@@ -473,7 +473,8 @@ jobs:
           [[ $UNSIGNED == failure ]] || { echo "promoting an unsigned image with verify must fail"; exit 1; }
       - uses: ./auth/cleanup
         if: always()
-      # Registries with immutable tags: only the exact version, nothing that would have to move later.
+      # Registries with immutable tags: no 1.2 / 1 / latest, which would move. sha-* and tree-* stay for promotion;
+      # a second build of the same tree must leave tree-* on the first image (the registry would refuse the move).
       - id: immutable
         uses: ./release/docker
         with:
@@ -483,10 +484,34 @@ jobs:
           platforms: linux/amd64
           sign: 'false'
           immutable-tags: 'true'
-      - name: immutable-tags pushes the version tag only
+      - id: immutable-again
+        uses: ./release/docker
+        with:
+          image: localhost:5000/ci-steps/immutable
+          version: 3.0.1-rc.1
+          context: test/fixtures/docker
+          platforms: linux/amd64
+          sign: 'false'
+          immutable-tags: 'true'
+      - id: immutable-promote
+        uses: ./release/docker-promote
+        with:
+          image: localhost:5000/ci-steps/immutable
+          version: 4.0.0
+          verify: 'false'
+          immutable-tags: 'true'
+      - name: immutable-tags skips moving tags and never moves tree-*
+        env:
+          FIRST: ${{ steps.immutable.outputs.digest }}
+          AGAIN_TAGS: ${{ steps.immutable-again.outputs.tags }}
+          PROMOTED: ${{ steps.immutable-promote.outputs.digest }}
         run: |
-          tags=$(curl -fsS http://localhost:5000/v2/ci-steps/immutable/tags/list | jq -c '.tags')
-          [[ $tags == '["3.0.0"]' ]] || { echo "::error::tags: $tags"; exit 1; }
+          tree=tree-$(git rev-parse 'HEAD^{tree}')
+          tags=$(curl -fsS http://localhost:5000/v2/ci-steps/immutable/tags/list | jq -c '.tags | sort')
+          want=$(jq -nc --arg s "sha-${GITHUB_SHA:0:7}" --arg t "$tree" '["3.0.0","3.0.1-rc.1","4.0.0",$s,$t] | sort')
+          [[ $tags == "$want" ]] || { echo "::error::tags: $tags, expected $want"; exit 1; }
+          ! grep -q ":$tree$" <<<"$AGAIN_TAGS" || { echo "::error::second build re-tagged $tree"; exit 1; }
+          [[ $PROMOTED == "$FIRST" ]] || { echo "::error::promoted $PROMOTED, expected the first build $FIRST"; exit 1; }
       - name: logged out
         run: '! grep -q "localhost:5000" ~/.docker/config.json 2>/dev/null'
 

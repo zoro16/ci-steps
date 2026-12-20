@@ -64,7 +64,7 @@ on:
         type: string
         default: ''
       immutable-tags:
-        description: The registry's tags can't move (Artifact Registry immutable tags, ECR IMMUTABLE) - push only the exact version tag.
+        description: The registry's tags can't move (Artifact Registry immutable tags, ECR IMMUTABLE) - skip the moving tags 1.2 / 1 / latest.
         type: boolean
         default: false
       build-args:

@@ -19,6 +19,10 @@ inputs:
     description: auto (stable versions only) | true | false
     required: false
     default: auto
+  immutable-tags:
+    description: For registries whose tags can't move (Artifact Registry immutable tags, ECR IMMUTABLE) - add only the exact version tag, no 1.2 / 1 / latest.
+    required: false
+    default: 'false'
   verify:
     description: >-
       Check the image's cosign keyless signature before promoting (release/docker signs by default): it must come
@@ -55,6 +59,7 @@ runs:
         VERSION: ${{ inputs.version }}
         FROM: ${{ inputs.from }}
         LATEST: ${{ inputs.latest }}
+        IMMUTABLE: ${{ inputs.immutable-tags }}
         VERIFY: ${{ inputs.verify }}
         SIGNED_REF: ${{ inputs.signed-ref }}
         IDENTITY: ${{ inputs.certificate-identity-regexp }}
@@ -64,6 +69,7 @@ runs:
         [[ -n $FROM ]] || FROM=$(tree_tag) || die "no checkout to read the source tree from: check out first or set from"
         mapfile -t tags < <(version_tags "$VERSION" "$LATEST" | sed "s|^|$IMAGE:|")
         [[ ${#tags[@]} -gt 0 ]] || die "not a semver: '$VERSION'"
+        [[ $IMMUTABLE != true ]] || tags=("${tags[0]}")
         digest() { docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -r .digest; }
         src=$(digest "$IMAGE:$FROM") \
           || die "no image $IMAGE:$FROM. CD pushes one per source tree: was this content built on main? (A fix made only on the release branch changes the tree and needs its own build.)"

@@ -37,6 +37,10 @@ on:
         description: Move the latest tag too, auto (stable versions only) | true | false.
         type: string
         default: auto
+      immutable-tags:
+        description: The registry's tags can't move (Artifact Registry immutable tags, ECR IMMUTABLE) - skip the moving tags 1.2 / 1 / latest.
+        type: boolean
+        default: false
       verify:
         description: >-
           Promote only an image signed by a run of this repository on signed-ref (docker.yml signs by default).
@@ -135,6 +139,7 @@ jobs:
           image: ${{ inputs.image }}
           version: ${{ needs.version.outputs.semver }}
           latest: ${{ inputs.latest }}
+          immutable-tags: ${{ inputs.immutable-tags }}
           verify: ${{ inputs.verify }}
           signed-ref: ${{ inputs.signed-ref }}
           certificate-identity-regexp: ${{ inputs.certificate-identity-regexp }}

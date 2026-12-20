@@ -39,8 +39,9 @@ inputs:
     default: auto
   immutable-tags:
     description: >
-      For registries whose tags can't move (Artifact Registry immutable tags, ECR IMMUTABLE): push only the exact
-      version tag, no 1.2 / 1 / latest / sha-* / tree-* (so release/docker-promote can't find the image by tree).
+      For registries whose tags can't move (Artifact Registry immutable tags, ECR IMMUTABLE): skip the moving tags
+      (1.2, 1, latest). The exact version, sha-* and tree-* are still pushed; a tree-* that already exists (the same
+      content built before, e.g. a revert) is left on the earlier image, which release/docker-promote then finds.
     required: false
     default: 'false'
   sign:
@@ -74,12 +75,16 @@ runs:
         source "$GITHUB_ACTION_PATH/../../lib/common.sh"
         mapfile -t tags < <(version_tags "$VERSION" "$LATEST" | sed "s|^|$IMAGE:|")
         [[ ${#tags[@]} -gt 0 ]] || die "not a semver: '$VERSION'"
-        if [[ $IMMUTABLE == true ]]; then
-          tags=("${tags[0]}")  # the exact version only: every other tag would have to move
-        else
-          tags+=("$IMAGE:sha-${SHA:0:7}")
-          # For release/docker-promote: find this image by its source tree.
-          if git rev-parse --git-dir >/dev/null 2>&1; then tags+=("$IMAGE:$(tree_tag)"); fi
+        [[ $IMMUTABLE != true ]] || tags=("${tags[0]}")  # drop 1.2 / 1 / latest: they move with every release
+        tags+=("$IMAGE:sha-${SHA:0:7}")
+        # For release/docker-promote: find this image by its source tree.
+        if git rev-parse --git-dir >/dev/null 2>&1; then
+          tree=$IMAGE:$(tree_tag)
+          if [[ $IMMUTABLE == true ]] && docker buildx imagetools inspect "$tree" >/dev/null 2>&1; then
+            echo "::notice::$tree already exists (same content built before) and can't move: not re-tagging"
+          else
+            tags+=("$tree")
+          fi
         fi
         {
           echo "tags<<EOF"; printf '%s\n' "${tags[@]}"; echo EOF

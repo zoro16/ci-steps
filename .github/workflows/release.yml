@@ -54,6 +54,10 @@ on:
         description: Move the latest tag too, auto (stable versions only) | true | false.
         type: string
         default: auto
+      immutable-tags:
+        description: The registry's tags can't move (Artifact Registry immutable tags, ECR IMMUTABLE) - skip the moving tags 1.2 / 1 / latest.
+        type: boolean
+        default: false
       github-release:
         description: Create the git tag and GitHub release.
         type: boolean
@@ -163,6 +167,7 @@ jobs:
       signed-ref: ${{ inputs.signed-ref }}
       certificate-identity-regexp: ${{ inputs.certificate-identity-regexp }}
       latest: ${{ inputs.latest }}
+      immutable-tags: ${{ inputs.immutable-tags }}
       github-release: ${{ inputs.github-release }}
       environment: ${{ inputs.promote-environment }}
     secrets:
