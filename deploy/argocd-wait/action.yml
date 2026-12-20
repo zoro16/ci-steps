@@ -1,0 +1,51 @@
+name: ci-steps/deploy/argocd-wait
+description: >-
+  Wait until Argo CD has synced an application to what deploy/manifests wrote and it is Healthy, through Argo CD's
+  REST API (no CLI). Done when the app has synced this commit (or a later one, after the wait began), is Synced and
+  Healthy, and lists the digest; fails early when it is Synced but Degraded on this deploy, or a sync of this commit
+  fails. The runner must reach the
+  Argo CD API server: a token for an account with applications get is enough.
+inputs:
+  server:
+    description: Argo CD API server URL, e.g. https://argocd.example.com
+    required: true
+  token:
+    description: Argo CD API token (account with apiKey and applications get).
+    required: true
+  application:
+    description: Application name.
+    required: true
+  app-namespace:
+    description: Namespace of the Application, for apps in any namespace. Empty = Argo CD's own namespace.
+    required: false
+    default: ''
+  digest:
+    description: Image digest (sha256:…) the app must list among its images. Empty = don't check images.
+    required: false
+    default: ''
+  revision:
+    description: Manifests commit deploy/manifests wrote (its commit output). Recommended; without it, only a sync that finishes after the wait began counts.
+    required: false
+    default: ''
+  timeout:
+    description: Seconds to wait.
+    required: false
+    default: '300'
+outputs:
+  revision:
+    description: Revision the app is synced to.
+    value: ${{ steps.wait.outputs.revision }}
+runs:
+  using: composite
+  steps:
+    - id: wait
+      shell: bash
+      env:
+        SERVER: ${{ inputs.server }}
+        TOKEN: ${{ inputs.token }}
+        APP: ${{ inputs.application }}
+        APP_NAMESPACE: ${{ inputs.app-namespace }}
+        DIGEST: ${{ inputs.digest }}
+        REVISION: ${{ inputs.revision }}
+        TIMEOUT: ${{ inputs.timeout }}
+      run: '"$GITHUB_ACTION_PATH/wait.sh"'

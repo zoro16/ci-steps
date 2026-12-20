@@ -1,6 +1,7 @@
 name: deploy
 # GitOps deploy of one environment: point a Kustomize overlay in the manifests repository at an image (pinned by
-# digest), then apply that overlay to EKS from here (apply: true) or leave it to Argo CD / Flux (apply: false).
+# digest), then apply that overlay to EKS from here (apply: true) or leave it to Argo CD / Flux (apply: false), and
+# optionally wait until Argo CD has it Synced and Healthy (argocd-application).
 # Call it once per environment, chained with needs:
 #   on: push (main)
 #   jobs:
@@ -89,12 +90,27 @@ on:
         description: Git URL to clone instead of github.com/<manifests-repository>, e.g. GitHub Enterprise.
         type: string
         default: ''
+      argocd-application:
+        description: Argo CD application to wait for after the push (Synced and Healthy on this digest). Empty = don't wait. Not with mode pr.
+        type: string
+        default: ''
+      argocd-server:
+        description: Argo CD API server URL (https://…), reachable from the runner; with secret argocd-token.
+        type: string
+        default: ''
+      argocd-timeout:
+        description: Seconds to wait for Argo CD.
+        type: number
+        default: 300
     secrets:
       app-private-key:
         description: Private key of the GitHub App (app-id).
         required: false
       manifests-token:
         description: Fine-grained token with contents (and pull-requests, for mode pr) write on the manifests repository.
+        required: false
+      argocd-token:
+        description: Argo CD API token for an account with applications get (see deploy/argocd-wait).
         required: false
     outputs:
       commit:
@@ -125,7 +141,13 @@ jobs:
           VERSION: ${{ inputs.version }}
           REPOSITORY: ${{ inputs.manifests-repository }}
           OVERLAY: ${{ inputs.overlay }}
+          ARGOCD_APP: ${{ inputs.argocd-application }}
+          ARGOCD_SERVER: ${{ inputs.argocd-server }}
         run: |
+          if [[ -n $ARGOCD_APP ]]; then
+            [[ $MODE != pr ]] || { echo "::error::argocd-application needs mode push: a pull request is deployed only once merged"; exit 1; }
+            [[ -n $ARGOCD_SERVER ]] || { echo "::error::argocd-application needs argocd-server"; exit 1; }
+          fi
           if [[ $APPLY == true ]]; then
             [[ ! $OVERLAY =~ \.ya?ml$ ]] || { echo "::error::apply needs a kustomize overlay directory; Argo CD / Flux renders a Helm values file"; exit 1; }
             [[ $MODE != pr ]] || { echo "::error::apply needs mode push: a pull request is only applied once merged (by Argo CD / Flux, or a workflow in the manifests repository)"; exit 1; }
@@ -155,6 +177,15 @@ jobs:
           mode: ${{ inputs.mode }}
           message: deploy ${{ steps.check.outputs.tag }} to ${{ inputs.environment }}
           url: ${{ inputs.manifests-url }}
+      - if: inputs.argocd-application != ''
+        uses: zoro16/ci-steps/deploy/argocd-wait@v1
+        with:
+          server: ${{ inputs.argocd-server }}
+          token: ${{ secrets.argocd-token }}
+          application: ${{ inputs.argocd-application }}
+          digest: ${{ inputs.digest }}
+          revision: ${{ steps.manifests.outputs.commit }}
+          timeout: ${{ inputs.argocd-timeout }}
       - if: inputs.apply
         uses: zoro16/ci-steps/auth/aws@v1
         with:

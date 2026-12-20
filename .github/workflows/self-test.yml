@@ -1124,6 +1124,107 @@ jobs:
           [[ $got == "registry.example/api 1.2.3 $D1 -" ]] || fail "helm values (digest key): $got"
           [[ $HELM_BAD_KEY == failure ]] || fail "a values file needs a key path as name, not an image reference"
 
+  # deploy/argocd-wait against a real Argo CD (k3s, git daemon): ok once synced and healthy on this deploy, Degraded
+  # fails early, a newer commit Argo CD skipped to still counts, a bad token fails at once.
+  argocd-wait:
+    runs-on: ubuntu-latest
+    env:
+      GOOD: sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d  # busybox:1.37-musl
+      BAD: sha256:0000000000000000000000000000000000000000000000000000000000000001     # no such image
+      ARGOCD: http://127.0.0.1:18080
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: k3s, git daemon, Argo CD
+        run: test/fixtures/argocd/setup.sh
+      - id: good
+        uses: ./deploy/manifests
+        with:
+          repository: o/manifests
+          url: ${{ env.MANIFESTS_URL }}
+          overlay: app
+          name: busybox
+          new-name: docker.io/library/busybox
+          tag: 1.37-musl
+          digest: ${{ env.GOOD }}
+      - id: wait-good
+        uses: ./deploy/argocd-wait
+        with:
+          server: ${{ env.ARGOCD }}
+          token: ${{ env.ARGOCD_TOKEN }}
+          application: demo
+          digest: ${{ env.GOOD }}
+          revision: ${{ steps.good.outputs.commit }}
+          timeout: '240'
+      - id: bad
+        uses: ./deploy/manifests
+        with:
+          repository: o/manifests
+          url: ${{ env.MANIFESTS_URL }}
+          overlay: app
+          name: busybox
+          tag: 1.37-musl
+          digest: ${{ env.BAD }}
+      - id: wait-bad
+        continue-on-error: true
+        uses: ./deploy/argocd-wait
+        with:
+          server: ${{ env.ARGOCD }}
+          token: ${{ env.ARGOCD_TOKEN }}
+          application: demo
+          digest: ${{ env.BAD }}
+          revision: ${{ steps.bad.outputs.commit }}
+          timeout: '240'
+      # Back to a good image, with a second commit right behind it: Argo CD may sync straight to the second.
+      - id: first
+        uses: ./deploy/manifests
+        with:
+          repository: o/manifests
+          url: ${{ env.MANIFESTS_URL }}
+          overlay: app
+          name: busybox
+          tag: 1.37-musl-a
+          digest: ${{ env.GOOD }}
+      - uses: ./deploy/manifests
+        with:
+          repository: o/manifests
+          url: ${{ env.MANIFESTS_URL }}
+          overlay: app
+          name: busybox
+          tag: 1.37-musl-b
+          digest: ${{ env.GOOD }}
+      - id: wait-first
+        uses: ./deploy/argocd-wait
+        with:
+          server: ${{ env.ARGOCD }}
+          token: ${{ env.ARGOCD_TOKEN }}
+          application: demo
+          digest: ${{ env.GOOD }}
+          revision: ${{ steps.first.outputs.commit }}
+          timeout: '240'
+      - id: wait-401
+        continue-on-error: true
+        uses: ./deploy/argocd-wait
+        with:
+          server: ${{ env.ARGOCD }}
+          token: not-a-token
+          application: demo
+          digest: ${{ env.GOOD }}
+          timeout: '120'
+      - name: check
+        env:
+          BAD_OUTCOME: ${{ steps.wait-bad.outcome }}
+          AUTH_OUTCOME: ${{ steps.wait-401.outcome }}
+          GOOD_REV: ${{ steps.wait-good.outputs.revision }}
+          GOOD_COMMIT: ${{ steps.good.outputs.commit }}
+        run: |
+          [[ $BAD_OUTCOME == failure ]] || { echo "::error::a missing image must fail the wait"; exit 1; }
+          [[ $AUTH_OUTCOME == failure ]] || { echo "::error::a bad token must fail the wait"; exit 1; }
+          [[ $GOOD_REV == "$GOOD_COMMIT" ]] || { echo "::error::revision output $GOOD_REV, expected $GOOD_COMMIT"; exit 1; }
+      - if: always()
+        run: docker rm -f ci-steps-argocd ci-steps-argocd-git >/dev/null 2>&1 || true
+
   # notify/webhook: each app's payload against a mock; a rejected webhook warns and doesn't fail the step.
   notify:
     runs-on: ubuntu-latest

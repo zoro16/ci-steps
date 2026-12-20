@@ -94,6 +94,18 @@ on:
         description: pr (a pull request in the manifests repository) | push (commit directly).
         type: string
         default: pr
+      argocd-server:
+        description: Argo CD API server URL (https://…), reachable from the runner; with secret argocd-token.
+        type: string
+        default: ''
+      production-argocd-application:
+        description: Argo CD application of production to wait for. Needs production-mode push (a pull request can't be waited on). Empty = don't wait.
+        type: string
+        default: ''
+      argocd-timeout:
+        description: Seconds to wait for Argo CD.
+        type: number
+        default: 300
       apply:
         description: With production-mode push, apply the overlay to EKS from here. A pull request is applied once merged (Argo CD / Flux).
         type: boolean
@@ -138,6 +150,9 @@ on:
         required: false
       manifests-token:
         description: Fine-grained token with contents and pull-requests write on the manifests repository.
+        required: false
+      argocd-token:
+        description: Argo CD API token for an account with applications get (see deploy/argocd-wait).
         required: false
     outputs:
       semver:
@@ -193,9 +208,13 @@ jobs:
       cluster: ${{ inputs.production-cluster }}
       namespace: ${{ inputs.namespace }}
       timeout: ${{ inputs.timeout }}
+      argocd-server: ${{ inputs.argocd-server }}
+      argocd-application: ${{ inputs.production-argocd-application }}
+      argocd-timeout: ${{ inputs.argocd-timeout }}
     secrets:
       app-private-key: ${{ secrets.app-private-key }}
       manifests-token: ${{ secrets.manifests-token }}
+      argocd-token: ${{ secrets.argocd-token }}
 
   # Posts the outcome to chat; does nothing without secret notify-webhooks.
   notify:

@@ -138,6 +138,22 @@ on:
         description: Staging EKS cluster name, for apply.
         type: string
         default: ''
+      argocd-server:
+        description: Argo CD API server URL (https://…), reachable from the runner; with secret argocd-token. Needed for *-argocd-application.
+        type: string
+        default: ''
+      dev-argocd-application:
+        description: Argo CD application of dev, waited for (Synced and Healthy) before staging starts. Empty = don't wait.
+        type: string
+        default: ''
+      staging-argocd-application:
+        description: Argo CD application of staging to wait for. Empty = don't wait.
+        type: string
+        default: ''
+      argocd-timeout:
+        description: Seconds to wait for Argo CD per environment.
+        type: number
+        default: 300
       notify-on:
         description: When to post to secret notify-webhooks. always, failure or never.
         type: string
@@ -158,6 +174,9 @@ on:
         required: false
       manifests-token:
         description: Fine-grained token with contents write on the manifests repository.
+        required: false
+      argocd-token:
+        description: Argo CD API token for an account with applications get (see deploy/argocd-wait).
         required: false
     outputs:
       semver:
@@ -217,9 +236,13 @@ jobs:
       cluster: ${{ inputs.dev-cluster }}
       namespace: ${{ inputs.namespace }}
       timeout: ${{ inputs.timeout }}
+      argocd-server: ${{ inputs.argocd-server }}
+      argocd-application: ${{ inputs.dev-argocd-application }}
+      argocd-timeout: ${{ inputs.argocd-timeout }}
     secrets:
       app-private-key: ${{ secrets.app-private-key }}
       manifests-token: ${{ secrets.manifests-token }}
+      argocd-token: ${{ secrets.argocd-token }}
 
   staging:
     needs: [image, dev]
@@ -241,9 +264,13 @@ jobs:
       cluster: ${{ inputs.staging-cluster }}
       namespace: ${{ inputs.namespace }}
       timeout: ${{ inputs.timeout }}
+      argocd-server: ${{ inputs.argocd-server }}
+      argocd-application: ${{ inputs.staging-argocd-application }}
+      argocd-timeout: ${{ inputs.argocd-timeout }}
     secrets:
       app-private-key: ${{ secrets.app-private-key }}
       manifests-token: ${{ secrets.manifests-token }}
+      argocd-token: ${{ secrets.argocd-token }}
 
   # Posts the outcome to chat; does nothing without secret notify-webhooks.
   notify:
