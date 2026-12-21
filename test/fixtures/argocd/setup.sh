@@ -7,6 +7,8 @@ VERSION=v3.6.7 SHA256=d66136c93d0bb5af563e5dc784dfdf1276e13a2e2dbcd559454c84ebeb
 f=$PWD/.ci-steps-fixtures/argocd
 k() { docker exec -i ci-steps-argocd kubectl "$@"; }
 api() { curl -fsS -H 'Content-Type: application/json' "$@"; }
+# k3s sometimes exits during startup on GitHub runners: show why.
+trap 'docker logs --tail 60 ci-steps-argocd 2>&1 | sed "s/^/k3s: /" >&2 || true' ERR
 
 docker rm -f ci-steps-argocd ci-steps-argocd-git >/dev/null 2>&1 || true
 rm -rf "$f" && mkdir -p "$f/w" && cp -R test/fixtures/argocd/app "$f/w/"
