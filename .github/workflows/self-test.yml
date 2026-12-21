@@ -25,6 +25,8 @@ jobs:
         run: test/conventions.sh
       - name: pinned SHAs match their tags
         run: test/pins.sh
+      - name: unit-test summary parser
+        run: test/test-summary.sh
       - name: shellcheck
         run: docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.12.0@sha256:58f379f5dc85dd049c9795f66706745f7cf9c8638f5149f4a5b87c0d42de4149 -x lib/*.sh test/*.sh ./*/*/*.sh deploy/gce/agent/ci-steps-agent
 
@@ -1276,6 +1278,30 @@ jobs:
           [[ $GOOD_REV == "$GOOD_COMMIT" ]] || { echo "::error::revision output $GOOD_REV, expected $GOOD_COMMIT"; exit 1; }
       - if: always()
         run: docker rm -f ci-steps-argocd ci-steps-argocd-git >/dev/null 2>&1 || true
+
+  dora:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: stub GitHub deployments API (scenario in the file)
+        run: |
+          python3 test/fixtures/dora/api.py 18090 &
+          for _ in $(seq 20); do curl -fsS -o /dev/null 'http://127.0.0.1:18090/repos/o/r/deployments' && break; sleep 0.5; done
+      - id: dora
+        uses: ./metrics/dora
+        with:
+          environments: production,staging
+          repository: o/r
+          token: unused-by-stub
+          api-url: http://127.0.0.1:18090
+      - name: metrics match the scenario
+        env:
+          METRICS: ${{ steps.dora.outputs.metrics }}
+        run: |
+          want='[{"environment":"production","deployments":2,"failed":2,"per_week":0.5,"lead_time_hours":2,"change_failure_rate":0.5,"time_to_restore_hours":3},{"environment":"staging","deployments":0,"failed":0,"per_week":0,"lead_time_hours":null,"change_failure_rate":null,"time_to_restore_hours":null}]'
+          jq -e --argjson w "$want" '. == $w' <<<"$METRICS" || { echo "::error::got $METRICS"; exit 1; }
 
   # notify/webhook: each app's payload against a mock; a rejected webhook warns and doesn't fail the step.
   notify:

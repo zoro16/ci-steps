@@ -5,9 +5,9 @@
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 cd "${WORKING_DIRECTORY:-.}"
 
-if [[ -n ${COMMAND:-} ]]; then exec bash -euo pipefail -c "$COMMAND"; fi
+if [[ -n ${COMMAND:-} ]]; then run_logged bash -euo pipefail -c "$COMMAND"; fi
 : "${SCRIPT:?script is required}"
-if jq -e --arg s "$SCRIPT" '.scripts[$s]' package.json >/dev/null 2>&1; then exec npm run "$SCRIPT"; fi
-if [[ -n ${FALLBACK:-} ]]; then echo "No '$SCRIPT' script; running: $FALLBACK"; exec bash -euo pipefail -c "$FALLBACK"; fi
+if jq -e --arg s "$SCRIPT" '.scripts[$s]' package.json >/dev/null 2>&1; then run_logged npm run "$SCRIPT"; fi
+if [[ -n ${FALLBACK:-} ]]; then echo "No '$SCRIPT' script; running: $FALLBACK"; run_logged bash -euo pipefail -c "$FALLBACK"; fi
 if [[ ${OPTIONAL:-false} == true ]]; then echo "::notice::no '$SCRIPT' script in $(pwd)/package.json, skipping"; exit 0; fi
 die "no '$SCRIPT' script in $(pwd)/package.json; add one or set the 'command' input"

@@ -19,6 +19,14 @@ runs:
     - shell: bash
       env:
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        TEST_LOG: ${{ runner.temp }}/ci-steps-unit-test.log
         SCRIPT: ${{ inputs.script }}
         COMMAND: ${{ inputs.command }}
       run: '"$GITHUB_ACTION_PATH/../../lib/run-script.sh"'
+    - if: always()
+      shell: bash
+      env:
+        LANGUAGE: node
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        TEST_LOG: ${{ runner.temp }}/ci-steps-unit-test.log
+      run: '"$GITHUB_ACTION_PATH/../../lib/test-summary.sh"'

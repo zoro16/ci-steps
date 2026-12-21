@@ -1,0 +1,39 @@
+name: metrics
+# DORA metrics (deployment frequency, lead time, change failure rate, time to restore) from this repository's GitHub
+# deployments, which deploy.yml records per environment, as a run summary and a JSON output. Run it on a schedule:
+#   on: {schedule: [{cron: '0 6 * * 1'}], workflow_dispatch: {}}
+#   jobs:
+#     dora:
+#       uses: zoro16/ci-steps/.github/workflows/metrics.yml@v1
+#       permissions: {deployments: read, contents: read}
+#       with: {environments: 'dev,staging,production'}
+on:
+  workflow_call:
+    inputs:
+      environments:
+        description: Environments to report, comma-separated.
+        type: string
+        default: production
+      days:
+        description: Window in days, ending now.
+        type: number
+        default: 30
+    outputs:
+      metrics:
+        description: JSON, one object per environment (see metrics/dora).
+        value: ${{ jobs.dora.outputs.metrics }}
+
+jobs:
+  dora:
+    runs-on: ubuntu-latest
+    permissions:
+      deployments: read
+      contents: read
+    outputs:
+      metrics: ${{ steps.dora.outputs.metrics }}
+    steps:
+      - id: dora
+        uses: zoro16/ci-steps/metrics/dora@v1
+        with:
+          environments: ${{ inputs.environments }}
+          days: ${{ inputs.days }}

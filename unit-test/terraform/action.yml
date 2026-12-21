@@ -15,7 +15,15 @@ runs:
     - shell: bash
       env:
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        TEST_LOG: ${{ runner.temp }}/ci-steps-unit-test.log
         COMMAND: ${{ inputs.command }}
         DEFAULT: |
           terraform test
       run: '"$GITHUB_ACTION_PATH/../../lib/run.sh"'
+    - if: always()
+      shell: bash
+      env:
+        LANGUAGE: terraform
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        TEST_LOG: ${{ runner.temp }}/ci-steps-unit-test.log
+      run: '"$GITHUB_ACTION_PATH/../../lib/test-summary.sh"'

@@ -4,6 +4,13 @@
 set -euo pipefail
 
 die() { echo "::error::$*" >&2; exit 1; }
+# Run "$@" in place of this script; with TEST_LOG set, also copy its output there and mark the start in TEST_LOG.start
+# (for lib/test-summary.sh). Under
+# errexit + pipefail a failing command still exits with its own status.
+run_logged() {
+  if [[ -n ${TEST_LOG:-} ]]; then touch "$TEST_LOG.start" && "$@" 2>&1 | tee "$TEST_LOG"; exit 0; fi
+  exec "$@"
+}
 
 # Mask every line of a value in the job log.
 mask() {

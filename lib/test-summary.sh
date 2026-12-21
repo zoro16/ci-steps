@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Unit-test summary for the job's summary page: counts parsed from the test runner's own summary lines in TEST_LOG
+# (written by lib/run.sh), and line coverage from a report the run left behind (newer than TEST_LOG.start). LANGUAGE picks
+# the parser. Best effort: it never fails the step, and writes nothing when it finds nothing.
+# Coverage reports, first found: Go's profile from unit-test/go, Istanbul's coverage-summary.json, lcov.info,
+# SimpleCov's .last_run.json, Cobertura XML (coverlet's coverage.cobertura.xml).
+set -uo pipefail
+log=${TEST_LOG:-}
+[[ -f $log && -f $log.start ]] || exit 0
+start=$(realpath "$log.start")
+cd "${WORKING_DIRECTORY:-.}" || exit 0
+clean=$(sed 's/\x1b\[[0-9;]*m//g' "$log")  # no colour codes
+# Sum of the numbers in every match of $1.
+n() { grep -oE -e "$1" <<<"$clean" | grep -oE '[0-9]+' | awk '{s += $1} END {print s + 0}'; }
+has() { grep -qE -e "$1" <<<"$clean"; }
+
+p='' f='' s=''
+case ${LANGUAGE:-} in
+  go) has '--- (PASS|FAIL|SKIP)' && { p=$(grep -cE -- '^ *--- PASS' <<<"$clean"); f=$(grep -cE -- '^ *--- FAIL' <<<"$clean"); s=$(grep -cE -- '^ *--- SKIP' <<<"$clean"); } ;;
+  rust | terraform) has '[0-9]+ passed' && { p=$(n '[0-9]+ passed'); f=$(n '[0-9]+ failed'); s=$(n '[0-9]+ (ignored|skipped)'); } ;;
+  ruby)
+    if has '[0-9]+ examples?, [0-9]+ failures?'; then
+      t=$(n '[0-9]+ examples?,'); f=$(n '[0-9]+ failures?'); s=$(n '[0-9]+ pending'); p=$((t - f - s))
+    elif has '[0-9]+ runs, [0-9]+ assertions'; then
+      t=$(n '[0-9]+ runs,'); f=$(($(n '[0-9]+ failures,') + $(n '[0-9]+ errors,'))); s=$(n '[0-9]+ skips'); p=$((t - f - s))
+    fi ;;
+  dotnet)
+    if has 'Passed: +[0-9]+, Skipped'; then  # vstest: "Passed!  - Failed:     0, Passed:     2, Skipped:     0, Total: ..."
+      p=$(n 'Passed: +[0-9]+'); f=$(n 'Failed: +[0-9]+'); s=$(n 'Skipped: +[0-9]+')
+    elif has 'Test summary: total: [0-9]+'; then  # Microsoft.Testing.Platform / terminal logger
+      p=$(n 'succeeded: [0-9]+'); f=$(n 'failed: [0-9]+'); s=$(n 'skipped: [0-9]+')
+    fi ;;
+  node)
+    if has '^(ℹ|#) tests [0-9]+'; then  # node --test (spec or tap reporter)
+      p=$(n '^(ℹ|#) pass [0-9]+'); f=$(n '^(ℹ|#) fail [0-9]+'); s=$(($(n '^(ℹ|#) skipped [0-9]+') + $(n '^(ℹ|#) todo [0-9]+')))
+    elif has '^ *Tests:? +[0-9]'; then  # jest "Tests:  1 failed, 4 passed, 5 total" / vitest "Tests  4 passed | 1 skipped (5)"
+      clean=$(grep -E '^ *Tests:? +[0-9]' <<<"$clean" | tail -1)
+      p=$(n '[0-9]+ passed'); f=$(n '[0-9]+ failed'); s=$(n '[0-9]+ (skipped|todo)')
+    fi ;;
+esac
+
+cov=''
+newer() { find . -maxdepth "$1" -name "$2" -newer "$start" -not -path '*/node_modules/*' -print -quit 2>/dev/null; }
+go_profile=${RUNNER_TEMP:-/nonexistent}/ci-steps-go-cover.out
+if [[ ${LANGUAGE:-} == go && $go_profile -nt $start ]]; then
+  cov=$(go tool cover -func="$go_profile" 2>/dev/null | awk '/^total:/ {print $NF}')
+elif r=$(newer 3 coverage-summary.json) && [[ -n $r ]]; then
+  cov=$(jq -r '.total.lines.pct | tostring + "%"' "$r" 2>/dev/null)
+elif r=$(newer 4 lcov.info) && [[ -n $r ]]; then
+  cov=$(awk -F: '/^LF:/ {t += $2} /^LH:/ {h += $2} END {if (t) printf "%.1f%%", h * 100 / t}' "$r")
+elif r=$(find . -maxdepth 3 -path '*coverage/.last_run.json' -newer "$start" -print -quit 2>/dev/null) && [[ -n $r ]]; then
+  cov=$(jq -r '(.result.line // .result.covered_percent) | tostring + "%"' "$r" 2>/dev/null)
+else
+  for name in coverage.cobertura.xml cobertura.xml coverage.xml; do
+    r=$(newer 6 "$name")
+    [[ -n $r ]] || continue
+    rate=$(grep -oE '<coverage [^>]*line-rate="[0-9.]+"' "$r" | grep -oE '[0-9.]+"$' | tr -d '"')
+    [[ -n $rate ]] && cov=$(awk -v r="$rate" 'BEGIN {printf "%.1f%%", r * 100}') && break
+  done
+fi
+
+[[ -n $p || -n $cov ]] || exit 0
+echo "unit tests: ${p:-?} passed, ${f:-?} failed, ${s:-?} skipped; line coverage ${cov:-not reported}"
+{
+  echo "### Unit tests (${LANGUAGE:-?})"
+  echo
+  echo "| Passed | Failed | Skipped | Line coverage |"
+  echo "|---|---|---|---|"
+  echo "| ${p:-–} | ${f:-–} | ${s:-–} | ${cov:-–} |"
+} >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
+exit 0

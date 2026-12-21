@@ -1,0 +1,42 @@
+name: ci-steps/metrics/dora
+description: >-
+  DORA metrics from this repository's GitHub deployments (the records GitHub keeps for jobs with an environment, as
+  deploy.yml's): deployment frequency, lead time for changes, change failure rate and time to restore, per
+  environment, over a window. Writes a step summary table and a JSON output. Needs deployments read and contents read.
+inputs:
+  environments:
+    description: Environments to report, comma-separated.
+    required: false
+    default: production
+  days:
+    description: Window in days, ending now.
+    required: false
+    default: '30'
+  token:
+    description: Token with deployments read and contents read.
+    required: false
+    default: ${{ github.token }}
+  repository:
+    description: owner/repo whose deployments to read.
+    required: false
+    default: ${{ github.repository }}
+  api-url:
+    description: GitHub API URL (GitHub Enterprise Server has its own).
+    required: false
+    default: ${{ github.api_url }}
+outputs:
+  metrics:
+    description: 'JSON, one object per environment: environment, deployments, failed, per_week, lead_time_hours (median), change_failure_rate, time_to_restore_hours (median).'
+    value: ${{ steps.dora.outputs.metrics }}
+runs:
+  using: composite
+  steps:
+    - id: dora
+      shell: bash
+      env:
+        ENVIRONMENTS: ${{ inputs.environments }}
+        DAYS: ${{ inputs.days }}
+        TOKEN: ${{ inputs.token }}
+        REPO: ${{ inputs.repository }}
+        API_URL: ${{ inputs.api-url }}
+      run: '"$GITHUB_ACTION_PATH/dora.sh"'

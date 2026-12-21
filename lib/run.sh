@@ -5,4 +5,4 @@ source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 cd "${WORKING_DIRECTORY:-.}"
 cmd=${COMMAND:-${DEFAULT:?DEFAULT is required}}
 echo "+ $cmd"
-exec bash -euo pipefail -c "$cmd"
+run_logged bash -euo pipefail -c "$cmd"

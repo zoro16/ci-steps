@@ -1,0 +1,12 @@
+# Copy to .github/workflows/metrics.yml: DORA metrics for the environments cd.yml and release.yml deploy to, every
+# Monday and on demand. The numbers are in the run's summary.
+name: metrics
+on:
+  schedule: [{cron: '0 6 * * 1'}]
+  workflow_dispatch: {}
+jobs:
+  dora:
+    uses: zoro16/ci-steps/.github/workflows/metrics.yml@v1
+    permissions: {deployments: read, contents: read}
+    with:
+      environments: dev,staging,production
