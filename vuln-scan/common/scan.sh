@@ -19,11 +19,17 @@ rc=0
 echo "::group::trivy ($SCANNERS, severity $SEVERITY)"
 # Installed dependencies (bundler's vendor/bundle, node_modules) carry their own lockfiles; the project's lockfile
 # already covers them, and scanning theirs reports the gems' development dependencies as if they were the project's.
-trivy_args=(fs . --cache-dir /cache --scanners "$SCANNERS" --severity "$SEVERITY"
+base=(fs . --cache-dir /cache --severity "$SEVERITY"
   --skip-dirs .git --skip-dirs '**/vendor/bundle' --skip-dirs '**/node_modules')
+trivy_args=("${base[@]}" --scanners "$SCANNERS")
 [[ $IGNORE_UNFIXED == true ]] && trivy_args+=(--ignore-unfixed)
 run -v "$cache:/cache" "$TRIVY_IMAGE" "${trivy_args[@]}" --format sarif --quiet >"$out/trivy.sarif" || rc=1
-run -v "$cache:/cache" "$TRIVY_IMAGE" "${trivy_args[@]}" --format table --exit-code 1 || rc=1
+# --show-suppressed: what .trivyignore hides is listed too, so an ignore never goes unnoticed.
+run -v "$cache:/cache" "$TRIVY_IMAGE" "${trivy_args[@]}" --format table --show-suppressed --exit-code 1 || rc=1
+if [[ $IGNORE_UNFIXED == true && ,$SCANNERS, == *,vuln,* ]]; then
+  run -v "$cache:/cache" "$TRIVY_IMAGE" "${base[@]}" --scanners vuln --format json --quiet >"$out/trivy-all.json" || true
+  trivy_unfixed "$out/trivy-all.json" "${SCAN_PATH:-.}" "$SEVERITY"
+fi
 echo "::endgroup::"
 
 echo "::group::gitleaks ($([[ $HISTORY == true ]] && echo 'git history' || echo 'working tree'))"

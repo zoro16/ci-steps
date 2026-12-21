@@ -1,0 +1,16 @@
+# Copy to .github/workflows/rescan.yml: every night, scan the image of the latest release for vulnerabilities
+# published since it was built, and post to chat when there are fixable ones.
+name: rescan
+on:
+  schedule: [{cron: '0 5 * * *'}]
+  workflow_dispatch: {}
+jobs:
+  rescan:
+    uses: zoro16/ci-steps/.github/workflows/rescan.yml@v1
+    permissions: {contents: read, packages: read, id-token: write, security-events: write}
+    with:
+      image: 123456789012.dkr.ecr.eu-west-1.amazonaws.com/api
+      aws-role: arn:aws:iam::123456789012:role/ecr-read
+      aws-region: eu-west-1
+    secrets:
+      notify-webhooks: ${{ secrets.NOTIFY_WEBHOOKS }}

@@ -9,7 +9,7 @@ inputs:
     required: false
     default: CRITICAL,HIGH
   ignore-unfixed:
-    description: Ignore vulnerabilities with no fixed version.
+    description: Vulnerabilities with no fixed version don't fail the step; they are still listed (warning, step summary, unfixed output).
     required: false
     default: 'true'
   licenses:
@@ -27,6 +27,9 @@ inputs:
     required: false
     default: 'true'
 outputs:
+  unfixed:
+    description: Vulnerabilities at fail-on severity with no fixed version (listed as a warning and in the step summary; they don't fail the step while ignore-unfixed is true).
+    value: ${{ steps.scan.outputs.unfixed }}
   sarif:
     description: Path of the Trivy SARIF report (for upload elsewhere when code scanning is unavailable).
     value: ${{ steps.scan.outputs.sarif }}

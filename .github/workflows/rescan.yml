@@ -1,0 +1,135 @@
+name: rescan
+# Scheduled vulnerability scan of the released image: new CVEs keep being published for images nobody rebuilds.
+# Fails, and posts to chat, on fixable vulnerabilities at fail-on severity; lists the unfixed ones (warning, run
+# summary, chat message) so a package or base image that never gets a fix can be replaced.
+#   on: {schedule: [{cron: '0 5 * * *'}], workflow_dispatch: {}}
+#   jobs:
+#     rescan:
+#       uses: zoro16/ci-steps/.github/workflows/rescan.yml@v1
+#       permissions: {contents: read, packages: read, id-token: write, security-events: write}
+#       with: {image: ghcr.io/my-org/api}
+#       secrets: {notify-webhooks: '${{ secrets.NOTIFY_WEBHOOKS }}'}
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: Image repository, e.g. ghcr.io/my-org/api or 123456789012.dkr.ecr.eu-west-1.amazonaws.com/api
+        type: string
+        required: true
+      tag:
+        description: Tag to scan. Empty = the version of the latest GitHub release (what release.yml shipped).
+        type: string
+        default: ''
+      tag-prefix:
+        description: Git tag prefix of the releases, stripped to get the image tag (api/v in a monorepo).
+        type: string
+        default: v
+      fail-on:
+        description: Trivy severities that fail the scan (fixable vulnerabilities only; unfixed ones are listed).
+        type: string
+        default: CRITICAL,HIGH
+      codeql:
+        description: Upload the SARIF to code scanning (needs security-events write; off for private repos without GitHub Advanced Security).
+        type: boolean
+        default: true
+      aws-role:
+        description: IAM role to assume with OIDC, for an ECR registry. Empty = no AWS login.
+        type: string
+        default: ''
+      aws-region:
+        description: AWS region of the ECR registry.
+        type: string
+        default: ''
+      registry-username:
+        description: Registry username for registries other than ECR / ghcr.io (with secret registry-password).
+        type: string
+        default: ''
+      notify-on:
+        description: When to post to secret notify-webhooks. always, failure or never.
+        type: string
+        default: failure
+    secrets:
+      registry-password:
+        description: Registry password or token, for registries other than ECR / ghcr.io.
+        required: false
+      notify-webhooks:
+        description: Webhook URLs for Slack, Teams, Google Chat, Discord or JSON, one per line (see notify/webhook). Empty = no messages.
+        required: false
+    outputs:
+      image:
+        description: Image scanned (repository:tag).
+        value: ${{ jobs.scan.outputs.image }}
+      unfixed:
+        description: Vulnerabilities at fail-on severity with no fixed version.
+        value: ${{ jobs.scan.outputs.unfixed }}
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # .trivyignore, latest release
+      packages: read # ghcr.io
+      id-token: write # AWS role for ECR
+      security-events: write # SARIF
+    outputs:
+      image: ${{ steps.ref.outputs.image }}
+      unfixed: ${{ steps.scan.outputs.unfixed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: ref
+        env:
+          IMAGE: ${{ inputs.image }}
+          TAG: ${{ inputs.tag }}
+          PREFIX: ${{ inputs.tag-prefix }}
+          USERNAME: ${{ inputs.registry-username }}
+          GH_TOKEN: ${{ github.token }}
+          API: ${{ github.api_url }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [[ -z $TAG ]]; then
+            rel=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "$API/repos/$REPO/releases/latest" | jq -er .tag_name) \
+              || { echo "::error::no GitHub release in $REPO to take the version from: set tag"; exit 1; }
+            TAG=${rel#"$PREFIX"}
+          fi
+          host=${IMAGE%%/*}
+          # Public Docker Hub images need no login; every other registry does (auth/registry knows how).
+          login=true; [[ $host =~ ^(docker\.io|index\.docker\.io)$ && -z $USERNAME ]] && login=false
+          { echo "image=$IMAGE:$TAG"; echo "host=$host"; echo "login=$login"; } >>"$GITHUB_OUTPUT"
+      - if: inputs.aws-role != ''
+        uses: zoro16/ci-steps/auth/aws@v1
+        with:
+          role-to-assume: ${{ inputs.aws-role }}
+          region: ${{ inputs.aws-region }}
+      - if: steps.ref.outputs.login == 'true'
+        uses: zoro16/ci-steps/auth/registry@v1
+        with:
+          registry: ${{ steps.ref.outputs.host }}
+          username: ${{ inputs.registry-username }}
+          password: ${{ secrets.registry-password }}
+      - id: scan
+        uses: zoro16/ci-steps/vuln-scan/docker@v1
+        with:
+          image: ${{ steps.ref.outputs.image }}
+          fail-on: ${{ inputs.fail-on }}
+          licenses: 'false' # licences don't change after release; CI checked them
+          upload-sarif: ${{ inputs.codeql }}
+      - if: always()
+        uses: zoro16/ci-steps/auth/cleanup@v1
+
+  # Posts the outcome to chat; does nothing without secret notify-webhooks.
+  notify:
+    needs: scan
+    if: ${{ always() && (inputs.notify-on == 'always' || (inputs.notify-on == 'failure' && needs.scan.result == 'failure')) }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - uses: zoro16/ci-steps/notify/webhook@v1
+        with:
+          webhooks: ${{ secrets.notify-webhooks }}
+          jobs: ${{ toJSON(needs) }}
+          title: ${{ github.repository }} vulnerability rescan of ${{ needs.scan.outputs.image || inputs.image }}
+          details: >-
+            ${{ needs.scan.result == 'failure' && 'Fixable vulnerabilities found: rebuild with updated packages, or release a fix.' || 'No fixable vulnerabilities.' }}
+            ${{ needs.scan.outputs.unfixed != '' && format('{0} without a fix yet (see the run summary).', needs.scan.outputs.unfixed) || '' }}

@@ -134,6 +134,10 @@ on:
         description: GitVersion config file, e.g. services/api/GitVersion.yml for one project of a monorepo. Empty = GitVersion.yml at the root.
         type: string
         default: ''
+      scan:
+        description: Rescan the image for vulnerabilities before releasing it (CVEs published since CD built it); fixable HIGH/CRITICAL ones stop the release.
+        type: boolean
+        default: true
       tag-prefix:
         description: Git tag prefix, e.g. api/v in a monorepo; must match the tag-prefix in the GitVersion config.
         type: string
@@ -184,6 +188,7 @@ jobs:
       latest: ${{ inputs.latest }}
       immutable-tags: ${{ inputs.immutable-tags }}
       github-release: ${{ inputs.github-release }}
+      scan: ${{ inputs.scan }}
       environment: ${{ inputs.promote-environment }}
     secrets:
       registry-password: ${{ secrets.registry-password }}

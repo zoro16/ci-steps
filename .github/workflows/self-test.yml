@@ -463,6 +463,27 @@ jobs:
         env:
           OUTCOME: ${{ steps.image-license.outcome }}
         run: '[[ $OUTCOME == failure ]]'
+      # Two npm packages in scratch images: lodash 4.17.4 has fixable CRITICAL/HIGH CVEs (a promotion below must refuse
+      # it); request 2.88.2 has a MEDIUM one that will never be fixed (deprecated): reported, but not failing the scan.
+      - name: make images with a fixable and an unfixed vulnerability
+        run: |
+          for p in lodash:4.17.4:fixable request:2.88.2:unfixed; do
+            IFS=: read -r name ver kind <<<"$p" && d=.ci-steps-fixtures/vuln-$kind && mkdir -p "$d"
+            echo "{\"name\":\"$name\",\"version\":\"$ver\"}" >"$d/package.json"
+            printf 'FROM scratch\nCOPY package.json /app/node_modules/%s/package.json\n' "$name" >"$d/Dockerfile"
+          done
+          docker buildx build --load -q -t ci-steps/vuln-unfixed:test .ci-steps-fixtures/vuln-unfixed
+      - id: unfixed
+        uses: ./vuln-scan/docker
+        with:
+          image: ci-steps/vuln-unfixed:test
+          fail-on: MEDIUM
+          licenses: 'false'
+          upload-sarif: 'false'
+      - name: the unfixed vulnerability is counted, not failed
+        env:
+          UNFIXED: ${{ steps.unfixed.outputs.unfixed }}
+        run: '[[ $UNFIXED == 1 ]] || { echo "::error::unfixed=$UNFIXED, expected 1"; exit 1; }'
       - uses: ./auth/registry
         with:
           registry: localhost:5000
@@ -520,12 +541,23 @@ jobs:
           image: ${{ env.REPO }}
           version: 2.0.1
           from: tree-0000000000000000000000000000000000000000
+      - name: push an image with fixable vulnerabilities
+        run: docker buildx build --push -q -t "localhost:5000/ci-steps/vulnerable:bad" .ci-steps-fixtures/vuln-fixable
+      - id: promote-vulnerable
+        continue-on-error: true
+        uses: ./release/docker-promote
+        with:
+          image: localhost:5000/ci-steps/vulnerable
+          version: 9.9.9
+          from: bad
+          verify: 'false'
       - name: promotion re-tags the tested digest, never a missing one
         env:
           PRE: ${{ steps.pre.outputs.digest }}
           PROMOTED: ${{ steps.promote.outputs.digest }}
           MISSING: ${{ steps.promote-missing.outcome }}
           UNSIGNED: ${{ steps.promote-unsigned.outcome }}
+          VULNERABLE: ${{ steps.promote-vulnerable.outcome }}
         run: |
           [[ $PROMOTED == "$PRE" ]] || { echo "promoted $PROMOTED, expected the rc digest $PRE"; exit 1; }
           for t in 2.0.0 2.0 2 latest; do
@@ -535,6 +567,8 @@ jobs:
           done
           [[ $MISSING == failure ]] || { echo "promoting a tree that was never built must fail"; exit 1; }
           [[ $UNSIGNED == failure ]] || { echo "promoting an unsigned image with verify must fail"; exit 1; }
+          [[ $VULNERABLE == failure ]] || { echo "promoting an image with fixable HIGH/CRITICAL CVEs must fail"; exit 1; }
+          ! curl -fsS -o /dev/null http://localhost:5000/v2/ci-steps/vulnerable/manifests/9.9.9 || { echo "the vulnerable image got tagged 9.9.9"; exit 1; }
       - name: the pushed image carries an SPDX SBOM, and promotion keeps it
         run: |
           for t in 1.2.3 2.0.0; do
@@ -1645,6 +1679,15 @@ jobs:
           for t in $TAGS; do [[ $t == *=v[0-9]* ]] || { echo "::error::${t%%=*}: release job did not run"; exit 1; }; done
 
   # Release (push, sign) is covered by the docker job against a local registry; here only the stage jobs run.
+  golden-rescan:
+    if: github.actor == 'nektos/act'
+    uses: ./.github/workflows/rescan.yml
+    permissions: {contents: read, packages: read, id-token: write, security-events: write}
+    with:
+      image: docker.io/library/busybox
+      tag: 1.37-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d
+      codeql: false
+
   golden-docker:
     if: github.actor == 'nektos/act'
     uses: ./.github/workflows/docker.yml

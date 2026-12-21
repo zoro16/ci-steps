@@ -124,3 +124,28 @@ version_tags() {
 # tree_tag: tag naming the source tree of HEAD. A merge, squash or fast-forward of main into a release branch keeps
 # the tree, so release/docker-promote finds the image CD built for exactly this content.
 tree_tag() { echo "tree-$(git rev-parse 'HEAD^{tree}')"; }
+
+# Report the vulnerabilities in a Trivy JSON report (run without --ignore-unfixed) that have no fixed version: the
+# gate's ignore-unfixed keeps them from failing the build, so list them per package as a warning, in the log and in
+# the step summary. A package whose CVEs stay here (will_not_fix, end_of_life) is one to replace. Prints the count
+# to "unfixed=" in GITHUB_OUTPUT. Args: report, what was scanned, the severities scanned.
+trivy_unfixed() {
+  local report=$1 what=$2 sev=$3 n rows
+  n=$(jq '[.Results[]?.Vulnerabilities[]? | select((.FixedVersion // "") == "")] | length' "$report" 2>/dev/null) || {
+    echo "::warning::could not read the unfixed-vulnerability report for $what"; return 0; }
+  echo "unfixed=$n" >>"$GITHUB_OUTPUT"
+  if [[ $n == 0 ]]; then echo "no $sev vulnerabilities without a fix in $what"; return 0; fi
+  rows=$(jq -r '[.Results[]?.Vulnerabilities[]? | select((.FixedVersion // "") == "")]
+    | group_by(.PkgName) | map({pkg: .[0].PkgName, ver: .[0].InstalledVersion, n: length,
+        crit: (map(select(.Severity == "CRITICAL")) | length),
+        status: (map(.Status // "unknown") | unique | join(", ")), ids: (map(.VulnerabilityID) | unique)})
+    | sort_by(-.crit, -.n)[]
+    | "| \(.pkg) | \(.ver) | \(.n)\(if .crit > 0 then " (\(.crit) critical)" else "" end) | \(.status) | \(.ids[:3] | join(", "))\(if (.ids | length) > 3 then ", …" else "" end) |"' "$report")
+  echo "::warning title=Unfixed vulnerabilities::$n $sev vulnerabilities in $what have no fixed version, so they don't fail the build (ignore-unfixed): $(cut -d'|' -f2 <<<"$rows" | sed 's/ //g' | head -10 | paste -sd, - | sed "s/,/, /g")$( (( $(wc -l <<<"$rows") > 10 )) && echo ", …"). See the step summary; a package that never gets a fix is one to replace."
+  local table
+  table=$(printf '| Package | Installed | Unfixed | Status | Vulnerabilities |\n|---|---|---|---|---|\n%s\n' "$rows")
+  echo "Unfixed $sev vulnerabilities in $what (not failing the build):"; echo "$table"
+  { echo "### Unfixed vulnerabilities in \`$what\`"; echo
+    echo "$n at $sev with no fixed version. They don't fail the build (\`ignore-unfixed\`). Status \`will_not_fix\` or \`end_of_life\` means none is coming: replace the package or its base image."
+    echo; echo "$table"; } >>"$GITHUB_STEP_SUMMARY"
+}

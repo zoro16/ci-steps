@@ -40,6 +40,20 @@ inputs:
       workflows or zoro16/ci-steps' docker.yml (what cd.yml signs with).
     required: false
     default: ''
+  scan:
+    description: >-
+      Scan the image for vulnerabilities again before tagging it (CVEs published since CD built it); fixable ones at
+      fail-on severity stop the release, unfixed ones are listed. Uses docker and the registry login.
+    required: false
+    default: 'true'
+  fail-on:
+    description: Trivy severities that stop the release.
+    required: false
+    default: CRITICAL,HIGH
+  trivyignore:
+    description: Trivy ignore file for the scan (CVE IDs), used if it exists.
+    required: false
+    default: .trivyignore
 outputs:
   digest:
     description: Digest of the promoted image (sha256:…), unchanged by the promotion.
@@ -64,6 +78,9 @@ runs:
         SIGNED_REF: ${{ inputs.signed-ref }}
         IDENTITY: ${{ inputs.certificate-identity-regexp }}
         REPOSITORY: ${{ github.repository }}
+        SCAN: ${{ inputs.scan }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        TRIVYIGNORE: ${{ inputs.trivyignore }}
       run: |
         source "$GITHUB_ACTION_PATH/../../lib/common.sh"
         [[ -n $FROM ]] || FROM=$(tree_tag) || die "no checkout to read the source tree from: check out first or set from"
@@ -89,6 +106,11 @@ runs:
           echo "signature ok: $REPOSITORY on $SIGNED_REF${bind:+, tree $tree}"
         else
           echo "::warning::verify is false: promoting $IMAGE@$src without checking who built it"
+        fi
+        # The CVE databases moved on since CD scanned this image: check the exact digest again before it is released.
+        if [[ $SCAN == true ]]; then
+          IMAGE="$IMAGE@$src" SEVERITY=$FAIL_ON IGNORE_UNFIXED=true LICENSES=false "$GITHUB_ACTION_PATH/../../vuln-scan/docker/scan.sh" \
+            || die "$IMAGE@$src ($FROM) has fixable vulnerabilities at $FAIL_ON (see the scan above): fix them on main, or list accepted ones in $TRIVYIGNORE"
         fi
         args=(); for t in "${tags[@]}"; do args+=(-t "$t"); done
         docker buildx imagetools create "${args[@]}" "$IMAGE@$src"
