@@ -109,7 +109,7 @@ runs:
         fi
         # The CVE databases moved on since CD scanned this image: check the exact digest again before it is released.
         if [[ $SCAN == true ]]; then
-          IMAGE="$IMAGE@$src" SEVERITY=$FAIL_ON IGNORE_UNFIXED=true LICENSES=false "$GITHUB_ACTION_PATH/../../vuln-scan/docker/scan.sh" \
+          IMAGE="$IMAGE@$src" SOURCE=registry SEVERITY=$FAIL_ON IGNORE_UNFIXED=true LICENSES=false "$GITHUB_ACTION_PATH/../../vuln-scan/docker/scan.sh" \
             || die "$IMAGE@$src ($FROM) has fixable vulnerabilities at $FAIL_ON (see the scan above): fix them on main, or list accepted ones in $TRIVYIGNORE"
         fi
         args=(); for t in "${tags[@]}"; do args+=(-t "$t"); done

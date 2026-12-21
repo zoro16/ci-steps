@@ -17,7 +17,9 @@ fi
 
 # Targets: the local image (build/docker output), or each platform of the registry image by its own digest, pulled
 # with the daemon's login (auth/registry). Trivy then reads them from the daemon.
-if docker image inspect "$IMAGE" >/dev/null 2>&1; then
+# SOURCE=registry never trusts the daemon: it may hold one platform, or an older image under the tag (self-hosted).
+[[ ${SOURCE:-auto} =~ ^(auto|registry)$ ]] || die "source must be auto or registry, got '$SOURCE'"
+if [[ ${SOURCE:-auto} == auto ]] && docker image inspect "$IMAGE" >/dev/null 2>&1; then
   targets=("$IMAGE")
 else
   repo=${IMAGE%@*}

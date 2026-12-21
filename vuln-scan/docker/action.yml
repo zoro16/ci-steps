@@ -12,6 +12,12 @@ inputs:
     description: Vulnerabilities with no fixed version don't fail the step; they are still listed (warning, step summary, unfixed output).
     required: false
     default: 'true'
+  source:
+    description: >-
+      auto = the local image if the daemon has it (build/docker output), else the registry. registry = always the
+      registry, every platform of its index (for released images: a local copy may be one platform or out of date).
+    required: false
+    default: auto
   licenses:
     description: >-
       Also fail on licences at fail-on severity (Trivy: forbidden = CRITICAL, restricted e.g. GPL = HIGH), for application
@@ -43,6 +49,7 @@ runs:
         SEVERITY: ${{ inputs.fail-on }}
         IGNORE_UNFIXED: ${{ inputs.ignore-unfixed }}
         LICENSES: ${{ inputs.licenses }}
+        SOURCE: ${{ inputs.source }}
         TRIVYIGNORE: ${{ inputs.trivyignore }}
       run: '"$GITHUB_ACTION_PATH/scan.sh"'
     - if: always() && inputs.upload-sarif == 'true' && steps.scan.outputs.sarif != ''

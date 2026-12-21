@@ -114,6 +114,7 @@ jobs:
           image: ${{ steps.ref.outputs.image }}
           fail-on: ${{ inputs.fail-on }}
           licenses: 'false' # licences don't change after release; CI checked them
+          source: registry # every platform, never a copy the runner's daemon may hold
           upload-sarif: ${{ inputs.codeql }}
       - if: always()
         uses: zoro16/ci-steps/auth/cleanup@v1

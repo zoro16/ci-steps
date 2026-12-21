@@ -549,6 +549,8 @@ jobs:
       - name: push an image with fixable vulnerabilities on arm64 only
         run: |
           docker buildx build --push -q --platform linux/amd64,linux/arm64 -t localhost:5000/ci-steps/vulnerable:bad .ci-steps-fixtures/vuln-fixable
+          # The daemon now holds the clean amd64 image under the index digest: the rescan must not settle for it.
+          docker pull -q localhost:5000/ci-steps/vulnerable:bad >/dev/null
       - id: promote-vulnerable
         continue-on-error: true
         uses: ./release/docker-promote
