@@ -29,6 +29,7 @@ run -v "$cache:/cache" "$TRIVY_IMAGE" "${trivy_args[@]}" --format table --show-s
 if [[ $IGNORE_UNFIXED == true && ,$SCANNERS, == *,vuln,* ]]; then
   run -v "$cache:/cache" "$TRIVY_IMAGE" "${base[@]}" --scanners vuln --format json --quiet >"$out/trivy-all.json" || true
   trivy_unfixed "$out/trivy-all.json" "${SCAN_PATH:-.}" "$SEVERITY"
+  echo "unfixed=$UNFIXED" >>"$GITHUB_OUTPUT"
 fi
 echo "::endgroup::"
 

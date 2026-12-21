@@ -463,16 +463,21 @@ jobs:
         env:
           OUTCOME: ${{ steps.image-license.outcome }}
         run: '[[ $OUTCOME == failure ]]'
-      # Two npm packages in scratch images: lodash 4.17.4 has fixable CRITICAL/HIGH CVEs (a promotion below must refuse
-      # it); request 2.88.2 has a MEDIUM one that will never be fixed (deprecated): reported, but not failing the scan.
+      # npm packages in scratch images. request 2.88.2 has a MEDIUM CVE that will never be fixed (deprecated): reported,
+      # but not failing the scan. vuln-fixable is two platforms and only arm64 is vulnerable (lodash 4.17.4, fixable
+      # CRITICAL/HIGH; amd64 has left-pad 1.3.0): a promotion below must refuse it, which a scan of the runner's
+      # platform alone would not.
       - name: make images with a fixable and an unfixed vulnerability
         run: |
-          for p in lodash:4.17.4:fixable request:2.88.2:unfixed; do
-            IFS=: read -r name ver kind <<<"$p" && d=.ci-steps-fixtures/vuln-$kind && mkdir -p "$d"
-            echo "{\"name\":\"$name\",\"version\":\"$ver\"}" >"$d/package.json"
-            printf 'FROM scratch\nCOPY package.json /app/node_modules/%s/package.json\n' "$name" >"$d/Dockerfile"
-          done
-          docker buildx build --load -q -t ci-steps/vuln-unfixed:test .ci-steps-fixtures/vuln-unfixed
+          d=.ci-steps-fixtures/vuln-unfixed && mkdir -p "$d"
+          echo '{"name":"request","version":"2.88.2"}' >"$d/package.json"
+          printf 'FROM scratch\nCOPY package.json /app/node_modules/request/package.json\n' >"$d/Dockerfile"
+          docker buildx build --load -q -t ci-steps/vuln-unfixed:test "$d"
+          d=.ci-steps-fixtures/vuln-fixable && mkdir -p "$d"
+          echo '{"name":"left-pad","version":"1.3.0"}' >"$d/package-amd64.json"
+          echo '{"name":"lodash","version":"4.17.4"}' >"$d/package-arm64.json"
+          # shellcheck disable=SC2016 # ${TARGETARCH} is for the Dockerfile, written literally
+          printf 'FROM scratch\nARG TARGETARCH\nCOPY package-${TARGETARCH}.json /app/node_modules/dep/package.json\n' >"$d/Dockerfile"
       - id: unfixed
         uses: ./vuln-scan/docker
         with:
@@ -541,8 +546,9 @@ jobs:
           image: ${{ env.REPO }}
           version: 2.0.1
           from: tree-0000000000000000000000000000000000000000
-      - name: push an image with fixable vulnerabilities
-        run: docker buildx build --push -q -t "localhost:5000/ci-steps/vulnerable:bad" .ci-steps-fixtures/vuln-fixable
+      - name: push an image with fixable vulnerabilities on arm64 only
+        run: |
+          docker buildx build --push -q --platform linux/amd64,linux/arm64 -t localhost:5000/ci-steps/vulnerable:bad .ci-steps-fixtures/vuln-fixable
       - id: promote-vulnerable
         continue-on-error: true
         uses: ./release/docker-promote
@@ -1310,6 +1316,12 @@ jobs:
           [[ $BAD_OUTCOME == failure ]] || { echo "::error::a missing image must fail the wait"; exit 1; }
           [[ $AUTH_OUTCOME == failure ]] || { echo "::error::a bad token must fail the wait"; exit 1; }
           [[ $GOOD_REV == "$GOOD_COMMIT" ]] || { echo "::error::revision output $GOOD_REV, expected $GOOD_COMMIT"; exit 1; }
+      # k3s has died during setup on GitHub runners (exited, or the step SIGKILLed before setup.sh could report).
+      - name: k3s logs and kernel messages, on failure
+        if: failure()
+        run: |
+          docker logs --tail 80 ci-steps-argocd 2>&1 || true
+          sudo dmesg 2>/dev/null | tail -40 || true
       - if: always()
         run: docker rm -f ci-steps-argocd ci-steps-argocd-git >/dev/null 2>&1 || true
 

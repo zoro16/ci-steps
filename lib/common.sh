@@ -127,13 +127,14 @@ tree_tag() { echo "tree-$(git rev-parse 'HEAD^{tree}')"; }
 
 # Report the vulnerabilities in a Trivy JSON report (run without --ignore-unfixed) that have no fixed version: the
 # gate's ignore-unfixed keeps them from failing the build, so list them per package as a warning, in the log and in
-# the step summary. A package whose CVEs stay here (will_not_fix, end_of_life) is one to replace. Prints the count
-# to "unfixed=" in GITHUB_OUTPUT. Args: report, what was scanned, the severities scanned.
+# the step summary. A package whose CVEs stay here (will_not_fix, end_of_life) is one to replace. Adds the count to
+# UNFIXED. Args: report, what was scanned, the severities scanned.
+UNFIXED=0
 trivy_unfixed() {
   local report=$1 what=$2 sev=$3 n rows
   n=$(jq '[.Results[]?.Vulnerabilities[]? | select((.FixedVersion // "") == "")] | length' "$report" 2>/dev/null) || {
     echo "::warning::could not read the unfixed-vulnerability report for $what"; return 0; }
-  echo "unfixed=$n" >>"$GITHUB_OUTPUT"
+  UNFIXED=$((UNFIXED + n))
   if [[ $n == 0 ]]; then echo "no $sev vulnerabilities without a fix in $what"; return 0; fi
   rows=$(jq -r '[.Results[]?.Vulnerabilities[]? | select((.FixedVersion // "") == "")]
     | group_by(.PkgName) | map({pkg: .[0].PkgName, ver: .[0].InstalledVersion, n: length,
