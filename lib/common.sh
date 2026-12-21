@@ -5,10 +5,13 @@ set -euo pipefail
 
 die() { echo "::error::$*" >&2; exit 1; }
 # Run "$@" in place of this script; with TEST_LOG set, also copy its output there and mark the start in TEST_LOG.start
-# (for lib/test-summary.sh). Under
-# errexit + pipefail a failing command still exits with its own status.
+# (for lib/test-summary.sh). Fails closed: the command's own status, and an error if the log can't be written.
 run_logged() {
-  if [[ -n ${TEST_LOG:-} ]]; then touch "$TEST_LOG.start" && "$@" 2>&1 | tee "$TEST_LOG"; exit 0; fi
+  if [[ -n ${TEST_LOG:-} ]]; then
+    touch "$TEST_LOG.start" || die "can't write $TEST_LOG.start"
+    "$@" 2>&1 | tee "$TEST_LOG"
+    exit  # with the pipeline's status (errexit already exits on a failure; this never turns one into success)
+  fi
   exec "$@"
 }
 
