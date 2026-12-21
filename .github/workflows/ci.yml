@@ -29,6 +29,12 @@ on:
         description: Run CodeQL and upload SARIF to code scanning (needs security-events write; off for private repos without GitHub Advanced Security).
         type: boolean
         default: true
+      vuln-scanners:
+        description: >-
+          Trivy scanners for the language's and the image's source scans (vuln, misconfig, license); license also
+          checks the image's application dependencies. Allow a licence by listing its name in .trivyignore.
+        type: string
+        default: vuln,misconfig,license
       docker:
         description: Also lint, build, test and scan the image from the Dockerfile.
         type: boolean
@@ -93,6 +99,7 @@ jobs:
       working-directory: ${{ inputs.working-directory }}
       skip: ${{ inputs.skip }}
       codeql: ${{ inputs.codeql }}
+      vuln-scanners: ${{ inputs.vuln-scanners }}
 
   go:
     needs: check
@@ -103,6 +110,7 @@ jobs:
       working-directory: ${{ inputs.working-directory }}
       skip: ${{ inputs.skip }}
       codeql: ${{ inputs.codeql }}
+      vuln-scanners: ${{ inputs.vuln-scanners }}
 
   rust:
     needs: check
@@ -113,6 +121,7 @@ jobs:
       working-directory: ${{ inputs.working-directory }}
       skip: ${{ inputs.skip }}
       codeql: ${{ inputs.codeql }}
+      vuln-scanners: ${{ inputs.vuln-scanners }}
 
   ruby:
     needs: check
@@ -123,6 +132,7 @@ jobs:
       working-directory: ${{ inputs.working-directory }}
       skip: ${{ inputs.skip }}
       codeql: ${{ inputs.codeql }}
+      vuln-scanners: ${{ inputs.vuln-scanners }}
 
   dotnet:
     needs: check
@@ -133,6 +143,7 @@ jobs:
       working-directory: ${{ inputs.working-directory }}
       skip: ${{ inputs.skip }}
       codeql: ${{ inputs.codeql }}
+      vuln-scanners: ${{ inputs.vuln-scanners }}
 
   terraform:
     needs: check
@@ -143,6 +154,7 @@ jobs:
       working-directory: ${{ inputs.working-directory }}
       skip: ${{ inputs.skip || 'integration-test' }}  # terraform.yml's default: integration tests usually need cloud credentials
       codeql: ${{ inputs.codeql }}
+      vuln-scanners: ${{ inputs.vuln-scanners }}
 
   # After the language's stages (chained), so a broken build doesn't also spend an image build.
   image:
@@ -158,6 +170,7 @@ jobs:
       compose-file: ${{ inputs.compose-file }}
       integration-command: ${{ inputs.integration-command }}
       codeql: ${{ inputs.codeql }}
+      vuln-scanners: ${{ inputs.vuln-scanners }}
       skip: ${{ inputs.skip }}
       build-args: ${{ inputs.build-args }}
       build-secrets: ${{ inputs.build-secrets }}

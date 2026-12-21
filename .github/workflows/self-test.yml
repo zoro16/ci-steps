@@ -113,6 +113,26 @@ jobs:
           mkdir -p .ci-steps-fixtures/vuln .ci-steps-fixtures/leak
           echo 'django==2.0.0' >.ci-steps-fixtures/vuln/requirements.txt
           echo "aws_access_key_id = AKIA$(tr -dc 'A-Z2-7' </dev/urandom | head -c 16)" >.ci-steps-fixtures/leak/config.ini
+          # npm lockfiles record each package's licence; GPL is "restricted" (HIGH) in Trivy's classification.
+          for d in license license-allowed; do
+            mkdir -p ".ci-steps-fixtures/$d"
+            echo '{"name":"lic","version":"1.0.0","lockfileVersion":3,"requires":true,"packages":{"":{"name":"lic","version":"1.0.0","dependencies":{"gpl-dep":"1.0.0"}},"node_modules/gpl-dep":{"version":"1.0.0","license":"GPL-3.0-only"}}}' \
+              >".ci-steps-fixtures/$d/package-lock.json"
+          done
+          echo GPL-3.0-only >.ci-steps-fixtures/license-allowed/.trivyignore
+      - id: license
+        continue-on-error: true
+        uses: ./vuln-scan/common
+        with:
+          working-directory: .ci-steps-fixtures/license
+          history: 'false'
+          upload-sarif: 'false'
+      - name: a licence listed in .trivyignore is allowed
+        uses: ./vuln-scan/common
+        with:
+          working-directory: .ci-steps-fixtures/license-allowed
+          history: 'false'
+          upload-sarif: 'false'
       - id: vuln
         continue-on-error: true
         uses: ./vuln-scan/common
@@ -144,13 +164,15 @@ jobs:
           working-directory: .ci-steps-fixtures/history/app
           scanners: vuln
           upload-sarif: 'false'
-      - name: all three gates must have failed
+      - name: all four gates must have failed
         env:
           VULN: ${{ steps.vuln.outcome }}
           LEAK: ${{ steps.leak.outcome }}
           SUBHISTORY: ${{ steps.subhistory.outcome }}
+          LICENSE: ${{ steps.license.outcome }}
         run: |
-          [[ $VULN == failure && $LEAK == failure && $SUBHISTORY == failure ]] || { echo "vuln=$VULN leak=$LEAK subhistory=$SUBHISTORY"; exit 1; }
+          [[ $VULN == failure && $LEAK == failure && $SUBHISTORY == failure && $LICENSE == failure ]] \
+            || { echo "vuln=$VULN leak=$LEAK subhistory=$SUBHISTORY license=$LICENSE"; exit 1; }
 
   release-github:
     runs-on: ubuntu-latest
@@ -415,6 +437,30 @@ jobs:
         with:
           image: ${{ steps.build.outputs.image }}
           upload-sarif: 'false'
+      # Licences of the image's application dependencies: a GPL npm package fails, unless .trivyignore allows it.
+      - name: make an image with a GPL dependency
+        run: |
+          d=.ci-steps-fixtures/license-image && mkdir -p "$d"
+          echo '{"name":"gpl-dep","version":"1.0.0","license":"GPL-3.0-only"}' >"$d/package.json"
+          printf 'FROM scratch\nCOPY package.json /app/node_modules/gpl-dep/package.json\n' >"$d/Dockerfile"
+          echo GPL-3.0-only >"$d/.trivyignore"
+          docker buildx build --load -q -t ci-steps/license-fixture:test "$d"
+      - id: image-license
+        continue-on-error: true
+        uses: ./vuln-scan/docker
+        with:
+          image: ci-steps/license-fixture:test
+          upload-sarif: 'false'
+      - name: a licence listed in .trivyignore is allowed
+        uses: ./vuln-scan/docker
+        with:
+          image: ci-steps/license-fixture:test
+          trivyignore: .ci-steps-fixtures/license-image/.trivyignore
+          upload-sarif: 'false'
+      - name: the GPL dependency must have failed the image scan
+        env:
+          OUTCOME: ${{ steps.image-license.outcome }}
+        run: '[[ $OUTCOME == failure ]]'
       - uses: ./auth/registry
         with:
           registry: localhost:5000
@@ -487,6 +533,12 @@ jobs:
           done
           [[ $MISSING == failure ]] || { echo "promoting a tree that was never built must fail"; exit 1; }
           [[ $UNSIGNED == failure ]] || { echo "promoting an unsigned image with verify must fail"; exit 1; }
+      - name: the pushed image carries an SPDX SBOM, and promotion keeps it
+        run: |
+          for t in 1.2.3 2.0.0; do
+            docker buildx imagetools inspect "$REPO:$t" --format '{{json .SBOM}}' | jq -e '.. | .SPDX? // empty | .spdxVersion' \
+              || { echo "::error::$REPO:$t has no SPDX SBOM"; exit 1; }
+          done
       - uses: ./auth/cleanup
         if: always()
       # Registries with immutable tags: no 1.2 / 1 / latest, which would move. sha-* and tree-* stay for promotion;

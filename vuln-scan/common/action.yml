@@ -10,9 +10,9 @@ inputs:
     required: false
     default: CRITICAL,HIGH
   scanners:
-    description: Trivy scanners (vuln, misconfig, license). Secrets are gitleaks' job.
+    description: Trivy scanners (vuln, misconfig, license). Licences come from lockfiles that record them (npm) or installed packages; allow one by listing its name in .trivyignore. Secrets are gitleaks' job.
     required: false
-    default: vuln,misconfig
+    default: vuln,misconfig,license
   ignore-unfixed:
     description: Ignore vulnerabilities with no fixed version.
     required: false

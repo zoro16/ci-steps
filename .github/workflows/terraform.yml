@@ -23,6 +23,12 @@ on:
         description: Upload the Trivy SARIF to code scanning (the caller must grant security-events write).
         type: boolean
         default: true
+      vuln-scanners:
+        description: >-
+          Trivy scanners for the source scan (vuln, misconfig, license). Allow a licence by listing its name
+          (e.g. LGPL-2.1-only) in .trivyignore.
+        type: string
+        default: vuln,misconfig,license
       release:
         description: Create the tag and GitHub release; typically github.ref == 'refs/heads/main'.
         type: boolean
@@ -156,6 +162,7 @@ jobs:
         with:
           working-directory: ${{ inputs.working-directory }}
           upload-sarif: ${{ inputs.codeql }}
+          scanners: ${{ inputs.vuln-scanners }}
 
   release:
     needs: [version, vuln-scan]

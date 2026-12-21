@@ -22,6 +22,12 @@ on:
         description: Run CodeQL and upload SARIF to code scanning (the caller must grant security-events write).
         type: boolean
         default: true
+      vuln-scanners:
+        description: >-
+          Trivy scanners for the source scan (vuln, misconfig, license). Allow a licence by listing its name
+          (e.g. LGPL-2.1-only) in .trivyignore.
+        type: string
+        default: vuln,misconfig,license
       goreleaser:
         description: Release binaries with GoReleaser (.goreleaser.yaml) instead of a plain tag and GitHub release.
         type: boolean
@@ -185,6 +191,7 @@ jobs:
         with:
           working-directory: ${{ inputs.working-directory }}
           upload-sarif: ${{ inputs.codeql }}
+          scanners: ${{ inputs.vuln-scanners }}
 
   release:
     needs: [version, vuln-scan]

@@ -47,6 +47,12 @@ on:
         description: Upload Trivy SARIF to code scanning (the caller must grant security-events write).
         type: boolean
         default: true
+      vuln-scanners:
+        description: >-
+          Trivy scanners for the source scan (vuln, misconfig, license). With license, the image's application
+          dependencies are checked too. Allow a licence by listing its name (e.g. LGPL-2.1-only) in .trivyignore.
+        type: string
+        default: vuln,misconfig,license
       aws-role:
         description: IAM role to assume with OIDC before logging in, for an ECR image. Empty = no AWS login.
         type: string
@@ -304,10 +310,13 @@ jobs:
         with:
           image: ${{ needs.build.outputs.image }}
           upload-sarif: ${{ inputs.codeql }}
+          licenses: ${{ contains(inputs.vuln-scanners, 'license') }}
+          trivyignore: ${{ inputs.context }}/.trivyignore
       - uses: zoro16/ci-steps/vuln-scan/common@v1
         with:
           working-directory: ${{ inputs.context }}
           upload-sarif: ${{ inputs.codeql }}
+          scanners: ${{ inputs.vuln-scanners }}
 
   release:
     needs: [version, vuln-scan]

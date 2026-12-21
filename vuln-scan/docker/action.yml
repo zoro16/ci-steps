@@ -1,5 +1,5 @@
 name: ci-steps/vuln-scan/docker
-description: Scan an image's OS packages and libraries with Trivy; SARIF to code scanning.
+description: Scan an image's OS packages and libraries with Trivy (SARIF to code scanning) and its libraries' licences.
 inputs:
   image:
     description: Image to scan, e.g. build/docker's image output.
@@ -12,6 +12,16 @@ inputs:
     description: Ignore vulnerabilities with no fixed version.
     required: false
     default: 'true'
+  licenses:
+    description: >-
+      Also fail on licences at fail-on severity (Trivy: forbidden = CRITICAL, restricted e.g. GPL = HIGH), for application
+      dependencies only; OS packages (GPL coreutils and the like) would flag every distro image. Log only, not SARIF.
+    required: false
+    default: 'true'
+  trivyignore:
+    description: Trivy ignore file (CVE IDs, licence names such as LGPL-2.1-only), used if it exists.
+    required: false
+    default: .trivyignore
   upload-sarif:
     description: Upload results to GitHub code scanning (needs security-events write).
     required: false
@@ -29,6 +39,8 @@ runs:
         IMAGE: ${{ inputs.image }}
         SEVERITY: ${{ inputs.fail-on }}
         IGNORE_UNFIXED: ${{ inputs.ignore-unfixed }}
+        LICENSES: ${{ inputs.licenses }}
+        TRIVYIGNORE: ${{ inputs.trivyignore }}
       run: '"$GITHUB_ACTION_PATH/scan.sh"'
     - if: always() && inputs.upload-sarif == 'true' && steps.scan.outputs.sarif != ''
       uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
