@@ -1249,10 +1249,10 @@ jobs:
       - if: always()
         run: docker rm -f ci-steps-ldap ci-steps-kdc ci-steps-keycloak >/dev/null 2>&1 || true
 
-  # Golden-path reusable workflows, end to end (release jobs as dry runs). They call this repo's actions as
+  # Standard pipelines (reusable workflows), end to end (release jobs as dry runs). They call this repo's actions as
   # zoro16/ci-steps/<path>@v1, which test/act.sh maps to this checkout. On GitHub that runs the published v1, not
   # the commit under test, and fails until a v1 tag exists: so they run under act only for now.
-  golden-node:
+  standard-node:
     if: github.actor == 'nektos/act'
     uses: ./.github/workflows/node.yml
     permissions: {contents: write, id-token: write, actions: read, security-events: write}
@@ -1262,7 +1262,7 @@ jobs:
       release: true
       dry-run: true
 
-  golden-go:
+  standard-go:
     if: github.actor == 'nektos/act'
     uses: ./.github/workflows/go.yml
     permissions: {contents: write, id-token: write, actions: read, security-events: write}
@@ -1272,7 +1272,7 @@ jobs:
       release: true
       dry-run: true
 
-  golden-rust:
+  standard-rust:
     if: github.actor == 'nektos/act'
     uses: ./.github/workflows/rust.yml
     permissions: {contents: write, id-token: write, actions: read, security-events: write}
@@ -1282,18 +1282,18 @@ jobs:
       release: true
       dry-run: true
 
-  golden-ruby:
+  standard-ruby:
     if: github.actor == 'nektos/act'
     uses: ./.github/workflows/ruby.yml
     permissions: {contents: write, id-token: write, actions: read, security-events: write}
     with:
       working-directory: test/fixtures/ruby
       codeql: false
-      skip: lint, integration-test  # skipped stages must not stop the chain (golden-chain checks release ran)
+      skip: lint, integration-test  # skipped stages must not stop the chain (standard-chain checks release ran)
       release: true
       dry-run: true
 
-  golden-dotnet:
+  standard-dotnet:
     if: github.actor == 'nektos/act'
     uses: ./.github/workflows/dotnet.yml
     permissions: {contents: write, id-token: write, actions: read, security-events: write}
@@ -1303,7 +1303,7 @@ jobs:
       release: true
       dry-run: true
 
-  golden-terraform:
+  standard-terraform:
     if: github.actor == 'nektos/act'
     uses: ./.github/workflows/terraform.yml
     permissions: {contents: write, actions: read, security-events: write}
@@ -1314,7 +1314,7 @@ jobs:
       release: true
       dry-run: true
 
-  golden-mobile:
+  standard-mobile:
     if: github.actor == 'nektos/act'
     uses: ./.github/workflows/mobile.yml
     permissions: {contents: read, actions: read, security-events: write}
@@ -1883,7 +1883,7 @@ jobs:
         run: '[[ $NOKEY == success && $NOPR == failure ]] || { echo "::error::no key: $NOKEY, not a pull request: $NOPR"; exit 1; }'
 
   # deploy.yml end to end (no apply: the kubernetes job covers deploy/kubernetes against k3s).
-  golden-deploy:
+  standard-deploy:
     if: github.actor == 'nektos/act'
     needs: deploy-manifests
     uses: ./.github/workflows/deploy.yml
@@ -1898,13 +1898,13 @@ jobs:
       manifests-url: .ci-steps-fixtures/manifests.git  # relative to the workspace (github.workspace is empty here)
       overlay: apps/api/overlays/dev
 
-  golden-deploy-check:
+  standard-deploy-check:
     if: github.actor == 'nektos/act'
-    needs: golden-deploy
+    needs: standard-deploy
     runs-on: ubuntu-latest
     steps:
       - env:
-          COMMIT: ${{ needs.golden-deploy.outputs.commit }}
+          COMMIT: ${{ needs.standard-deploy.outputs.commit }}
           M: ${{ github.workspace }}/.ci-steps-fixtures/manifests.git
         run: |
           got=$(git --git-dir="$M" show main:apps/api/overlays/dev/kustomization.yaml | yq -r '.images[0] | .newTag + " " + .digest')
@@ -1913,22 +1913,22 @@ jobs:
           git --git-dir="$M" log -1 --format=%s main | grep -qx 'deploy 1.3.0_build.5 to dev'
 
   # Every chain must reach its release job: a skipped stage (codeql: false here) must not skip the rest.
-  golden-chain:
+  standard-chain:
     if: github.actor == 'nektos/act'
-    needs: [golden-node, golden-go, golden-rust, golden-ruby, golden-dotnet, golden-terraform]
+    needs: [standard-node, standard-go, standard-rust, standard-ruby, standard-dotnet, standard-terraform]
     runs-on: ubuntu-latest
     steps:
       - env:
           TAGS: >-
-            node=${{ needs.golden-node.outputs.tag }} go=${{ needs.golden-go.outputs.tag }}
-            rust=${{ needs.golden-rust.outputs.tag }} ruby=${{ needs.golden-ruby.outputs.tag }}
-            dotnet=${{ needs.golden-dotnet.outputs.tag }} terraform=${{ needs.golden-terraform.outputs.tag }}
+            node=${{ needs.standard-node.outputs.tag }} go=${{ needs.standard-go.outputs.tag }}
+            rust=${{ needs.standard-rust.outputs.tag }} ruby=${{ needs.standard-ruby.outputs.tag }}
+            dotnet=${{ needs.standard-dotnet.outputs.tag }} terraform=${{ needs.standard-terraform.outputs.tag }}
         run: |
           echo "$TAGS"
           for t in $TAGS; do [[ $t == *=v[0-9]* ]] || { echo "::error::${t%%=*}: release job did not run"; exit 1; }; done
 
   # Release (push, sign) is covered by the docker job against a local registry; here only the stage jobs run.
-  golden-rescan:
+  standard-rescan:
     if: github.actor == 'nektos/act'
     uses: ./.github/workflows/rescan.yml
     permissions: {contents: read, packages: read, id-token: write, security-events: write}
@@ -1937,7 +1937,7 @@ jobs:
       tag: 1.37-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d
       codeql: false
 
-  golden-docker:
+  standard-docker:
     if: github.actor == 'nektos/act'
     uses: ./.github/workflows/docker.yml
     permissions: {contents: write, packages: write, id-token: write, actions: read, security-events: write}

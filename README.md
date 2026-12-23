@@ -67,7 +67,7 @@ Reusable GitHub Actions **composite actions**, one per CI step (they run on Forg
 | **Terraform modules** | |
 | `setup/terraform` | Terraform from `.terraform-version` (checksum-verified, tool-cached), `init -backend=false`, plugin cache |
 | `lint/terraform` · `unit-test/terraform` · `integration-test/terraform` | `fmt -check` + `validate` · `terraform test` · `terraform test` on `tests/integration` |
-| **Mobile apps** | React Native, Expo, Capacitor (Ionic), Cordova or native: the framework is detected (`framework: auto`). JS/TS steps are the Node actions; the golden path is [`mobile.yml`](#mobile-apps) |
+| **Mobile apps** | React Native, Expo, Capacitor (Ionic), Cordova or native: the framework is detected (`framework: auto`). JS/TS steps are the Node actions; the standard pipeline is [`mobile.yml`](#mobile-apps) |
 | `setup/android` | JDK (Temurin 17) and the Android SDK: the runner's, or the command-line tools (checksum-verified, metrics off); Gradle cache |
 | `lint/android` · `unit-test/android` | Android Lint with a SARIF report · JVM unit tests (`test<Variant>UnitTest`) with counts in the summary |
 | `integration-test/android` | Boot a headless emulator (KVM on Linux) and run end-to-end tests against it (Detox, Maestro, `connectedAndroidTest`); always stopped. *Not run yet* |
@@ -170,7 +170,7 @@ Use the server's `ldap` auth method (`method: ldap`, `username`, `password`). Or
         with: { image: 'ghcr.io/${{ github.repository }}', version: '${{ steps.v.outputs.semver }}' }
 ```
 
-## Golden-path workflows
+## Standard pipelines
 
 For the usual order, call one reusable workflow per project instead of listing steps:
 
@@ -238,7 +238,7 @@ Every language has two modes; ready-to-copy callers live in [`examples/`](exampl
 - **Package** (`examples/<language>/`): `ci.yml` on pull requests, `release.yml` on a release tag on `main`, which runs the stages again on the tagged commit and publishes the package (npm, crates.io, RubyGems, NuGet, GoReleaser binaries, or a tag and GitHub release for Go and Terraform modules).
 - **Image** (`examples/image/`): `ci.yml` (the language's stages, then the image's), `cd.yml` (push to ECR, deploy to dev and staging) and `release.yml` (a release tag on `main`: promote to production). Set `language:` to the app's language, or `none` for a repository that is only a Dockerfile.
 
-Releases follow GitHub Flow: everything merges to `main`, and a release is a tag on `main` (see [Releases](#releases-a-tag-on-main)). `ci.yml` runs under act once per language against the fixtures (`test/workflows/golden.yml`).
+Releases follow GitHub Flow: everything merges to `main`, and a release is a tag on `main` (see [Releases](#releases-a-tag-on-main)). `ci.yml` runs under act once per language against the fixtures (`test/workflows/standard.yml`).
 
 ### Monorepos
 
@@ -253,7 +253,7 @@ calculation:
     paths: ['^(?!/?services/api/)']   # commits that change nothing under services/api don't count
 ```
 
-and pass `version-config: services/api/GitVersion.yml` and `tag-prefix: api/v` to the workflow (every golden workflow, `ci.yml`, `cd.yml`, `release.yml` and `promote.yml` take them), with `on: … paths: ['services/api/**']` so each project's pipeline runs only for its changes. A commit that touches only `services/web` leaves the API's version alone (the self-test checks exactly that). GoReleaser reads tags itself and isn't monorepo-aware.
+and pass `version-config: services/api/GitVersion.yml` and `tag-prefix: api/v` to the workflow (every standard pipeline, `ci.yml`, `cd.yml`, `release.yml` and `promote.yml` take them), with `on: … paths: ['services/api/**']` so each project's pipeline runs only for its changes. A commit that touches only `services/web` leaves the API's version alone (the self-test checks exactly that). GoReleaser reads tags itself and isn't monorepo-aware.
 
 ### Build arguments and secrets
 
@@ -407,7 +407,7 @@ Status: the Android actions ran locally on a fixture app (AGP 9 and 8). The stor
 
 Code scanning (CodeQL, and SARIF uploaded by any scanner) is free on public repositories. Private repositories need GitHub Code Security, part of GitHub Advanced Security and paid per active committer. Nothing has to be set for either case:
 - **The check.** Each action that would use code scanning asks the repository's code scanning API once whether it is available.
-- **Where it isn't:** CodeQL and the SARIF upload are skipped with a warning. CodeQL's licence doesn't cover private code without Code Security, so it isn't run at all. The other scanners still run and still fail the build. Their findings appear on the run page as a table and as file and line annotations on the pull request, and the golden paths keep every SARIF file as a `sarif-<language>` artifact (`sarif-docker`, `sarif-mobile`), which you can import into a self-hosted tool such as DefectDojo.
+- **Where it isn't:** CodeQL and the SARIF upload are skipped with a warning. CodeQL's licence doesn't cover private code without Code Security, so it isn't run at all. The other scanners still run and still fail the build. Their findings appear on the run page as a table and as file and line annotations on the pull request, and the standard pipelines keep every SARIF file as a `sarif-<language>` artifact (`sarif-docker`, `sarif-mobile`), which you can import into a self-hosted tool such as DefectDojo.
 - **Public repositories,** and private ones with Code Security, keep uploading.
 
 `codeql: false` skips CodeQL and uploads without the check. On .NET, Ruby and Rust it also saves the runner of the static-analysis job, whose only tool is CodeQL.
@@ -430,7 +430,7 @@ The composite actions run on **Forgejo Actions** (and Gitea's), tested so far ag
   - `cost/terraform` can't post its PR comment (Infracost has no Forgejo support), so the cost appears in the summary only.
   - `metrics/dora` fails: Forgejo records no deployments.
 - **OIDC** (`auth/vault` with `jwt`, the cloud logins) needs `enable-openid-connect: true` on the job (Forgejo 13 or newer) instead of `permissions: id-token: write`.
-- **The golden-path workflows are GitHub-only.** They pass builds between jobs with `actions/upload-artifact` v4, which refuses servers other than GitHub. They also rely on environments, `permissions:` and code scanning, which Forgejo doesn't have. Finally, Forgejo runs a reusable workflow from another instance as one job. [`examples/forgejo/`](examples/forgejo) wires the mobile stages from the actions instead (`ci.yml`, `cd.yml`, `release.yml`), using Forgejo's own artifact actions.
+- **The standard pipelines are GitHub-only.** They pass builds between jobs with `actions/upload-artifact` v4, which refuses servers other than GitHub. They also rely on environments, `permissions:` and code scanning, which Forgejo doesn't have. Finally, Forgejo runs a reusable workflow from another instance as one job. [`examples/forgejo/`](examples/forgejo) wires the mobile stages from the actions instead (`ci.yml`, `cd.yml`, `release.yml`), using Forgejo's own artifact actions.
 
 ## Conventions
 
@@ -450,7 +450,7 @@ The composite actions run on **Forgejo Actions** (and Gitea's), tested so far ag
 - **Two kinds of stage steps.** Steps that run your project's own commands take `command`, which replaces the default (Node also takes `script`, a `package.json` script name). Steps that wrap a tool take that tool's config instead (`configs`, `compose-file`, `ignore`, …).
 - **Secrets never go into outputs.** They are masked env vars, and `auth/cleanup` blanks them.
 - **No `${{ }}` inside `run:`.** Values reach scripts through `env:`, which prevents script injection.
-- **Golden-path workflows call this repo's actions as `zoro16/ci-steps/<path>@v1`.** The conventions check verifies that the path exists, that only declared inputs are passed and that required ones are set.
+- **Standard pipelines call this repo's actions as `zoro16/ci-steps/<path>@v1`.** The conventions check verifies that the path exists, that only declared inputs are passed and that required ones are set.
 - **Everything is pinned.** Third-party actions use full commit SHAs and container images use digests. Downloaded binaries are checksum-verified on every run.
 
 ## Notes
@@ -476,7 +476,7 @@ test/act.sh                # every job; or: test/act.sh go kubernetes
 ACT=/path/to/act test/act.sh   # if act is not on PATH
 ```
 
-The golden-path workflows' `zoro16/ci-steps/...@v1` actions are served from a snapshot of your working tree (tagged `v1` in a throwaway repo under `~/.cache/ci-steps`). Fixture files that a release step rewrites are restored after each job, and files you had already changed are left alone.
+The standard pipelines' `zoro16/ci-steps/...@v1` actions are served from a snapshot of your working tree (tagged `v1` in a throwaway repo under `~/.cache/ci-steps`). Fixture files that a release step rewrites are restored after each job, and files you had already changed are left alone.
 
 Everything is downloaded once and reused: action repos (act offline mode), the Trivy DB, tool binaries and the .NET SDK (in `~/.cache/ci-steps`), Node and GitVersion (act's `act-toolcache` volume), and the npm and buildx caches (act's cache server). Logs go to `~/.cache/ci-steps/logs/`. Under act, OIDC, CodeQL and SARIF upload don't exist; the workflow skips those checks there.
 
@@ -489,8 +489,8 @@ CI (`.github/workflows/self-test.yml`) runs:
 - `release/github` against a stub `gh` and a stub of Forgejo's API (`test/forgejo.sh`, which also covers the jq download);
 - mobile, on a fixture Android app: `setup/android`, `build/android` (versionCode and versionName checked in the AAB and APK), `sign/android` (with a wrong key that must fail), `lint/android` and `unit-test/android` (with a failing test that must fail), and the three store actions against stubs of the Play, AppGallery and App Store Connect APIs (`test/stores.sh`, which also runs the iOS-side scripts on macOS's bash 3.2). Under act, `mobile.yml` end to end;
 - the full stage set for every language on a fixture project. Publishing runs as a dry run, except NuGet (a real push to a folder feed) and Docker (a real push to a throwaway registry, then a digest check on every tag);
-- every golden-path workflow end to end, with the release job as a dry run (Docker: stage jobs only, since its release is covered above). The subdirectory secret-history scan must find a leak that was committed and later deleted;
-- under act only, `test/workflows/golden.yml`: `ci.yml` once per language, as the callers in `examples/` use it. On GitHub, `ci.yml`'s nested `@v1` calls would run the published `v1`, not the commit under test; act serves them from the working tree;
+- every standard pipeline end to end, with the release job as a dry run (Docker: stage jobs only, since its release is covered above). The subdirectory secret-history scan must find a leak that was committed and later deleted;
+- under act only, `test/workflows/standard.yml`: `ci.yml` once per language, as the callers in `examples/` use it. On GitHub, `ci.yml`'s nested `@v1` calls would run the published `v1`, not the commit under test; act serves them from the working tree;
 - on GitHub only, CodeQL for node, go, ruby, rust and csharp.
 
 `self-release.yml` (manual) releases this repo with its own actions and moves the major tag, only once `self-test.yml` has passed on that commit.

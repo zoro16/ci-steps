@@ -30,7 +30,7 @@ if [[ -n $src ]]; then
   done
 fi
 
-# The golden-path workflows call this repo's actions as zoro16/ci-steps/<path>@v1. act's --local-repository would
+# The standard pipelines call this repo's actions as zoro16/ci-steps/<path>@v1. act's --local-repository would
 # switch it to in-memory clones of every action (codeql-action alone exhausts RAM), so instead: snapshot the working
 # tree into a throwaway git repo tagged v1, and point act's offline cache entry for each such action at it.
 self=$cache/self-snapshot

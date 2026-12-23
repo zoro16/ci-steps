@@ -1,5 +1,5 @@
 name: terraform
-# Golden path for a Terraform module. fmt, validate, terraform test, Trivy misconfiguration scan; a release is a
+# Standard pipeline for a Terraform module. fmt, validate, terraform test, Trivy misconfiguration scan; a release is a
 # tag plus GitHub release (module registries read tags). Integration tests that apply real resources need cloud
 # credentials: run them in your own job with auth/<cloud> and integration-test/terraform.
 #   jobs:

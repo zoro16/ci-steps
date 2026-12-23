@@ -1,7 +1,7 @@
 name: docker
-# Golden path for a container image. Lint, build once, test and scan that image in stage jobs with no secrets; the release
-# job logs in, rebuilds without the shared cache, pushes with SBOM and provenance and signs with cosign. Dockerfile
-# RUN steps execute in BuildKit, not on the runner, so they don't see the release job's credentials.
+# Standard pipeline for a container image. Lint, build once, test and scan that image in stage jobs with no secrets;
+# the release job logs in, rebuilds without the shared cache, pushes with SBOM and provenance and signs with cosign.
+# Dockerfile RUN steps execute in BuildKit, not on the runner, so they don't see the release job's credentials.
 #   jobs:
 #     image:
 #       uses: zoro16/ci-steps/.github/workflows/docker.yml@v1

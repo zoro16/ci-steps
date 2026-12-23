@@ -48,7 +48,7 @@ while IFS= read -r a; do
   done < <(jq -r '.runs.steps | to_entries[] | [.key, (.value.uses // ""), (.value.shell // ""), (.value.run // "" | gsub("\n"; " "))] | map(tostring | gsub("\n"; " ")) | join("\u001f")' <<<"$doc")
 done < <(jq -c '.[]' <<<"$json")
 
-# Workflows: third-party actions pinned too. The golden-path workflows call this repo's own actions as
+# Workflows: third-party actions pinned too. The standard pipelines call this repo's own actions as
 # zoro16/ci-steps/<path>@v1 (a reusable workflow can't address its own repo any other way).
 self_ref='^zoro16/ci-steps/(.+)@v1$'
 # Forgejo workflows may name an action by URL (actions that exist only on a Forgejo instance), pinned the same way.

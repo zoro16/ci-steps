@@ -1,6 +1,7 @@
 name: go
-# Golden path for a Go module. Test and scan in stage jobs with no secrets; release as a tag plus GitHub release, or as
-# GoReleaser binaries. GoReleaser compiles inside the release job, so with it that job does run build code.
+# Standard pipeline for a Go module. Test and scan in stage jobs with no secrets; release as a tag plus GitHub
+# release, or as GoReleaser binaries. GoReleaser compiles inside the release job, so with it that job does run build
+# code.
 #   jobs:
 #     go:
 #       uses: zoro16/ci-steps/.github/workflows/go.yml@v1

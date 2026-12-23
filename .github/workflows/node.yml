@@ -1,6 +1,6 @@
 name: node
-# Golden path for an npm package. Build, test and pack in stage jobs with no secrets and no OIDC token; publish the packed
-# tarball (no install, no lifecycle scripts) from a job that builds nothing.
+# Standard pipeline for an npm package. Build, test and pack in stage jobs with no secrets and no OIDC token; publish
+# the packed tarball (no install, no lifecycle scripts) from a job that builds nothing.
 #   jobs:
 #     node:
 #       uses: zoro16/ci-steps/.github/workflows/node.yml@v1

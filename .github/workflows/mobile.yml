@@ -1,5 +1,5 @@
 name: mobile
-# Golden path for a mobile app (React Native, Expo, Capacitor / Ionic, Cordova, Flutter or native) for Android
+# Standard pipeline for a mobile app (React Native, Expo, Capacitor / Ionic, Cordova, Flutter or native) for Android
 # (Google Play, Huawei AppGallery) and iOS (App Store). CI on pull requests: JS lint, type check and tests, Android
 # Lint and JVM tests, scans, and builds that prove both apps compile (unsigned, simulator). CD on main (release true):
 # the same builds signed and uploaded to each store's testers (Play internal track, TestFlight, the AppGallery

@@ -1,6 +1,6 @@
 name: rust
-# Golden path for a crate. Build, test and verify the package (cargo package) in stage jobs with no secrets and no OIDC
-# token; publish from a job that compiles nothing (cargo publish --no-verify).
+# Standard pipeline for a crate. Build, test and verify the package (cargo package) in stage jobs with no secrets and
+# no OIDC token; publish from a job that compiles nothing (cargo publish --no-verify).
 #   jobs:
 #     rust:
 #       uses: zoro16/ci-steps/.github/workflows/rust.yml@v1

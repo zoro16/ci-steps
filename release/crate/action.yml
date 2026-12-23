@@ -20,7 +20,7 @@ inputs:
     default: ''
   verify:
     description: >
-      Build the packaged crate before publishing (cargo package). 'false' compiles nothing; the crates golden workflow
+      Build the packaged crate before publishing (cargo package). 'false' compiles nothing; the Rust standard pipeline
       verifies in its build job and publishes with false.
     required: false
     default: 'true'

@@ -1,6 +1,6 @@
 name: dotnet
-# Golden path for NuGet packages. Build, test and dotnet pack in stage jobs with no secrets and no OIDC token; push the
-# .nupkg files from a job that has no checkout and runs no project code.
+# Standard pipeline for NuGet packages. Build, test and dotnet pack in stage jobs with no secrets and no OIDC token;
+# push the .nupkg files from a job that has no checkout and runs no project code.
 #   jobs:
 #     dotnet:
 #       uses: zoro16/ci-steps/.github/workflows/dotnet.yml@v1

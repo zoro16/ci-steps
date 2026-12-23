@@ -1,6 +1,6 @@
 name: ruby
-# Golden path for a gem. Build, test and gem build in stage jobs with no secrets and no OIDC token; push the built .gem
-# from a job that has no checkout and runs no project code.
+# Standard pipeline for a gem. Build, test and gem build in stage jobs with no secrets and no OIDC token; push the
+# built .gem from a job that has no checkout and runs no project code.
 #   jobs:
 #     ruby:
 #       uses: zoro16/ci-steps/.github/workflows/ruby.yml@v1
