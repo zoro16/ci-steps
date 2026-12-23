@@ -27,7 +27,7 @@ runs:
       working-directory: ${{ inputs.working-directory }}
       env:
         TOOLCHAIN: ${{ inputs.toolchain }}
-      run: |
+      run: | # zizmor: ignore[github-env] writes only runner paths (CI_STEPS_CACHE, HOME), never an input
         source "$GITHUB_ACTION_PATH/../../lib/common.sh"
         if ! command -v rustup >/dev/null; then
           # Persistent home under CI_STEPS_CACHE (self-hosted/act), else the usual ~/.rustup and ~/.cargo.

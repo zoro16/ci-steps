@@ -317,6 +317,13 @@ jobs:
           working-directory: ${{ inputs.context }}
           upload-sarif: ${{ inputs.codeql }}
           scanners: ${{ inputs.vuln-scanners }}
+      # Without code scanning (codeql: false) the reports are kept as an artifact, e.g. for DefectDojo.
+      - if: ${{ always() && !inputs.codeql }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sarif-docker
+          path: ${{ runner.temp }}/ci-steps-*/*.sarif
+          if-no-files-found: ignore
 
   release:
     needs: [version, vuln-scan]
@@ -386,6 +393,10 @@ jobs:
           immutable-tags: ${{ inputs.immutable-tags }}
           sign: ${{ inputs.sign }}
           cache: ''  # the ci job's build could have written the GHA layer cache; release builds clean
+          # This build isn't the image the stages scanned: it is pushed by digest, scanned, and only then tagged.
+          scan: ${{ !contains(inputs.skip, 'vuln-scan') }}
+          licenses: ${{ contains(inputs.vuln-scanners, 'license') }}
+          trivyignore: ${{ inputs.context }}/.trivyignore
       - id: gh
         if: inputs.github-release
         uses: zoro16/ci-steps/release/github@v1

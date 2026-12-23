@@ -5,6 +5,7 @@
 # Coverage reports, first found: Go's profile from unit-test/go, Istanbul's coverage-summary.json, lcov.info,
 # SimpleCov's .last_run.json, Cobertura XML (coverlet's coverage.cobertura.xml).
 set -uo pipefail
+export LC_NUMERIC=C  # 75.0%, not 75٫0% on a runner with another locale
 log=${TEST_LOG:-}
 [[ -f $log && -f $log.start ]] || exit 0
 start=$(realpath "$log.start")
@@ -36,6 +37,20 @@ case ${LANGUAGE:-} in
     elif has '^ *Tests:? +[0-9]'; then  # jest "Tests:  1 failed, 4 passed, 5 total" / vitest "Tests  4 passed | 1 skipped (5)"
       clean=$(grep -E '^ *Tests:? +[0-9]' <<<"$clean" | tail -1)
       p=$(n '[0-9]+ passed'); f=$(n '[0-9]+ failed'); s=$(n '[0-9]+ (skipped|todo)')
+    fi ;;
+  android)  # Gradle's JUnit XML reports under JUNIT_DIR written by this run
+    t=0 f=0 s=0 found=''
+    while IFS= read -r x; do
+      [[ -n $x ]] || continue
+      suite=$(grep -m1 -oE '<testsuite [^>]*>' "$x") || continue
+      a() { grep -oE " $1=\"[0-9]+\"" <<<"$suite" | grep -oE '[0-9]+' || echo 0; }
+      found=1 t=$((t + $(a tests))) f=$((f + $(a failures) + $(a errors))) s=$((s + $(a skipped)))
+    done < <(find "${JUNIT_DIR:-/nonexistent}" -name 'TEST-*.xml' -newer "$start" 2>/dev/null)
+    if [[ -n $found ]]; then p=$((t - f - s)); else f='' s=''; fi ;;
+  ios)  # XCTest: "Executed 5 tests, with 1 failure (0 unexpected) in 0.01 (0.02) seconds"; the last line is the total
+    if has 'Executed [0-9]+ tests?, with [0-9]+ failures?'; then
+      clean=$(grep -E 'Executed [0-9]+ tests?, with [0-9]+ failures?' <<<"$clean" | tail -1)
+      t=$(n 'Executed [0-9]+'); f=$(n 'with [0-9]+ failures?'); s=$(n '[0-9]+ tests? skipped'); p=$((t - f - s))
     fi ;;
 esac
 

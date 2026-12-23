@@ -1,0 +1,13 @@
+// Minimal native Android app for the build/android, lint/android, unit-test/android and sign/android self-tests.
+// Like React Native's template: versionCode / versionName literals (CI overrides them) and release signed with the
+// debug key (sign/android replaces that signature).
+pluginManagement {
+  repositories { google(); mavenCentral(); gradlePluginPortal() }
+  // React Native's AGP (gradle.properties); the self-test also builds with -PagpVersion=<newest 8.x>.
+  plugins { id 'com.android.application' version agpVersion }
+}
+dependencyResolutionManagement {
+  repositories { google(); mavenCentral() }
+}
+rootProject.name = 'fixture'
+include ':app'

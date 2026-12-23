@@ -1,0 +1,64 @@
+name: ci-steps/lint/android
+description: >-
+  Android Lint on the app module of a React Native, Expo, Capacitor (Ionic), Cordova, Flutter or native project, with a
+  SARIF report for code scanning (or the job summary). Fails as the project's lint settings say (abortOnError,
+  lint.xml, baseline). JavaScript / TypeScript is lint/node's job. Run setup/android (and setup/node) first.
+inputs:
+  working-directory:
+    description: App root.
+    required: false
+    default: .
+  framework:
+    description: auto, react-native, expo, capacitor, cordova, flutter or native.
+    required: false
+    default: auto
+  module:
+    description: Gradle application module.
+    required: false
+    default: app
+  variant:
+    description: Variant to lint (debug avoids release-only steps such as React Native's JS bundling).
+    required: false
+    default: debug
+  gradle-args:
+    description: Extra Gradle arguments, space-separated.
+    required: false
+    default: ''
+  upload-sarif:
+    description: Upload the SARIF report to code scanning (GitHub only; needs security-events write).
+    required: false
+    default: 'true'
+outputs:
+  sarif:
+    description: Path of the SARIF report (empty when lint wrote none).
+    value: ${{ steps.lint.outputs.sarif }}
+runs:
+  using: composite
+  steps:
+    - id: forge
+      shell: bash
+      env:
+        WHAT: ${{ inputs.upload-sarif == 'true' && 'SARIF upload' || '' }}
+      run: '"$GITHUB_ACTION_PATH/../../lib/forge.sh"'
+    - id: lint
+      shell: bash
+      env:
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        FRAMEWORK: ${{ inputs.framework }}
+        MODULE: ${{ inputs.module }}
+        VARIANT: ${{ inputs.variant }}
+        GRADLE_ARGS: ${{ inputs.gradle-args }}
+        TASK: lint
+      run: '"$GITHUB_ACTION_PATH/../../lib/gradle-task.sh"'
+    - if: always() && steps.lint.outputs.sarif != ''
+      shell: bash
+      env:
+        SARIF: ${{ steps.lint.outputs.sarif }}
+        PREFIX: ${{ steps.lint.outputs.project-dir }}
+        ANNOTATE: ${{ inputs.upload-sarif != 'true' || steps.forge.outputs.forge != 'github' }}
+      run: '"$GITHUB_ACTION_PATH/../../lib/sarif-report.sh" "$SARIF" "Android Lint"'
+    - if: always() && inputs.upload-sarif == 'true' && steps.lint.outputs.sarif != '' && steps.forge.outputs.forge == 'github'
+      uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+      with:
+        sarif_file: ${{ steps.lint.outputs.sarif }}
+        category: android-lint

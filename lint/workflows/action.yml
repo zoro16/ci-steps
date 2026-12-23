@@ -1,0 +1,71 @@
+name: ci-steps/lint/workflows
+description: >-
+  Check the repository's own CI definitions: actionlint (syntax, expressions, types, shellcheck of run steps) and
+  zizmor (security: script injection, unpinned or impostor actions and images, excessive permissions, persisted
+  credentials, cache poisoning). Reads .github/workflows, .forgejo/workflows and every action.yml. Uses docker, or
+  local binaries named by CI_STEPS_ACTIONLINT / CI_STEPS_ZIZMOR.
+inputs:
+  working-directory:
+    description: Repository root to check.
+    required: false
+    default: .
+  fail-on:
+    description: Lowest zizmor severity that fails the step, one of informational, low, medium or high.
+    required: false
+    default: medium
+  actionlint:
+    description: Run actionlint.
+    required: false
+    default: 'true'
+  zizmor:
+    description: Run zizmor.
+    required: false
+    default: 'true'
+  config:
+    description: zizmor config file (pin policies, ignores). Empty = zizmor's own lookup (.github/zizmor.yml, zizmor.yml).
+    required: false
+    default: ''
+  token:
+    description: >-
+      github.com token for zizmor's online audits (impostor commits, known-vulnerable actions, a pinned SHA that
+      doesn't match its version comment). Used only on github.com; elsewhere (Forgejo, act) the audits run offline.
+    required: false
+    default: ${{ github.token }}
+  upload-sarif:
+    description: Upload zizmor's findings to GitHub code scanning (needs security-events write); the SARIF is kept either way.
+    required: false
+    default: 'true'
+outputs:
+  sarif:
+    description: Path of zizmor's SARIF report (every finding, whatever fail-on says).
+    value: ${{ steps.lint.outputs.sarif }}
+runs:
+  using: composite
+  steps:
+    - id: forge
+      shell: bash
+      env:
+        WHAT: ${{ inputs.upload-sarif == 'true' && 'SARIF upload' || '' }}
+      run: '"$GITHUB_ACTION_PATH/../../lib/forge.sh"'
+    - id: lint
+      shell: bash
+      env:
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        ACTIONLINT: ${{ inputs.actionlint }}
+        ZIZMOR: ${{ inputs.zizmor }}
+        CONFIG: ${{ inputs.config }}
+        TOKEN: ${{ inputs.token }}
+      run: '"$GITHUB_ACTION_PATH/lint.sh"'
+    - if: always() && steps.lint.outputs.sarif != ''
+      shell: bash
+      env:
+        SARIF: ${{ steps.lint.outputs.sarif }}
+        PREFIX: ${{ inputs.working-directory }}
+        ANNOTATE: ${{ inputs.upload-sarif != 'true' || steps.forge.outputs.forge != 'github' }}
+      run: '"$GITHUB_ACTION_PATH/../../lib/sarif-report.sh" "$SARIF" zizmor'
+    - if: always() && inputs.upload-sarif == 'true' && steps.lint.outputs.sarif != '' && steps.forge.outputs.forge == 'github'
+      uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+      with:
+        sarif_file: ${{ steps.lint.outputs.sarif }}
+        category: zizmor

@@ -1,7 +1,8 @@
 name: ci-steps/release/docker
 description: >
-  Build (from the shared cache) and push a multi-platform image tagged from the version, with SBOM and SLSA provenance
-  attestations, then sign it with cosign keyless (needs id-token write). Log in first with auth/registry.
+  Build (from the shared cache) and push a multi-platform image with SBOM and SLSA provenance attestations, scan the
+  pushed digest on every platform, then tag it from the version and sign it with cosign keyless (needs id-token write).
+  Nothing is tagged or signed unless the scan passes. Log in first with auth/registry.
 inputs:
   image:
     description: Image name without tag, e.g. ghcr.io/org/app
@@ -52,6 +53,25 @@ inputs:
     description: gha (shared with build/docker) or empty.
     required: false
     default: gha
+  scan:
+    description: >-
+      Push by digest first and scan that exact image (every platform, from the registry) before adding any tag or
+      signature. This build is not the one the CI stages scanned (other platforms, real build secrets), so it gets its
+      own scan. 'false' pushes the tags directly.
+    required: false
+    default: 'true'
+  fail-on:
+    description: Trivy severities that stop the push (fixable vulnerabilities; unfixed ones are listed).
+    required: false
+    default: CRITICAL,HIGH
+  licenses:
+    description: Also fail on application-dependency licences at fail-on severity (as vuln-scan/docker does).
+    required: false
+    default: 'true'
+  trivyignore:
+    description: Trivy ignore file for the scan (CVE IDs, licence names), used if it exists.
+    required: false
+    default: .trivyignore
 outputs:
   digest:
     description: Pushed manifest digest (sha256:…).
@@ -104,13 +124,44 @@ runs:
         build-args: ${{ inputs.build-args }}
         secret-files: ${{ inputs.secret-files }}
         platforms: ${{ inputs.platforms }}
-        tags: ${{ steps.meta.outputs.tags }}
+        # scan: push the index (with its attestations) by digest only; the tags follow once the scan has passed.
+        tags: ${{ inputs.scan != 'true' && steps.meta.outputs.tags || '' }}
+        outputs: ${{ inputs.scan == 'true' && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', inputs.image) || '' }}
         labels: ${{ steps.meta.outputs.labels }}
-        push: true
+        push: ${{ inputs.scan != 'true' }}
         sbom: true
         provenance: mode=max
         cache-from: ${{ inputs.cache == 'gha' && 'type=gha' || '' }}
         cache-to: ${{ inputs.cache == 'gha' && 'type=gha,mode=max,ignore-error=true' || '' }}
+    - if: inputs.scan == 'true'
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}@${{ steps.build.outputs.digest }}
+        SOURCE: registry
+        SEVERITY: ${{ inputs.fail-on }}
+        IGNORE_UNFIXED: 'true'
+        LICENSES: ${{ inputs.licenses }}
+        TRIVYIGNORE: ${{ inputs.trivyignore }}
+      run: |
+        source "$GITHUB_ACTION_PATH/../../lib/common.sh"
+        "$GITHUB_ACTION_PATH/../../vuln-scan/docker/scan.sh" \
+          || die "$IMAGE has vulnerabilities or licences at $SEVERITY (see the scan above): it was pushed by digest only, with no tag and no signature, so nothing deploys it"
+    - if: inputs.scan == 'true'
+      shell: bash
+      env:
+        REF: ${{ inputs.image }}@${{ steps.build.outputs.digest }}
+        DIGEST: ${{ steps.build.outputs.digest }}
+        TAGS: ${{ steps.meta.outputs.tags }}
+      run: |
+        source "$GITHUB_ACTION_PATH/../../lib/common.sh"
+        mapfile -t tags <<<"$TAGS"
+        args=(); for t in "${tags[@]}"; do args+=(-t "$t"); done
+        docker buildx imagetools create "${args[@]}" "$REF"
+        # One source, no annotations: imagetools tags the existing index. Check nothing was re-assembled.
+        for t in "${tags[@]}"; do
+          got=$(docker buildx imagetools inspect "$t" --format '{{json .Manifest}}' | jq -r .digest)
+          [[ $got == "$DIGEST" ]] || die "$t is $got, expected $DIGEST"
+        done
     - if: inputs.sign == 'true'
       uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
     - if: inputs.sign == 'true'

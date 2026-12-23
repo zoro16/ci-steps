@@ -1,0 +1,31 @@
+name: ci-steps/version/build-number
+description: >-
+  The build number (Android versionCode, iOS CFBundleVersion) that CD gave the build of this source tree: the commit
+  count of the commit on the CD branch with the same tree as HEAD (merge, squash and fast-forward keep the tree), plus
+  the offset, as build/android and build/ios count it. A production release uses it to promote the store build CD
+  uploaded instead of building again. Needs actions/checkout with fetch-depth 0.
+inputs:
+  ref:
+    description: Branch CD builds on.
+    required: false
+    default: refs/heads/main
+  offset:
+    description: The build-number-offset CD builds with.
+    required: false
+    default: '0'
+outputs:
+  build-number:
+    description: Build number of the CD build of this tree.
+    value: ${{ steps.n.outputs.build-number }}
+  commit:
+    description: Commit on ref that CD built.
+    value: ${{ steps.n.outputs.commit }}
+runs:
+  using: composite
+  steps:
+    - id: n
+      shell: bash
+      env:
+        REF: ${{ inputs.ref }}
+        OFFSET: ${{ inputs.offset }}
+      run: '"$GITHUB_ACTION_PATH/build-number.sh"'

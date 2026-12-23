@@ -3,7 +3,7 @@ name: release
 # (no rebuild; its cosign signature must come from this repository's main and carry this tree), add the release
 # version tags, create the git tag and GitHub release, then deploy it to production: by default a pull request in the
 # manifests repository, so the production change is reviewed there too.
-#   on: {push: {branches: [production]}}
+#   on: {push: {branches: [production]}}     # or a release tag on main: on: {push: {tags: ['v*']}}
 #   jobs:
 #     release:
 #       uses: zoro16/ci-steps/.github/workflows/release.yml@v1
@@ -18,7 +18,8 @@ name: release
 #         production-overlay: apps/api/overlays/production
 #       secrets:
 #         app-private-key: ${{ secrets.MANIFESTS_APP_KEY }}
-# The version comes from GitVersion on this branch: give it a stable label in GitVersion.yml (see README).
+# The version comes from the tag (tag trigger) or from GitVersion on the branch: give it a stable label in
+# GitVersion.yml (see README).
 on:
   workflow_call:
     inputs:
@@ -175,6 +176,7 @@ on:
 jobs:
   promote:
     uses: zoro16/ci-steps/.github/workflows/promote.yml@v1
+    permissions: {contents: write, packages: write, id-token: write}  # the most promote.yml asks for (checked before the run starts)
     with:
       version-config: ${{ inputs.version-config }}
       tag-prefix: ${{ inputs.tag-prefix }}
@@ -196,6 +198,7 @@ jobs:
   production:
     needs: promote
     uses: zoro16/ci-steps/.github/workflows/deploy.yml@v1
+    permissions: {contents: read, id-token: write}  # the most deploy.yml asks for (checked before the run starts)
     with:
       environment: ${{ inputs.production-environment }}
       image: ${{ inputs.image }}

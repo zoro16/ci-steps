@@ -1,0 +1,91 @@
+name: ci-steps/release/app-store
+description: >-
+  App Store Connect, with an API key (no Apple ID, no 2FA). upload (CD): send a signed .ipa to TestFlight with the
+  Build Uploads API, from Linux or macOS, and optionally wait for processing and hand it to TestFlight groups.
+  submit (production release): take the build CD uploaded for this version and build number, attach it to the App
+  Store version and submit it for review, with no new upload.
+inputs:
+  mode:
+    description: upload | submit.
+    required: true
+  bundle-id:
+    description: CFBundleIdentifier, e.g. com.example.app.
+    required: true
+  version:
+    description: CFBundleShortVersionString (X.Y.Z), e.g. build/ios's version output.
+    required: true
+  build-number:
+    description: CFBundleVersion, e.g. build/ios's build-number output.
+    required: true
+  file:
+    description: Signed .ipa (mode upload).
+    required: false
+    default: ''
+  key-id:
+    description: App Store Connect API key ID (Users and Access > Integrations), role App Manager or Admin.
+    required: true
+  issuer-id:
+    description: Issuer ID of the API key.
+    required: true
+  private-key:
+    description: The key's .p8 file content (PEM).
+    required: true
+  wait:
+    description: Wait until App Store Connect has processed the upload (mode upload). Implied by testflight-groups.
+    required: false
+    default: 'false'
+  testflight-groups:
+    description: TestFlight group names, comma-separated (e.g. Internal QA, Beta), to add the build to (mode upload). Groups with automatic distribution get it anyway.
+    required: false
+    default: ''
+  uses-non-exempt-encryption:
+    description: >-
+      Export compliance answer to set on the build, true | false; empty = leave it (set ITSAppUsesNonExemptEncryption
+      in Info.plist instead). A build without an answer is not distributed.
+    required: false
+    default: ''
+  release-type:
+    description: After approval (mode submit), AFTER_APPROVAL releases it at once, MANUAL waits for a release in App Store Connect.
+    required: false
+    default: AFTER_APPROVAL
+  uploader:
+    description: api (Build Uploads API, any OS) | altool (xcrun altool, macOS).
+    required: false
+    default: api
+  timeout:
+    description: Seconds to wait for processing.
+    required: false
+    default: '3600'
+  api-url:
+    description: App Store Connect API root (tests point it at a stub).
+    required: false
+    default: https://api.appstoreconnect.apple.com
+outputs:
+  build-id:
+    description: App Store Connect ID of the build (when known).
+    value: ${{ steps.asc.outputs.build-id }}
+  app-id:
+    description: App Store Connect app ID.
+    value: ${{ steps.asc.outputs.app-id }}
+runs:
+  using: composite
+  steps:
+    - id: asc
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+        BUNDLE_ID: ${{ inputs.bundle-id }}
+        VERSION: ${{ inputs.version }}
+        BUILD_NUMBER: ${{ inputs.build-number }}
+        FILE: ${{ inputs.file }}
+        KEY_ID: ${{ inputs.key-id }}
+        ISSUER_ID: ${{ inputs.issuer-id }}
+        PRIVATE_KEY: ${{ inputs.private-key }}
+        WAIT: ${{ inputs.wait }}
+        TESTFLIGHT_GROUPS: ${{ inputs.testflight-groups }}
+        ENCRYPTION: ${{ inputs.uses-non-exempt-encryption }}
+        RELEASE_TYPE: ${{ inputs.release-type }}
+        UPLOADER: ${{ inputs.uploader }}
+        TIMEOUT: ${{ inputs.timeout }}
+        API_URL: ${{ inputs.api-url }}
+      run: '"$GITHUB_ACTION_PATH/app-store.sh"'

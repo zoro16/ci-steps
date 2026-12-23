@@ -1,0 +1,607 @@
+name: mobile
+# Golden path for a mobile app (React Native, Expo, Capacitor / Ionic, Cordova, Flutter or native) for Android
+# (Google Play, Huawei AppGallery) and iOS (App Store). CI on pull requests: JS lint, type check and tests, Android
+# Lint and JVM tests, scans, and builds that prove both apps compile (unsigned, simulator). CD on main (release true):
+# the same builds signed and uploaded to each store's testers (Play internal track, TestFlight, the AppGallery
+# draft). The production release (mobile-release.yml) then promotes those very builds, without building again.
+#   jobs:
+#     mobile:
+#       uses: zoro16/ci-steps/.github/workflows/mobile.yml@v1
+#       permissions: {contents: read, actions: read, security-events: write}
+#       with: {release: ${{ github.ref == 'refs/heads/main' }}, stores: 'google-play,appgallery,app-store'}
+#       secrets: inherit
+# Secrets reach only the job that needs each: the Android keystore a sign job that checks out no code and runs no
+# build, each store's key its upload job. iOS can't work that way (Xcode signs while it builds), so the iOS build
+# job holds the signing secrets on CD; on pull requests (release false) it gets none and builds for the simulator.
+on:
+  workflow_call:
+    inputs:
+      skip:
+        description: >-
+          Stages to skip, comma-separated: lint, unit-test, integration-test, static-analysis, vuln-scan. A skipped stage shows as skipped and the chain carries on.
+        type: string
+        default: ''
+      working-directory:
+        description: App root (package.json, pubspec.yaml or the native project).
+        type: string
+        default: .
+      framework:
+        description: auto, react-native, expo, capacitor, cordova, flutter or native.
+        type: string
+        default: auto
+      platforms:
+        description: Platforms to build, comma-separated (android, ios).
+        type: string
+        default: android,ios
+      release:
+        description: CD - sign the builds and upload them to the stores in stores; typically github.ref == 'refs/heads/main'.
+        type: boolean
+        default: false
+      stores:
+        description: Stores to upload to (release true), comma-separated - google-play, appgallery, app-store.
+        type: string
+        default: google-play,app-store
+      environment:
+        description: GitHub Environment for the signing and upload jobs (required reviewers, environment secrets).
+        type: string
+        default: ''
+      codeql:
+        description: Run CodeQL and upload SARIF to code scanning (the caller must grant security-events write).
+        type: boolean
+        default: true
+      vuln-scanners:
+        description: Trivy scanners for the source scan (vuln, misconfig, license).
+        type: string
+        default: vuln,misconfig,license
+      version-config:
+        description: GitVersion config file. Empty = GitVersion.yml at the root.
+        type: string
+        default: ''
+      build-number-offset:
+        description: Added to the commit count that numbers builds (versionCode / CFBundleVersion), e.g. to stay above builds uploaded before.
+        type: number
+        default: 0
+      e2e-command:
+        description: End-to-end test command run against an Android emulator (Detox, Maestro, …). Empty = no integration-test stage.
+        type: string
+        default: ''
+      android-flavor:
+        description: Product flavor for Google Play. Empty = none.
+        type: string
+        default: ''
+      huawei-flavor:
+        description: Product flavor for AppGallery (e.g. one with HMS instead of Google services). Empty = the Google Play build.
+        type: string
+        default: ''
+      appgallery-format:
+        description: aab or apk for AppGallery (AAB needs AppGallery's app signing).
+        type: string
+        default: aab
+      gradle-args:
+        description: Extra Gradle arguments for every Android stage, space-separated.
+        type: string
+        default: ''
+      java-version:
+        description: JDK version for Gradle.
+        type: string
+        default: '17'
+      play-track:
+        description: Google Play track CD uploads to.
+        type: string
+        default: internal
+      xcode-version:
+        description: Xcode version on the macOS runner. Empty = the runner's default.
+        type: string
+        default: ''
+      ios-scheme:
+        description: Xcode scheme. Empty = detected.
+        type: string
+        default: ''
+      ios-signing:
+        description: CD signing for iOS, manual (certificate + profiles) or automatic (Xcode cloud signing with the API key).
+        type: string
+        default: manual
+      ios-unit-tests:
+        description: Run XCTest unit tests on a simulator (macOS minutes; React Native apps rarely have native tests).
+        type: boolean
+        default: false
+      testflight-groups:
+        description: TestFlight groups to hand CD builds to, comma-separated. Empty = groups with automatic distribution only.
+        type: string
+        default: ''
+      runs-on-macos:
+        description: macOS runner label for iOS jobs.
+        type: string
+        default: macos-latest
+      notify-on:
+        description: When to post to secret notify-webhooks (with release true). always, failure or never.
+        type: string
+        default: always
+    secrets:
+      android-keystore:
+        description: Upload keystore, base64 (JKS or PKCS12).
+        required: false
+      android-keystore-password:
+        description: Keystore password.
+        required: false
+      android-key-alias:
+        description: Key alias in the keystore.
+        required: false
+      android-key-password:
+        description: Key password, if not the keystore password.
+        required: false
+      play-service-account-json:
+        description: Google Play service account key (JSON).
+        required: false
+      appgallery-client-id:
+        description: AppGallery Connect API client ID.
+        required: false
+      appgallery-client-secret:
+        description: AppGallery Connect API client secret.
+        required: false
+      ios-certificate:
+        description: Apple Distribution certificate, .p12 base64 (ios-signing manual).
+        required: false
+      ios-certificate-password:
+        description: Password of the .p12.
+        required: false
+      ios-provisioning-profiles:
+        description: App Store provisioning profiles, base64, one per line (ios-signing manual).
+        required: false
+      asc-key-id:
+        description: App Store Connect API key ID.
+        required: false
+      asc-issuer-id:
+        description: App Store Connect API issuer ID.
+        required: false
+      asc-private-key:
+        description: App Store Connect API key (.p8 content).
+        required: false
+      notify-webhooks:
+        description: Webhook URLs, one per line (see notify/webhook). Empty = no messages.
+        required: false
+    outputs:
+      semver:
+        description: Version built.
+        value: ${{ jobs.version.outputs.semver }}
+      build-number:
+        description: Build number (versionCode / CFBundleVersion).
+        value: ${{ jobs.android.outputs.version-code || jobs.ios.outputs.build-number }}
+
+# Chain: version -> lint -> unit-test -> integration-test -> static-analysis -> vuln-scan -> android / ios builds
+# -> (release) android-sign -> google-play / appgallery, and ios -> testflight. Jobs after version run on
+# !cancelled() && !failure() so a skipped stage doesn't skip the rest (see node.yml).
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      semver: ${{ steps.v.outputs.semver }}
+      js: ${{ steps.kind.outputs.js }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: check inputs
+        env:
+          SKIP: ${{ inputs.skip }}
+          PLATFORMS: ${{ inputs.platforms }}
+          STORES: ${{ inputs.stores }}
+          RELEASE: ${{ inputs.release }}
+        run: |
+          for s in ${SKIP//,/ }; do
+            case $s in lint|unit-test|integration-test|static-analysis|vuln-scan) echo "skipping $s" ;;
+              *) echo "::error::skip: unknown stage '$s' (lint, unit-test, integration-test, static-analysis, vuln-scan)"; exit 1 ;;
+            esac
+          done
+          for p in ${PLATFORMS//,/ }; do
+            case $p in android|ios) ;; *) echo "::error::platforms: unknown platform '$p' (android, ios)"; exit 1 ;; esac
+          done
+          for s in ${STORES//,/ }; do
+            case $s in google-play|appgallery) [[ ,$PLATFORMS, == *,android,* ]] || { echo "::error::store $s needs platform android"; exit 1; } ;;
+              app-store) [[ ,$PLATFORMS, == *,ios,* ]] || { echo "::error::store app-store needs platform ios"; exit 1; } ;;
+              *) echo "::error::stores: unknown store '$s' (google-play, appgallery, app-store)"; exit 1 ;;
+            esac
+          done
+      - id: kind
+        env:
+          WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        run: if [[ -f $WORKING_DIRECTORY/package.json ]]; then echo "js=true" >>"$GITHUB_OUTPUT"; fi
+      - id: v
+        uses: zoro16/ci-steps/version@v1
+        with:
+          config-file: ${{ inputs.version-config }}
+
+  lint:
+    needs: version
+    if: ${{ !cancelled() && !failure() && !contains(inputs.skip, 'lint') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: needs.version.outputs.js == 'true'
+        uses: zoro16/ci-steps/setup/node@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+      - if: needs.version.outputs.js == 'true'
+        uses: zoro16/ci-steps/lint/node@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+      - if: contains(inputs.platforms, 'android')
+        uses: zoro16/ci-steps/setup/android@v1
+        with:
+          java-version: ${{ inputs.java-version }}
+      - if: contains(inputs.platforms, 'android')
+        uses: zoro16/ci-steps/lint/android@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+          framework: ${{ inputs.framework }}
+          gradle-args: ${{ inputs.gradle-args }}
+          upload-sarif: ${{ inputs.codeql }}
+
+  unit-test:
+    needs: [version, lint]
+    if: ${{ !cancelled() && !failure() && !contains(inputs.skip, 'unit-test') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: needs.version.outputs.js == 'true'
+        uses: zoro16/ci-steps/setup/node@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+      - if: needs.version.outputs.js == 'true'
+        uses: zoro16/ci-steps/unit-test/node@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+      - if: contains(inputs.platforms, 'android')
+        uses: zoro16/ci-steps/setup/android@v1
+        with:
+          java-version: ${{ inputs.java-version }}
+      - if: contains(inputs.platforms, 'android')
+        uses: zoro16/ci-steps/unit-test/android@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+          framework: ${{ inputs.framework }}
+          gradle-args: ${{ inputs.gradle-args }}
+
+  ios-unit-test:
+    needs: [version, lint]
+    if: ${{ !cancelled() && !failure() && !contains(inputs.skip, 'unit-test') && inputs.ios-unit-tests && contains(inputs.platforms, 'ios') }}
+    runs-on: ${{ inputs.runs-on-macos }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: needs.version.outputs.js == 'true'
+        uses: zoro16/ci-steps/setup/node@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+      - uses: zoro16/ci-steps/setup/ios@v1
+        with:
+          xcode-version: ${{ inputs.xcode-version }}
+          working-directory: ${{ inputs.working-directory }}
+      - uses: zoro16/ci-steps/unit-test/ios@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+          framework: ${{ inputs.framework }}
+          scheme: ${{ inputs.ios-scheme }}
+
+  integration-test:
+    needs: [version, unit-test, ios-unit-test]
+    if: ${{ !cancelled() && !failure() && !contains(inputs.skip, 'integration-test') && inputs.e2e-command != '' && contains(inputs.platforms, 'android') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: needs.version.outputs.js == 'true'
+        uses: zoro16/ci-steps/setup/node@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+      - uses: zoro16/ci-steps/setup/android@v1
+        with:
+          java-version: ${{ inputs.java-version }}
+      - uses: zoro16/ci-steps/integration-test/android@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+          command: ${{ inputs.e2e-command }}
+
+  static-analysis:
+    needs: [version, integration-test]
+    if: ${{ !cancelled() && !failure() && !contains(inputs.skip, 'static-analysis') && needs.version.outputs.js == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: zoro16/ci-steps/setup/node@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+      - uses: zoro16/ci-steps/static-analysis/node@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+          codeql: ${{ inputs.codeql }}
+
+  vuln-scan:
+    needs: [version, static-analysis]
+    if: ${{ !cancelled() && !failure() && !contains(inputs.skip, 'vuln-scan') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: needs.version.outputs.js == 'true'
+        uses: zoro16/ci-steps/setup/node@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+      - if: needs.version.outputs.js == 'true'
+        uses: zoro16/ci-steps/vuln-scan/node@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+      - uses: zoro16/ci-steps/vuln-scan/common@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+          upload-sarif: ${{ inputs.codeql }}
+          scanners: ${{ inputs.vuln-scanners }}
+      # Without code scanning (codeql: false) the reports are kept as an artifact, e.g. for DefectDojo.
+      - if: ${{ always() && !inputs.codeql }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sarif-mobile
+          path: ${{ runner.temp }}/ci-steps-*/*.sarif
+          if-no-files-found: ignore
+
+  # Unsigned: Gradle's own signature (React Native's debug key) is replaced in android-sign.
+  android:
+    needs: [version, vuln-scan]
+    if: ${{ !cancelled() && !failure() && contains(inputs.platforms, 'android') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version-code: ${{ steps.play.outputs.version-code }}
+      application-id: ${{ steps.play.outputs.application-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0  # the build number counts commits
+          persist-credentials: false
+      - if: needs.version.outputs.js == 'true'
+        uses: zoro16/ci-steps/setup/node@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+      - uses: zoro16/ci-steps/setup/android@v1
+        with:
+          java-version: ${{ inputs.java-version }}
+          cache: ${{ !inputs.release }}  # no shared Gradle cache in builds that ship
+      - id: play
+        uses: zoro16/ci-steps/build/android@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+          framework: ${{ inputs.framework }}
+          version: ${{ needs.version.outputs.semver }}
+          build-number-offset: ${{ inputs.build-number-offset }}
+          flavor: ${{ inputs.android-flavor }}
+          format: ${{ contains(inputs.stores, 'appgallery') && inputs.huawei-flavor == '' && inputs.appgallery-format == 'apk' && 'aab,apk' || 'aab' }}
+          gradle-args: ${{ inputs.gradle-args }}
+      - name: keep the Google Play build
+        env:
+          AAB: ${{ steps.play.outputs.aab }}
+          APK: ${{ steps.play.outputs.apk }}
+        run: mkdir -p "$RUNNER_TEMP/android/play" && cp "$AAB" ${APK:+"$APK"} "$RUNNER_TEMP/android/play/"
+      - id: huawei
+        if: inputs.huawei-flavor != '' && contains(inputs.stores, 'appgallery')
+        uses: zoro16/ci-steps/build/android@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+          framework: ${{ inputs.framework }}
+          version: ${{ needs.version.outputs.semver }}
+          build-number-offset: ${{ inputs.build-number-offset }}
+          flavor: ${{ inputs.huawei-flavor }}
+          format: ${{ inputs.appgallery-format }}
+          gradle-args: ${{ inputs.gradle-args }}
+      - if: steps.huawei.outcome == 'success'
+        env:
+          FILE: ${{ steps.huawei.outputs.aab || steps.huawei.outputs.apk }}
+        run: mkdir -p "$RUNNER_TEMP/android/huawei" && cp "$FILE" "$RUNNER_TEMP/android/huawei/"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-unsigned
+          path: ${{ runner.temp }}/android
+          if-no-files-found: error
+
+  ios:
+    needs: [version, vuln-scan]
+    if: ${{ !cancelled() && !failure() && contains(inputs.platforms, 'ios') }}
+    runs-on: ${{ inputs.runs-on-macos }}
+    environment: ${{ inputs.release && inputs.environment || '' }}
+    permissions:
+      contents: read
+    outputs:
+      build-number: ${{ steps.build.outputs.build-number }}
+      version: ${{ steps.build.outputs.version }}
+      bundle-id: ${{ steps.build.outputs.bundle-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - if: needs.version.outputs.js == 'true'
+        uses: zoro16/ci-steps/setup/node@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+      - uses: zoro16/ci-steps/setup/ios@v1
+        with:
+          xcode-version: ${{ inputs.xcode-version }}
+          working-directory: ${{ inputs.working-directory }}
+      - id: build
+        uses: zoro16/ci-steps/build/ios@v1
+        with:
+          working-directory: ${{ inputs.working-directory }}
+          framework: ${{ inputs.framework }}
+          version: ${{ needs.version.outputs.semver }}
+          build-number-offset: ${{ inputs.build-number-offset }}
+          scheme: ${{ inputs.ios-scheme }}
+          signing: ${{ inputs.release && contains(inputs.stores, 'app-store') && inputs.ios-signing || 'none' }}
+          certificate: ${{ inputs.release && secrets.ios-certificate || '' }}
+          certificate-password: ${{ inputs.release && secrets.ios-certificate-password || '' }}
+          provisioning-profiles: ${{ inputs.release && secrets.ios-provisioning-profiles || '' }}
+          api-key-id: ${{ inputs.release && inputs.ios-signing == 'automatic' && secrets.asc-key-id || '' }}
+          api-issuer-id: ${{ inputs.release && inputs.ios-signing == 'automatic' && secrets.asc-issuer-id || '' }}
+          api-private-key: ${{ inputs.release && inputs.ios-signing == 'automatic' && secrets.asc-private-key || '' }}
+      - if: steps.build.outputs.ipa != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-ipa
+          path: ${{ steps.build.outputs.ipa }}
+          if-no-files-found: error
+      - if: steps.build.outputs.app != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-simulator-app
+          path: ${{ steps.build.outputs.app }}
+          if-no-files-found: error
+
+  # The only job that sees the Android key: no checkout, no build, no dependencies.
+  android-sign:
+    needs: android
+    if: ${{ !cancelled() && !failure() && inputs.release && (contains(inputs.stores, 'google-play') || contains(inputs.stores, 'appgallery')) }}
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-unsigned
+          path: ${{ runner.temp }}/android
+      - uses: zoro16/ci-steps/setup/android@v1
+        with:
+          java-version: ${{ inputs.java-version }}
+          cache: 'false'
+      - name: sign the builds
+        uses: zoro16/ci-steps/sign/android@v1
+        with:
+          file: ${{ runner.temp }}/android
+          keystore: ${{ secrets.android-keystore }}
+          keystore-password: ${{ secrets.android-keystore-password }}
+          key-alias: ${{ secrets.android-key-alias }}
+          key-password: ${{ secrets.android-key-password }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-signed
+          path: |
+            ${{ runner.temp }}/android/**/*-signed.aab
+            ${{ runner.temp }}/android/**/*-signed.apk
+          if-no-files-found: error
+          retention-days: 90  # mobile-release.yml uploads the AppGallery file again from here
+
+  google-play:
+    needs: [android, android-sign]
+    if: ${{ !cancelled() && !failure() && inputs.release && contains(inputs.stores, 'google-play') }}
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-signed
+          path: ${{ runner.temp }}/signed
+      - id: file
+        run: |
+          set -- "$RUNNER_TEMP"/signed/play/*-signed.aab
+          [[ -f $1 ]] || { echo "::error::no signed Google Play AAB"; exit 1; }
+          echo "file=$1" >>"$GITHUB_OUTPUT"
+      - uses: zoro16/ci-steps/release/google-play@v1
+        with:
+          package-name: ${{ needs.android.outputs.application-id }}
+          file: ${{ steps.file.outputs.file }}
+          track: ${{ inputs.play-track }}
+          service-account-json: ${{ secrets.play-service-account-json }}
+
+  appgallery:
+    needs: [android, android-sign]
+    if: ${{ !cancelled() && !failure() && inputs.release && contains(inputs.stores, 'appgallery') }}
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-signed
+          path: ${{ runner.temp }}/signed
+      - id: file
+        env:
+          FORMAT: ${{ inputs.appgallery-format }}
+        run: |
+          d=$RUNNER_TEMP/signed/huawei; [[ -d $d ]] || d=$RUNNER_TEMP/signed/play
+          set -- "$d"/*-signed."$FORMAT"
+          [[ -f $1 ]] || { echo "::error::no signed .$FORMAT for AppGallery in $d"; exit 1; }
+          echo "file=$1" >>"$GITHUB_OUTPUT"
+      - uses: zoro16/ci-steps/release/appgallery@v1
+        with:
+          package-name: ${{ needs.android.outputs.application-id }}
+          file: ${{ steps.file.outputs.file }}
+          client-id: ${{ secrets.appgallery-client-id }}
+          client-secret: ${{ secrets.appgallery-client-secret }}
+
+  testflight:
+    needs: ios
+    if: ${{ !cancelled() && !failure() && inputs.release && contains(inputs.stores, 'app-store') }}
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ios-ipa
+          path: ${{ runner.temp }}/ipa
+      - id: file
+        run: |
+          set -- "$RUNNER_TEMP"/ipa/*.ipa
+          [[ -f $1 ]] || { echo "::error::no .ipa"; exit 1; }
+          echo "file=$1" >>"$GITHUB_OUTPUT"
+      - uses: zoro16/ci-steps/release/app-store@v1
+        with:
+          mode: upload
+          file: ${{ steps.file.outputs.file }}
+          bundle-id: ${{ needs.ios.outputs.bundle-id }}
+          version: ${{ needs.ios.outputs.version }}
+          build-number: ${{ needs.ios.outputs.build-number }}
+          testflight-groups: ${{ inputs.testflight-groups }}
+          key-id: ${{ secrets.asc-key-id }}
+          issuer-id: ${{ secrets.asc-issuer-id }}
+          private-key: ${{ secrets.asc-private-key }}
+
+  notify:
+    needs: [version, lint, unit-test, ios-unit-test, integration-test, static-analysis, vuln-scan, android, ios, android-sign, google-play, appgallery, testflight]
+    if: ${{ always() && inputs.release && (inputs.notify-on == 'always' || (inputs.notify-on == 'failure' && contains(needs.*.result, 'failure'))) }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - uses: zoro16/ci-steps/notify/webhook@v1
+        with:
+          webhooks: ${{ secrets.notify-webhooks }}
+          jobs: ${{ toJSON(needs) }}
+          title: ${{ github.repository }} mobile CD ${{ needs.version.outputs.semver }}

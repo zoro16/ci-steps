@@ -63,8 +63,6 @@ runs:
         echo "Bound to $URL as: $who"
         echo "whoami=$who" >>"$GITHUB_OUTPUT"
         export_secret "${PREFIX}BIND_PASSWORD" "$PASSWORD"
-        printf '%sURL=%s\n%sBIND_DN=%s\n' "$PREFIX" "$URL" "$PREFIX" "$BIND_DN" >>"$GITHUB_ENV"
-        printf '%sURL\n%sBIND_DN\n' "$PREFIX" "$PREFIX" >>"$dir/exported"
-        if [[ -n $CA_CERT ]]; then
-          echo "${PREFIX}CA_CERT_FILE=$dir/ldap-ca.pem" >>"$GITHUB_ENV" && echo "${PREFIX}CA_CERT_FILE" >>"$dir/exported"
-        fi
+        export_var "${PREFIX}URL" "$URL"
+        export_var "${PREFIX}BIND_DN" "$BIND_DN"
+        if [[ -n $CA_CERT ]]; then export_var "${PREFIX}CA_CERT_FILE" "$dir/ldap-ca.pem"; fi

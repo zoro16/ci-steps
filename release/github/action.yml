@@ -1,5 +1,7 @@
 name: ci-steps/release/github
-description: Create a git tag and GitHub release for a version (e.g. from ci-steps/version). Re-runs skip an existing release.
+description: >-
+  Create a git tag and release for a version (e.g. from ci-steps/version), with assets: a GitHub release (gh CLI), or
+  on Forgejo / Gitea a release through its API (/api/v1). Re-runs skip an existing release.
 inputs:
   version:
     description: SemVer, e.g. steps.version.outputs.semver
@@ -54,38 +56,5 @@ runs:
         DRAFT: ${{ inputs.draft }}
         PRERELEASE: ${{ inputs.prerelease }}
         DRY_RUN: ${{ inputs.dry-run }}
-      run: |
-        set -euo pipefail
-        [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]] || { echo "::error::not a semver: '$VERSION'"; exit 1; }
-        tag="$PREFIX$VERSION"
-        echo "tag=$tag" >>"$GITHUB_OUTPUT"
-        if [[ $DRY_RUN == true ]]; then
-          shopt -s nullglob globstar
-          while IFS= read -r pattern; do
-            [[ -z $pattern ]] && continue
-            # shellcheck disable=SC2206 # glob expansion intended
-            matched=($pattern)
-            (( ${#matched[@]} )) || { echo "::error::no files match '$pattern'"; exit 1; }
-            echo "would attach: ${matched[*]}"
-          done <<<"$FILES"
-          echo "dry run: would create release $tag at $TARGET"
-          url=''
-        elif url=$(gh release view "$tag" --json url -q .url 2>/dev/null); then
-          echo "::notice::release $tag already exists, skipping"
-        else
-          args=(--target "$TARGET" --title "$tag" --generate-notes)
-          [[ $DRAFT == true ]] && args+=(--draft)
-          if [[ $PRERELEASE == true || ($PRERELEASE == auto && $VERSION == *-*) ]]; then args+=(--prerelease); fi
-          shopt -s nullglob globstar
-          assets=()
-          while IFS= read -r pattern; do
-            [[ -z $pattern ]] && continue
-            # shellcheck disable=SC2206 # glob expansion intended
-            matched=($pattern)
-            (( ${#matched[@]} )) || { echo "::error::no files match '$pattern'"; exit 1; }
-            assets+=("${matched[@]}")
-          done <<<"$FILES"
-          url=$(gh release create "$tag" "${args[@]}" "${assets[@]}")
-        fi
-        echo "url=$url" >>"$GITHUB_OUTPUT"
-        if [[ -n $url ]]; then echo "### Release [$tag]($url)" >>"$GITHUB_STEP_SUMMARY"; else echo "### Release $tag — dry run" >>"$GITHUB_STEP_SUMMARY"; fi
+        API_URL: ${{ github.api_url }}
+      run: '"$GITHUB_ACTION_PATH/release.sh"'

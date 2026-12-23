@@ -8,3 +8,7 @@ target/
 *.gem
 .bundle/
 **/vendor/bundle/
+test/fixtures/android/.gradle/
+test/fixtures/android/build/
+test/fixtures/android/app/build/
+test/fixtures/android/local.properties

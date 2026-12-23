@@ -1,0 +1,54 @@
+name: ci-steps/sign/android
+description: >-
+  Sign an AAB (jarsigner) or APK (zipalign + apksigner, v2/v3 signatures) with your upload or release key, replacing any
+  signature Gradle added (React Native's template signs release builds with the debug key). Run it in a job that
+  checks out no code and builds nothing, so no build script or dependency ever sees the key: download the unsigned
+  build, sign, upload the result. Needs a JDK, and for APKs setup/android with build-tools.
+inputs:
+  file:
+    description: >-
+      The .aab or .apk to sign, or a directory: every .aab / .apk under it. Files are not changed; each signed copy is
+      written next to its file as <name>-signed.aab / .apk.
+    required: true
+  keystore:
+    description: Keystore (JKS or PKCS12), base64-encoded, e.g. secrets.ANDROID_KEYSTORE (base64 -w0 upload.jks).
+    required: true
+  keystore-password:
+    description: Keystore password.
+    required: true
+  key-alias:
+    description: Alias of the key in the keystore.
+    required: true
+  key-password:
+    description: Key password. Empty = the keystore password (PKCS12 keystores have one password).
+    required: false
+    default: ''
+  certificate-sha256:
+    description: >-
+      Expected SHA-256 fingerprint of the signing certificate (as Play Console shows it, colons optional). Fails if the
+      key is not this one, e.g. a keystore secret swapped for another. Empty = no check.
+    required: false
+    default: ''
+outputs:
+  file:
+    description: Path of the signed file (the first, for a directory).
+    value: ${{ steps.sign.outputs.file }}
+  files:
+    description: Paths of every signed file, one per line.
+    value: ${{ steps.sign.outputs.files }}
+  certificate-sha256:
+    description: SHA-256 fingerprint of the signing certificate.
+    value: ${{ steps.sign.outputs.certificate-sha256 }}
+runs:
+  using: composite
+  steps:
+    - id: sign
+      shell: bash
+      env:
+        FILE: ${{ inputs.file }}
+        KEYSTORE: ${{ inputs.keystore }}
+        CI_STEPS_STOREPASS: ${{ inputs.keystore-password }}
+        CI_STEPS_KEYPASS: ${{ inputs.key-password || inputs.keystore-password }}
+        KEY_ALIAS: ${{ inputs.key-alias }}
+        EXPECTED_SHA256: ${{ inputs.certificate-sha256 }}
+      run: '"$GITHUB_ACTION_PATH/sign.sh"'

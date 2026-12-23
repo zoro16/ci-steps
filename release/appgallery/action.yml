@@ -1,0 +1,70 @@
+name: ci-steps/release/appgallery
+description: >-
+  Upload a signed AAB or APK to Huawei AppGallery Connect (Publishing API) as the package of the app's draft version,
+  wait until AppGallery has processed it, and optionally submit the draft for review. AppGallery keeps one draft: CD
+  uploads each build there (testers use AppGallery Connect's open or invited testing); the production release uploads
+  the file CD built for its source tree again and submits it.
+inputs:
+  client-id:
+    description: Client ID of an AppGallery Connect API client (Users and permissions > API key > Connect API, role App administrator).
+    required: true
+  client-secret:
+    description: Key (client secret) of the API client.
+    required: true
+  file:
+    description: Signed .aab or .apk.
+    required: true
+  app-id:
+    description: AppGallery app ID. Empty = looked up from package-name.
+    required: false
+    default: ''
+  package-name:
+    description: Package name, to look up app-id.
+    required: false
+    default: ''
+  submit:
+    description: Submit the draft for review after the upload.
+    required: false
+    default: 'false'
+  remark:
+    description: Note to the reviewers (submit true), at most 300 characters.
+    required: false
+    default: ''
+  chinese-mainland:
+    description: >-
+      Release in the Chinese mainland: true | false. AppGallery requires it for apps registered outside the mainland.
+      Empty = not sent.
+    required: false
+    default: ''
+  timeout:
+    description: Seconds to wait for AppGallery to process the package and, with submit, for it to accept the submission.
+    required: false
+    default: '1200'
+  api-url:
+    description: AppGallery Connect API root (tests point it at a stub).
+    required: false
+    default: https://connect-api.cloud.huawei.com
+outputs:
+  app-id:
+    description: AppGallery app ID.
+    value: ${{ steps.agc.outputs.app-id }}
+  package-id:
+    description: ID AppGallery gave the uploaded package.
+    value: ${{ steps.agc.outputs.package-id }}
+runs:
+  using: composite
+  steps:
+    - id: agc
+      shell: bash
+      env:
+        CLIENT_ID: ${{ inputs.client-id }}
+        CLIENT_SECRET: ${{ inputs.client-secret }}
+        FILE: ${{ inputs.file }}
+        APP_ID: ${{ inputs.app-id }}
+        PACKAGE_NAME: ${{ inputs.package-name }}
+        SUBMIT: ${{ inputs.submit }}
+        REMARK: ${{ inputs.remark }}
+        CHINESE_MAINLAND: ${{ inputs.chinese-mainland }}
+        TIMEOUT: ${{ inputs.timeout }}
+        API_URL: ${{ inputs.api-url }}
+      run: '"$GITHUB_ACTION_PATH/appgallery.sh"'

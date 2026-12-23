@@ -1,0 +1,27 @@
+// Gradle init script from ci-steps/build/android (and lint/android): applied with --init-script, it changes no file
+// in the project. Every application variant gets the version from the CI run, however the project declares its own
+// (literals in build.gradle, React Native's template, Cordova's config.xml, …):
+//   CI_STEPS_VERSION_CODE  versionCode (an integer)
+//   CI_STEPS_VERSION_NAME  versionName
+//   CI_STEPS_LINT_SARIF    true: Android Lint also writes a SARIF report
+def code = System.getenv('CI_STEPS_VERSION_CODE')
+def name = System.getenv('CI_STEPS_VERSION_NAME')
+def sarif = System.getenv('CI_STEPS_LINT_SARIF') == 'true'
+allprojects {
+  pluginManager.withPlugin('com.android.application') {
+    // AGP's classes aren't on the init script's classpath: reach the extensions by name. The explicit Action picks
+    // the Groovy-friendly onVariants overload (the other takes a Kotlin function).
+    def components = extensions.getByName('androidComponents')
+    components.onVariants(components.selector().all(), { variant ->
+      variant.outputs.each { output ->
+        if (code) { output.versionCode.set(code as Integer) }
+        if (name) { output.versionName.set(name) }
+      }
+    } as org.gradle.api.Action)
+  }
+  if (sarif) {
+    ['com.android.application', 'com.android.library'].each { id ->
+      pluginManager.withPlugin(id) { extensions.getByName('android').lint.sarifReport = true }
+    }
+  }
+}

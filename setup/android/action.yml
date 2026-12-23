@@ -1,0 +1,50 @@
+name: ci-steps/setup/android
+description: >-
+  JDK and Android SDK for Gradle builds of React Native, Expo, Capacitor (Ionic), Cordova, Flutter and native apps.
+  Uses the runner's SDK (ANDROID_HOME) or installs the command-line tools (checksum-verified), and accepts the SDK
+  licences so Gradle downloads the platforms and build tools the project asks for. Linux and macOS.
+inputs:
+  java-version:
+    description: JDK version (AGP 8/9 need 17 or newer).
+    required: false
+    default: '17'
+  java-distribution:
+    description: JDK distribution (actions/setup-java names).
+    required: false
+    default: temurin
+  packages:
+    description: Extra sdkmanager packages, newline-separated, e.g. ndk;27.3.13750724 or build-tools;36.0.0.
+    required: false
+    default: ''
+  cache:
+    description: Cache Gradle dependencies and wrappers between runs. Turn off in jobs that sign or publish.
+    required: false
+    default: 'true'
+outputs:
+  android-home:
+    description: Android SDK root (also exported as ANDROID_HOME and ANDROID_SDK_ROOT).
+    value: ${{ steps.sdk.outputs.android-home }}
+  java-home:
+    description: JDK path (JAVA_HOME).
+    value: ${{ steps.java.outputs.path }}
+runs:
+  using: composite
+  steps:
+    # setup-java's Gradle cache fails when no Gradle file exists yet (Expo before prebuild, Cordova before prepare).
+    - id: gradle
+      shell: bash
+      run: |
+        if [[ -n $(find . -maxdepth 4 \( -name '*.gradle' -o -name '*.gradle.kts' -o -name gradle-wrapper.properties \) -not -path '*/node_modules/*' -print -quit) ]]; then
+          echo "found=true" >>"$GITHUB_OUTPUT"
+        fi
+    - id: java
+      uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      with:
+        java-version: ${{ inputs.java-version }}
+        distribution: ${{ inputs.java-distribution }}
+        cache: ${{ inputs.cache == 'true' && steps.gradle.outputs.found == 'true' && 'gradle' || '' }}
+    - id: sdk
+      shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+      run: '"$GITHUB_ACTION_PATH/sdk.sh"'

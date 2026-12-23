@@ -1,0 +1,92 @@
+name: ci-steps/build/android
+description: >-
+  Build the Android app (AAB and/or APK) of a React Native, Expo, Capacitor (Ionic), Cordova, Flutter or native project,
+  with the version from CI: versionName is the release's X.Y.Z, versionCode the build number. Changes no file: a Gradle
+  init script overrides whatever the project declares. The output is not signed with your key (Gradle's own signing,
+  e.g. React Native's debug key, is replaced by sign/android). Run setup/android (and setup/node for JS frameworks) first.
+inputs:
+  working-directory:
+    description: App root (package.json, pubspec.yaml, or the Gradle project of a native app).
+    required: false
+    default: .
+  framework:
+    description: auto, react-native, expo, capacitor, cordova, flutter or native.
+    required: false
+    default: auto
+  version:
+    description: Release version (semver, e.g. from the version action). versionName is its X.Y.Z unless version-name is set.
+    required: true
+  version-name:
+    description: versionName to use instead of the X.Y.Z of version (e.g. the full semver).
+    required: false
+    default: ''
+  build-number:
+    description: versionCode. Empty = commits up to HEAD plus build-number-offset (needs fetch-depth 0).
+    required: false
+    default: ''
+  build-number-offset:
+    description: Added to the commit count, e.g. to stay above versionCodes uploaded before ci-steps.
+    required: false
+    default: '0'
+  format:
+    description: aab (Google Play, AppGallery), apk (AppGallery, direct installs, emulator tests) or aab,apk.
+    required: false
+    default: aab
+  module:
+    description: Gradle application module.
+    required: false
+    default: app
+  build-type:
+    description: Gradle build type.
+    required: false
+    default: release
+  flavor:
+    description: Product flavor, e.g. huawei for an app with a Google and a Huawei flavor. Empty = none.
+    required: false
+    default: ''
+  gradle-args:
+    description: Extra Gradle arguments, space-separated (e.g. -PreactNativeArchitectures=arm64-v8a).
+    required: false
+    default: ''
+  web-build:
+    description: Command that builds the web assets of a Capacitor or Cordova app. Empty = npm run build if present.
+    required: false
+    default: ''
+outputs:
+  aab:
+    description: Path of the AAB (format aab).
+    value: ${{ steps.build.outputs.aab }}
+  apk:
+    description: Path of the APK (format apk).
+    value: ${{ steps.build.outputs.apk }}
+  version-code:
+    description: versionCode built.
+    value: ${{ steps.build.outputs.version-code }}
+  version-name:
+    description: versionName built.
+    value: ${{ steps.build.outputs.version-name }}
+  application-id:
+    description: applicationId built.
+    value: ${{ steps.build.outputs.application-id }}
+  framework:
+    description: Framework detected.
+    value: ${{ steps.build.outputs.framework }}
+runs:
+  using: composite
+  steps:
+    - id: build
+      shell: bash
+      env:
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        FRAMEWORK: ${{ inputs.framework }}
+        VERSION: ${{ inputs.version }}
+        VERSION_NAME: ${{ inputs.version-name }}
+        BUILD_NUMBER: ${{ inputs.build-number }}
+        BUILD_NUMBER_OFFSET: ${{ inputs.build-number-offset }}
+        FORMAT: ${{ inputs.format }}
+        MODULE: ${{ inputs.module }}
+        BUILD_TYPE: ${{ inputs.build-type }}
+        FLAVOR: ${{ inputs.flavor }}
+        GRADLE_ARGS: ${{ inputs.gradle-args }}
+        WEB_BUILD: ${{ inputs.web-build }}
+      run: '"$GITHUB_ACTION_PATH/build.sh"'

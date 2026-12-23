@@ -1,0 +1,12 @@
+# Copied to .github/workflows/ci.yml by self-test: lint/workflows must fail on it (script injection from a PR title,
+# a tag-pinned third-party action, an input the action doesn't have). Not .yml here, so nothing lints it in place.
+name: bad
+on: pull_request
+jobs:
+  x:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: some-org/some-action@v1
+        with: {nod-version: 20}
+      - run: echo "${{ github.event.pull_request.title }}"

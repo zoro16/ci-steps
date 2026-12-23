@@ -163,6 +163,9 @@ jobs:
           private-key: ${{ secrets.app-private-key }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ steps.check.outputs.repo }}
+          # Only what deploy/manifests needs (push, or a branch and a pull request), not every permission the App has.
+          permission-contents: write
+          permission-pull-requests: write
       - id: manifests
         uses: zoro16/ci-steps/deploy/manifests@v1
         with:

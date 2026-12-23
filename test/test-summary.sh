@@ -30,6 +30,12 @@ check ruby '1 runs, 1 assertions, 0 failures, 0 errors, 0 skips' 'unit tests: 1 
   coverage/.last_run.json '{"result":{"line":92.5}}'
 check dotnet 'Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1' 'unit tests: 1 passed, 0 failed, 0 skipped; line coverage 66.7%' \
   TestResults/0f1e/coverage.cobertura.xml '<coverage line-rate="0.6667" branch-rate="0.5" version="1.9">'
+# Gradle's JUnit XML: testsuite attributes, summed over files; failures and errors both fail.
+JUNIT_DIR=$t/w/results check android 'BUILD FAILED' "unit tests: 2 passed, 2 failed, 1 skipped; $none" \
+  results/TEST-dev.cisteps.fixture.GreetingTest.xml '<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="dev.cisteps.fixture.GreetingTest" tests="5" skipped="1" failures="1" errors="1" timestamp="2026-12-23T10:00:00">'
+check ios $'Test Suite \'All tests\' started\nExecuted 5 tests, with 1 failure (0 unexpected) in 0.012 (0.020) seconds\nExecuted 7 tests, with 2 failures (0 unexpected) in 0.1 (0.2) seconds' \
+  "unit tests: 5 passed, 2 failed, 0 skipped; $none"
 check node 'no summary here' ''
 [[ $fails == 0 ]] && echo "test-summary: ok"
 exit "$fails"
