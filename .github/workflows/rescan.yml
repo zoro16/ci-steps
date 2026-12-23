@@ -29,7 +29,7 @@ on:
         type: string
         default: CRITICAL,HIGH
       codeql:
-        description: Upload the SARIF to code scanning (needs security-events write; off for private repos without GitHub Advanced Security).
+        description: Upload the SARIF to code scanning (needs security-events write). Skipped with a warning where the repository has no code scanning (private without GitHub Code Security); the scans still gate, and the SARIF is kept as an artifact.
         type: boolean
         default: true
       aws-role:

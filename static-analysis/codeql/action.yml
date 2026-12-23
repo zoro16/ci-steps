@@ -1,7 +1,8 @@
 name: ci-steps/static-analysis/codeql
 description: >
   CodeQL SAST for any CodeQL language (ruby, rust, csharp, java-kotlin, python, swift, actions, …). Languages with their
-  own static-analysis action (node, go) already include CodeQL. Needs security-events write.
+  own static-analysis action (node, go) already include CodeQL. Needs security-events write. Skipped with a warning
+  where the repository has no code scanning (private repositories without GitHub Code Security, Forgejo).
 inputs:
   language:
     description: CodeQL language, e.g. ruby, rust, csharp.
@@ -21,17 +22,25 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+    - id: forge
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        WHAT: CodeQL
+      run: '"$GITHUB_ACTION_PATH/../../lib/forge.sh"'
+    - if: steps.forge.outputs.code-scanning == 'true'
+      uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
       with:
         languages: ${{ inputs.language }}
         build-mode: ${{ inputs.build-mode }}
         source-root: ${{ inputs.working-directory }}
-    - if: inputs.build-mode == 'manual'
+    - if: steps.forge.outputs.code-scanning == 'true' && inputs.build-mode == 'manual'
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
         BUILD: ${{ inputs.build-command }}
       run: bash -euo pipefail -c "${BUILD:?build-command is required for build-mode manual}"
-    - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+    - if: steps.forge.outputs.code-scanning == 'true'
+      uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
       with:
         category: /language:${{ inputs.language }}/${{ inputs.working-directory }}

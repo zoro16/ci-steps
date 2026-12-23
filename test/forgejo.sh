@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# The Forgejo paths of the actions, against test/fixtures/forgejo/stub.py: forge detection, release/github through
-# the Forgejo API (create, assets, re-run), and the jq download for runner images without jq.
+# The Forgejo paths of the actions, against test/fixtures/forgejo/stub.py: forge and code scanning detection
+# (lib/forge.sh), release/github through the Forgejo API (create, assets, re-run), and the jq download for runner
+# images without jq.
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 work=$(mktemp -d)
@@ -18,6 +19,22 @@ mkdir -p "$RUNNER_TEMP"
 
 if [[ $(bash -c "source '$root/lib/common.sh'; forge") == github ]]; then pass "forge: github by default"; else fail "forge default"; fi
 if [[ $(FORGEJO_SERVER_URL=https://codeberg.org bash -c "source '$root/lib/common.sh'; forge") == forgejo ]]; then pass "forge: forgejo"; else fail "forge forgejo"; fi
+
+# lib/forge.sh: code scanning only where the repository has it; nothing is asked when nothing would use it.
+scan() {  # repo, what -> "forge code-scanning", warnings in $work/scan.log
+  : >"$work/scan.out"
+  env GITHUB_OUTPUT="$work/scan.out" GITHUB_API_URL="http://127.0.0.1:$port/gh" GITHUB_REPOSITORY="$1" GH_TOKEN=forgejo-token \
+    WHAT="$2" "${@:3}" "$root/lib/forge.sh" >"$work/scan.log" 2>&1
+  echo "$(sed -n 's/^forge=//p' "$work/scan.out") $(sed -n 's/^code-scanning=//p' "$work/scan.out")"
+}
+if [[ $(scan org/public 'SARIF upload') == 'github true' && $(scan org/fresh CodeQL) == 'github true' ]]; then
+  pass "code scanning: on for a public repository, and before its first upload"; else fail "code scanning on: $(cat "$work/scan.log")"; fi
+if [[ $(scan org/private 'SARIF upload') == 'github false' ]] && grep -q 'SARIF upload skipped.*HTTP 403: Advanced Security.*GitHub Code Security' "$work/scan.log"; then
+  pass "code scanning: off, with a warning, for a private repository without Code Security"; else fail "code scanning private: $(cat "$work/scan.log")"; fi
+if [[ $(scan org/public '') == 'github false' && ! -s $work/scan.log ]]; then pass "code scanning: not asked when nothing uploads"; else fail "code scanning unasked: $(cat "$work/scan.log")"; fi
+if [[ $(scan org/public CodeQL FORGEJO_SERVER_URL=https://codeberg.org) == 'forgejo false' ]] && grep -q 'Forgejo has no code scanning' "$work/scan.log"; then
+  pass "code scanning: off on Forgejo"; else fail "code scanning on Forgejo: $(cat "$work/scan.log")"; fi
+if [[ $(scan org/public CodeQL GITHUB_API_URL=http://127.0.0.1:1) == 'github false' ]]; then pass "code scanning: off when the API can't be reached"; else fail "code scanning unreachable: $(cat "$work/scan.log")"; fi
 
 rel() { env FORGEJO_SERVER_URL="http://127.0.0.1:$port" API_URL="http://127.0.0.1:$port/api/v1" GH_REPO=org/app GH_TOKEN=forgejo-token \
   PREFIX=v TARGET=0123456789abcdef0123456789abcdef01234567 DRAFT=false PRERELEASE=auto DRY_RUN=false "$@" "$root/release/github/release.sh"; }

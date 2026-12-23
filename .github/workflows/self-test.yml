@@ -47,7 +47,7 @@ jobs:
         run: test/compat.sh
       - name: release tags turn into versions only on main
         run: test/release-tag.sh
-      - name: Forgejo paths (release API, forge detection, jq download)
+      - name: Forgejo paths and code scanning detection (release API, lib/forge.sh, jq download)
         run: test/forgejo.sh
       - name: unit-test summary parser
         run: test/test-summary.sh

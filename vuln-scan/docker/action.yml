@@ -45,6 +45,7 @@ runs:
     - id: forge
       shell: bash
       env:
+        GH_TOKEN: ${{ github.token }}
         WHAT: ${{ inputs.upload-sarif == 'true' && 'SARIF upload' || '' }}
       run: '"$GITHUB_ACTION_PATH/../../lib/forge.sh"'
     - id: scan
@@ -64,7 +65,7 @@ runs:
         SARIF: ${{ steps.scan.outputs.sarif }}
         IMAGE: ${{ inputs.image }}
       run: '"$GITHUB_ACTION_PATH/../../lib/sarif-report.sh" "$SARIF" "Trivy image $IMAGE"'
-    - if: always() && inputs.upload-sarif == 'true' && steps.forge.outputs.forge == 'github' && steps.scan.outputs.sarif != ''
+    - if: always() && inputs.upload-sarif == 'true' && steps.forge.outputs.code-scanning == 'true' && steps.scan.outputs.sarif != ''
       uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
       with:
         sarif_file: ${{ steps.scan.outputs.sarif }}

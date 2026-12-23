@@ -21,6 +21,7 @@ Reusable GitHub Actions **composite actions**, one per CI step (they run on Forg
 | `auth/command` | Escape hatch: any command that prints `{"ENV": "value"}`, e.g. 1Password, Doppler, Infisical, your own script |
 | `auth/cleanup` | Revoke tokens and blank exported vars. **Run last with `if: always()`** |
 | `version` | GitVersion 7 → `semver`, `major-minor-patch`, `major`, `sha`, … |
+| `version/tag` | The version of a pushed release tag (`v1.4.0` → `1.4.0`), refused unless the tag is `<tag-prefix><semver>` on a commit of `main` |
 | `vuln-scan/common` | Trivy (dependencies, licences, IaC misconfig) and gitleaks (secrets), SARIF to code scanning; vulnerabilities with no fix are listed, not failed. Linux runners |
 | `release/github` | Tag and release for a version with assets: GitHub (gh), or Forgejo / Gitea through their API; re-runs skip an existing release |
 | `lint/workflows` | Checks the repository's own CI: actionlint and zizmor (script injection, unpinned or impostor actions, excessive permissions, persisted credentials) over `.github/workflows`, `.forgejo/workflows` and every `action.yml`. `ci.yml` runs it (`workflow-lint`) |
@@ -234,10 +235,10 @@ Granting more than a workflow needs is harmless, because the jobs ask for less. 
 
 Every language has two modes; ready-to-copy callers live in [`examples/`](examples):
 
-- **Package** (`examples/<language>/`): `ci.yml` on pull requests, `release.yml` on merges to production, which runs the stages again and publishes the package (npm, crates.io, RubyGems, NuGet, GoReleaser binaries, or a tag and GitHub release for Go and Terraform modules).
-- **Image** (`examples/image/`): `ci.yml` (the language's stages, then the image's), `cd.yml` (push to ECR, deploy to dev and staging) and `release.yml` (promote to production). Set `language:` to the app's language, or `none` for a repository that is only a Dockerfile.
+- **Package** (`examples/<language>/`): `ci.yml` on pull requests, `release.yml` on a release tag on `main`, which runs the stages again on the tagged commit and publishes the package (npm, crates.io, RubyGems, NuGet, GoReleaser binaries, or a tag and GitHub release for Go and Terraform modules).
+- **Image** (`examples/image/`): `ci.yml` (the language's stages, then the image's), `cd.yml` (push to ECR, deploy to dev and staging) and `release.yml` (a release tag on `main`: promote to production). Set `language:` to the app's language, or `none` for a repository that is only a Dockerfile.
 
-Copy `examples/GitVersion.yml` too, so the production branch gets plain versions. `ci.yml` runs under act once per language against the fixtures (`test/workflows/golden.yml`).
+Releases follow GitHub Flow: everything merges to `main`, and a release is a tag on `main` (see [Releases](#releases-a-tag-on-main)). `ci.yml` runs under act once per language against the fixtures (`test/workflows/golden.yml`).
 
 ### Monorepos
 
@@ -333,8 +334,8 @@ jobs:
 ```
 
 ```yaml
-# .github/workflows/production.yml: every merge to production. Promote the image staging ran, release, deploy.
-on: {push: {branches: [production]}}
+# .github/workflows/production.yml: a release tag on main (v1.4.0). Promote the image staging ran, release, deploy.
+on: {push: {tags: ['v*']}}
 jobs:
   release:
     uses: zoro16/ci-steps/.github/workflows/release.yml@v1
@@ -356,18 +357,28 @@ The `permissions` are the most any job inside asks for (GitHub checks that befor
 How the pieces fit:
 - **Overlays pin the digest.** `deploy/manifests` sets `images: [{name: api, newName: <ECR repo>, newTag: <version>, digest: sha256:…}]` in the overlay's `kustomization.yaml`; kustomize then runs `<repo>@<digest>`, so a moved tag can't change what runs. Dev and staging are pushed to the manifests repo (retrying if another deploy pushed first); production is a pull request.
 - **Helm charts** (an Argo CD / Flux app with per-environment values files): point the overlay at the values file (`dev-overlay: apps/api/values-dev.yaml`) and set `image-name` to the image map's key (`image`, or `api.image` in an umbrella chart). `deploy/manifests` sets `repository`, `tag` and, if the chart has one, `digest`; otherwise the digest goes into the tag (`1.4.0@sha256:…`), which a `repository:tag` template renders as a pinned reference. `apply: true` needs a Kustomize overlay; Helm values are rendered by Argo CD / Flux.
-- **Production runs the image staging ran.** CD tags every image `tree-<git tree hash>`. On `production`, `promote.yml` looks up the image for its own source tree and adds the release tags (`1.4.0`, `1.4`, `1`, `latest`) to that digest without rebuilding. Merge commits, squash merges and fast-forwards all keep the tree of `main`; a fix committed only on `production` doesn't, and the release fails rather than ship an image nobody tested (build it on `main` first). Before tagging, it checks the image's cosign signature: it must come from a workflow run of this repository on `main` (CD signs by default) and name this same source tree, so someone who can only push to the registry can neither plant a `tree-*` image nor point the tag at an older signed one.
+- **Production runs the image staging ran.** CD tags every image `tree-<git tree hash>`. For a release tag, `promote.yml` looks up the image for the tagged commit's source tree and adds the release tags (`1.4.0`, `1.4`, `1`, `latest`) to that digest without rebuilding. With a production branch instead, merge commits, squash merges and fast-forwards all keep the tree of `main`; a fix committed only on `production` doesn't, and the release fails rather than ship an image nobody tested (build it on `main` first). Before tagging, it checks the image's cosign signature: it must come from a workflow run of this repository on `main` (CD signs by default) and name this same source tree, so someone who can only push to the registry can neither plant a `tree-*` image nor point the tag at an older signed one.
 - **Registries with immutable tags** (Artifact Registry immutable tags, ECR `IMMUTABLE`): set `immutable-tags: true` on `cd.yml` and `release.yml` (or `docker.yml` / `promote.yml`). The moving tags `1.2`, `1` and `latest` are skipped; the exact version, `sha-*` and `tree-*` still work, so promotion is unchanged. If a tree was built before (a revert back to earlier content), its `tree-*` tag stays on the first image and production promotes that one. A re-run of an image job that already pushed fails, because its version tag exists: re-run only the failed jobs.
 - **Licences** are checked by default (`vuln-scanners: vuln,misconfig,license` on `ci.yml`, `cd.yml` and the language workflows) and fail at the same severities as vulnerabilities: Trivy rates forbidden licences (AGPL and the like) CRITICAL and restricted ones (GPL, LGPL) HIGH. The source scan reads them from lockfiles that record them (npm's) and installed packages; Go, Rust, Ruby and Python lockfiles don't, so for those the image scan is the check. The image scan covers application dependencies only: OS packages (GPL coreutils) would flag every distro image. To allow one, list its name (`LGPL-2.1-only`) in `.trivyignore` in the project directory (the Docker build context for the image); to turn the check off, drop `license` from `vuln-scanners`.
-- **Versions** come from GitVersion on each branch. Give the production branch a stable label in your `GitVersion.yml` (`calculation: {branches: {production: {regex: ^production$, label: '', increment: Patch, mode: ContinuousDeployment}}}`, GitVersion 7's layout; see `examples/GitVersion.yml`), or releases are tagged as pre-releases.
+- **Versions:** a release is the version of its tag. Builds on `main` get GitVersion's numbering, a pre-release of the next version (`1.4.1-3` after `v1.4.0`). With a production branch, give it a stable label in your `GitVersion.yml` (`calculation: {branches: {production: {regex: ^production$, label: '', increment: Patch, mode: ContinuousDeployment}}}`, GitVersion 7's layout; see `examples/GitVersion.yml`), or releases are tagged as pre-releases.
 - **Wait for Argo CD** (`argocd-server`, `dev-argocd-application`, `staging-argocd-application`, secret `argocd-token`): after pushing, each deploy job polls Argo CD's API until the app has synced this commit (or a later one) and is Synced and Healthy on the new digest, so staging only starts once dev runs, and the notification reports the rollout, not just the commit. It fails early when the app turns Degraded on this deploy, or the sync of this commit fails, and at once on a bad token. The token needs only `applications, get` (an Argo CD account with `apiKey`, policy `p, role:ci, applications, get, */*, allow`), and the runner must reach the API server: a self-hosted runner, or the API exposed with TLS. Production in `release.yml` is a pull request by default and can't be waited on; with `production-mode: push`, set `production-argocd-application`. Flux isn't covered.
 - **Vulnerabilities after the build.** CD scans each image once, and new CVEs keep being published. `release.yml` scans the exact digest again before tagging it (`scan: true`): fixable HIGH/CRITICAL ones stop the release. `rescan.yml` (see `examples/image/rescan.yml`) scans the latest release's image on a schedule and posts to chat when it finds fixable ones. Every scan also lists the HIGH/CRITICAL vulnerabilities that have **no fix**: they don't fail anything (`ignore-unfixed`), but they appear as a warning and in the run summary, per package with Trivy's status. `will_not_fix` or `end_of_life` there means no fix is coming: replace the package or the base image. CVEs accepted in `.trivyignore` are listed too (`--show-suppressed`).
 - **Metrics.** Every unit-test action writes a summary table on the run page: tests passed, failed and skipped (parsed from the runner's own summary: go test, cargo test, RSpec / Minitest, dotnet test, terraform test, node --test, Jest, Vitest) and line coverage when the run leaves a report (Go always; Istanbul `coverage-summary.json`, `lcov.info`, SimpleCov or Cobertura from your own test setup). `metrics.yml` (see `examples/image/metrics.yml`) reports DORA metrics from the deployments GitHub records for each `environment:` job. In pull-request mode a production "deployment" is the PR being opened, and a failure is a failed deploy run, not an incident.
 - **Apply from the workflow** (`apply: true`) assumes the environment's AWS role, writes a kubeconfig for the EKS cluster and `kubectl apply`s the overlay (server-side), waiting for rollouts. It isn't available with `mode: pr`; there Argo CD / Flux applies on merge, or a workflow in the manifests repository runs `auth/aws` → `auth/kubernetes` (`method: eks`) → `deploy/kubernetes` on push.
 
-### Production from a release tag instead of a branch
+### Releases: a tag on main
 
-`release.yml` (and `promote.yml` and `mobile-release.yml`) can also run on a release tag, with `on: {push: {tags: ['v*']}}` instead of the production branch. The tag is the version: `v1.4.0` releases 1.4.0, and `tag-prefix` sets the `v`. The tag must be on a commit of `main` (`signed-ref`), because only there did CD build, scan and sign an image; a tag anywhere else stops the release. Everything after that is the same: the digest staging ran is promoted, and production is still a pull request in the manifests repository. With tags, no production branch and no production label in `GitVersion.yml` are needed. Protect `refs/tags/v*` with a ruleset so only release managers can create tags. `test/release-tag.sh` checks this handling and that the workflows share it.
+Releases follow GitHub Flow (trunk-based). Everything merges to `main`, CD deploys `main` to dev and staging, and a release is a tag on `main`: `on: {push: {tags: ['v*']}}`, as in every `release.yml` under `examples/`.
+- **The tag is the version.** `v1.4.0` releases 1.4.0; `tag-prefix` sets the `v` (`api/v` in a monorepo).
+- **The tag must be on a commit of `main`.** `version/tag` refuses any other tag, because CI and CD never ran on its commit.
+- **What a tag releases:**
+  - Images: the digest that staging ran is promoted, and production is a pull request in the manifests repository.
+  - Packages: the stages run again on the tagged commit before publishing.
+  - Mobile apps: the store builds CD uploaded for that commit are promoted.
+- **Protect `refs/tags/v*` with a ruleset**, so only release managers can create release tags.
+- **A production branch still works**, for repositories that haven't moved: use `on: {push: {branches: [production]}}`, and copy `examples/GitVersion.yml` so its releases get plain versions.
+
+`test/release-tag.sh` checks `version/tag`, and that every release workflow uses it.
 
 ### Mobile apps
 
@@ -394,7 +405,12 @@ Status: the Android actions ran locally on a fixture app (AGP 9 and 8). The stor
 
 ### Scanner results without GitHub Code Security
 
-Code scanning (CodeQL, and SARIF uploaded by any scanner) is free on public repositories. Private repositories need GitHub Code Security, part of GitHub Advanced Security and paid per active committer. Without it, set `codeql: false` on the golden-path workflows. The scanners still run and still fail the build. Their findings appear on the run page as a table and as file and line annotations on the pull request. The SARIF files are kept as a `sarif-<language>` artifact (`sarif-docker`, `sarif-mobile`), which you can import into a self-hosted tool such as DefectDojo. Scanners called as actions do the same with `upload-sarif: 'false'`.
+Code scanning (CodeQL, and SARIF uploaded by any scanner) is free on public repositories. Private repositories need GitHub Code Security, part of GitHub Advanced Security and paid per active committer. Nothing has to be set for either case:
+- **The check.** Each action that would use code scanning asks the repository's code scanning API once whether it is available.
+- **Where it isn't:** CodeQL and the SARIF upload are skipped with a warning. CodeQL's licence doesn't cover private code without Code Security, so it isn't run at all. The other scanners still run and still fail the build. Their findings appear on the run page as a table and as file and line annotations on the pull request, and the golden paths keep every SARIF file as a `sarif-<language>` artifact (`sarif-docker`, `sarif-mobile`), which you can import into a self-hosted tool such as DefectDojo.
+- **Public repositories,** and private ones with Code Security, keep uploading.
+
+`codeql: false` skips CodeQL and uploads without the check. On .NET, Ruby and Rust it also saves the runner of the static-analysis job, whose only tool is CodeQL.
 
 ### Checking your own workflows
 

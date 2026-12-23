@@ -135,24 +135,13 @@ jobs:
               *) echo "::error::stores: unknown store '$s' (google-play, appgallery, app-store)"; exit 1 ;;
             esac
           done
-      # Same check as promote.yml: a release tag must be <prefix><semver> on the branch CD builds on.
+      # A release tag must be <prefix><semver> on the branch CD builds on.
       - id: tag
         if: github.ref_type == 'tag'
-        env:
-          TAG: ${{ github.ref_name }}
-          PREFIX: ${{ inputs.tag-prefix }}
-          SIGNED_REF: ${{ inputs.signed-ref }}
-        run: |
-          v=${TAG#"$PREFIX"}
-          if [[ $TAG != "$PREFIX"* || ! $v =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::tag $TAG is not $PREFIX<semver> (tag-prefix '$PREFIX')"; exit 1
-          fi
-          branch=${SIGNED_REF#refs/heads/}
-          git rev-parse -q --verify "refs/remotes/origin/$branch" >/dev/null || { echo "::error::no origin/$branch in the checkout"; exit 1; }
-          git merge-base --is-ancestor HEAD "origin/$branch" \
-            || { echo "::error::$TAG is on a commit that isn't on $branch: CD never built it. Tag a commit of $branch."; exit 1; }
-          echo "semver=$v" >>"$GITHUB_OUTPUT"
-          echo "release $v from tag $TAG ($(git rev-parse --short HEAD) on $branch)"
+        uses: zoro16/ci-steps/version/tag@v1
+        with:
+          tag-prefix: ${{ inputs.tag-prefix }}
+          ref: ${{ inputs.signed-ref }}
       - id: v
         if: github.ref_type != 'tag'
         uses: zoro16/ci-steps/version@v1

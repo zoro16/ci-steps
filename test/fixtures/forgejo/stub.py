@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Stub of the Forgejo / Gitea API (/api/v1) for test/forgejo.sh: releases (by tag, create, assets) and pulls
-(create, list). Token "forgejo-token". Usage: stub.py PORT."""
+(create, list); plus GitHub's code scanning analyses list under /gh, as a public repository (org/public), one with
+nothing uploaded yet (org/fresh) and a private one without GitHub Code Security (org/private) answer it.
+Token "forgejo-token". Usage: stub.py PORT."""
 import json, re, sys
 from urllib.parse import parse_qs
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -29,6 +31,12 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, S)
         if self.headers.get("Authorization") not in ("token forgejo-token", "Bearer forgejo-token"):
             return self.send(401, {"message": "user does not exist"})
+        mc = re.match(r"^/gh/repos/([^/]+/[^/]+)/code-scanning/analyses$", path)
+        if mc:
+            return {"org/public": lambda: self.send(200, []),
+                    "org/fresh": lambda: self.send(404, {"message": "no analysis found"}),
+                    }.get(mc.group(1), lambda: self.send(403, {
+                        "message": "Advanced Security must be enabled for this repository to use code scanning."}))()
         mr = re.match(r"^/api/v1/repos/([^/]+/[^/]+)/(.*)$", path)
         if not mr:
             return self.send(404, {"message": "not found"})

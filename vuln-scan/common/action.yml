@@ -41,6 +41,7 @@ runs:
     - id: forge
       shell: bash
       env:
+        GH_TOKEN: ${{ github.token }}
         WHAT: ${{ inputs.upload-sarif == 'true' && 'SARIF upload' || '' }}
       run: '"$GITHUB_ACTION_PATH/../../lib/forge.sh"'
     - id: scan
@@ -58,19 +59,19 @@ runs:
       env:
         SARIF: ${{ steps.scan.outputs.trivy-sarif }}
         PREFIX: ${{ inputs.working-directory }}
-        ANNOTATE: ${{ inputs.upload-sarif != 'true' || steps.forge.outputs.forge != 'github' }}
+        ANNOTATE: ${{ inputs.upload-sarif != 'true' || steps.forge.outputs.code-scanning != 'true' }}
       run: '"$GITHUB_ACTION_PATH/../../lib/sarif-report.sh" "$SARIF" Trivy'
     - if: always() && steps.scan.outputs.gitleaks-sarif != ''
       shell: bash
       env:
         SARIF: ${{ steps.scan.outputs.gitleaks-sarif }}
       run: '"$GITHUB_ACTION_PATH/../../lib/sarif-report.sh" "$SARIF" gitleaks'  # scan.sh already annotates each leak
-    - if: always() && inputs.upload-sarif == 'true' && steps.forge.outputs.forge == 'github' && steps.scan.outputs.trivy-sarif != ''
+    - if: always() && inputs.upload-sarif == 'true' && steps.forge.outputs.code-scanning == 'true' && steps.scan.outputs.trivy-sarif != ''
       uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
       with:
         sarif_file: ${{ steps.scan.outputs.trivy-sarif }}
         category: trivy
-    - if: always() && inputs.upload-sarif == 'true' && steps.forge.outputs.forge == 'github' && steps.scan.outputs.gitleaks-sarif != ''
+    - if: always() && inputs.upload-sarif == 'true' && steps.forge.outputs.code-scanning == 'true' && steps.scan.outputs.gitleaks-sarif != ''
       uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
       with:
         sarif_file: ${{ steps.scan.outputs.gitleaks-sarif }}

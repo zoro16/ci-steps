@@ -31,7 +31,7 @@ As built (2026-12-23); `auth/ssh`, `auth/oci` and `deploy/{container,terraform}`
 ```
 ci-steps/
 ├── auth/{vault,oidc-token,oidc-exchange,command,cleanup,aws,azure,gcp,gcp-ssh,registry,ldap,kerberos,kubernetes}/
-├── version/                    # GitVersion;  version/build-number: store build number of a tree
+├── version/{.,tag,build-number}/  # GitVersion; the version of a release tag; the store build number of a tree
 ├── setup/{node,go,rust,ruby,dotnet,terraform,docker,android,ios}/
 ├── lint/{node,go,rust,ruby,dotnet,terraform,docker,android,workflows}/
 ├── unit-test/{node,go,rust,ruby,dotnet,terraform,docker,android,ios}/
@@ -351,7 +351,7 @@ There are no generated per-action READMEs: each `action.yml` description plus th
 - **OIDC `sub` claim format.** Customizing it (`gh api repos/.../actions/oidc/customization/sub`) changes what trust policies must match. Pick one format org-wide early.
 - **OpenBao compatibility.** Resolved in phase 1: `auth/vault` calls the shared HTTP API directly. `test/auth.sh` passes against OpenBao 2.6/2.7 and Vault 2.2, and CI runs it against both on every PR.
 - **iOS** needs macOS runners (about 10× the cost). Opt-in: `mobile.yml` builds iOS only when `platforms` includes it, and on `runs-on-macos`.
-- **Code scanning on private repositories** needs GitHub Code Security (part of GHAS, per active committer). Without it, `codeql: false` keeps the gates and puts findings in the job summary, annotations and a `sarif-*` artifact.
+- **Code scanning on private repositories** needs GitHub Code Security (part of GHAS, per active committer), which the team's plan doesn't include. `lib/forge.sh` asks the code scanning API once per action, so CodeQL and uploads are skipped where it's missing. The gates stay, and findings go to the job summary, annotations and a `sarif-*` artifact.
 - **Forgejo** resolves `owner/repo@ref` against its own `DEFAULT_ACTIONS_URL`, ignores `permissions:`, has no code scanning or environments, and refuses `actions/upload-artifact` v4+. Only the composite actions are supported there.
 - **Terraform integration tests** need a sandbox cloud account plus `auth/<cloud>` and must destroy after the run. Add a scheduled reaper job for leaks.
 - **Static analysis vs. vuln scan.** Static analysis = code issues (SAST). Vuln scan = dependencies, images, IaC config and secrets. Hold that line or the stages blur.
@@ -359,15 +359,15 @@ There are no generated per-action READMEs: each `action.yml` description plus th
 
 ## 13. Open questions
 
-1. ~~Is the repo public, or internal/private?~~ Private (the API returns 404 without a token). Code scanning there needs GitHub Code Security: check the org's plan, or run with `codeql: false`.
+1. ~~Is the repo public, or internal/private?~~ Private, and the GitHub plan has no Code Security (answered 2026-12-23): the actions detect that and skip CodeQL and SARIF uploads.
 2. Which deploy targets? (k8s, ECS, Azure App Service, Cloud Run, Fly, bare VMs…)
 3. Will monorepos mix languages? (This decides how heavily to lean on `working-directory` and path filters.)
 4. Free scanners only, or do you already have Snyk / Sonar / Aikido?
 5. Which secrets manager is primary: Vault, OpenBao, or a cloud one (AWS SM, Azure Key Vault, GCP SM)?
 6. Which IdP is used for SSO: Entra ID, Okta, Keycloak, Authentik, or other?
-7. A self-hosted SAST to replace CodeQL where code scanning isn't paid for: add `static-analysis/opengrep` (Opengrep / Semgrep CE rules, SARIF to the summary or DefectDojo)? Waiting for a decision.
-8. Production trigger per repository: a release tag on `main` (the guidelines' default; all release workflows accept it now) or a `production` branch? The Argo CD task deletes production branches, which points to tags.
-9. Mobile: the team uses React Native and Expo ("tpos" read as Expo; confirm). Local builds after `expo prebuild` (built) or EAS Build? Is Play App Signing on (needed for AAB uploads to AppGallery too)?
+7. A self-hosted SAST in place of CodeQL, since code scanning isn't paid for: Opengrep (Semgrep CE fork) was proposed; the team isn't sure about its quality or language coverage. Assessment pending, nothing built.
+8. ~~Production trigger per repository: a release tag on `main` or a `production` branch?~~ A tag on `main` (answered 2026-12-23): the team moves to GitHub Flow. The production branch keeps working for repositories that haven't moved.
+9. Mobile: the app is tpos, a tablet point-of-sale app in React Native (answered 2026-12-23; not Expo, as first assumed). Does it ship through the public store listings, or to managed tablets (managed Google Play private app, an MDM, a POS vendor's store)? Does it use Expo at all? Is Play App Signing on (AAB uploads to AppGallery need AppGallery's signing too)?
 10. Forgejo: which version and runner, and will the admin set `DEFAULT_ACTIONS_URL = https://github.com` or mirror the actions?
 
 **Notifications and two modes (2026-12-18):** `notify/webhook` posts a run's outcome to Slack (Mattermost, Rocket.Chat), Teams (Workflows webhooks, Adaptive Card), Google Chat, Discord or any JSON endpoint; the app comes from the webhook host or a `kind=` prefix, a failed post only warns. Every workflow that releases or deploys ends with a `notify` job (secret `notify-webhooks`, `notify-on: always | failure | never`); `cd.yml` turns off the nested `docker.yml` one so a deploy posts once. `examples/` now shows both modes per language: package (`<language>/ci.yml` + `release.yml`) and image (`image/ci.yml`, `cd.yml`, `release.yml`). The self-test's CodeQL job runs only where code scanning exists (public repository, or variable `CODE_SCANNING=true`); the other errors in the first GitHub run were the self-test's expected failures (`continue-on-error` steps that must fail).
@@ -402,7 +402,7 @@ Two follow-ups from the security review: a registry image is scanned on every pl
 - **Scanner results without code scanning.** `lib/sarif-report.sh` writes a table to the summary and annotations from any SARIF. With `codeql: false` the language workflows keep a `sarif-<language>` artifact.
 - **The k3s jobs dump their logs on failure.**
 
-**Mobile (2026-12-23):** for React Native / Expo (the team's stack), Capacitor, Cordova and native apps, published to Google Play, Huawei AppGallery and the App Store. The plan was fastlane or EAS; built instead:
+**Mobile (2026-12-23):** for React Native (the team's tablet POS app, tpos), Expo, Capacitor, Cordova and native apps, published to Google Play, Huawei AppGallery and the App Store. The plan was fastlane or EAS; built instead:
 - **Store APIs called directly** with curl, jq and openssl (`lib/store.sh`): no Ruby, no Apple ID and no EAS account, and uploads to Play and App Store Connect work from Linux.
   - Play: the Edits API with a service-account RS256 JWT.
   - App Store Connect: an ES256 JWT (DER signature converted to R||S), the Build Uploads API, review submissions.
@@ -444,3 +444,14 @@ Two follow-ups from the security review: a registry image is scanned on every pl
 - **Missing must-fail tests:** the rust, ruby, dotnet and terraform lint gates, hadolint and dockle.
 - **Not built:** `auth/ssh`, `auth/oci`, `deploy/container`, the Vault certificate method, and the reaper for Terraform sandboxes.
 - **Undecided:** Opengrep (§13, question 7).
+
+**Decisions applied (2026-12-23):**
+- **GitHub Flow.** Releases come from a tag on `main`. The new `version/tag` action holds the check that a tag is `<tag-prefix><semver>` on a commit of `main`; it replaces the inline copies in `promote.yml` and `mobile-release.yml`, and the six language workflows take a tag's version from it, running GitVersion only on branches.
+  - Every `release.yml` under `examples/` triggers on `v*` tags, and the monorepo example on `api/v*`, since path filters don't apply to tag pushes.
+  - `examples/GitVersion.yml` is only for repositories still on a production branch.
+  - `test/release-tag.sh` runs `version/tag` against a scratch repository: a tag on `main`, an annotated tag, a prefix, a tag only on a branch, a non-semver and a non-tag push. It also checks that all eight release workflows use the action.
+- **No code scanning.** `lib/forge.sh` outputs `code-scanning`, from `GET /repos/{repo}/code-scanning/analyses`: 200 or 404 means available (404 is a repository with nothing uploaded yet); anything else, unreachable included, means not.
+  - The SARIF uploads, CodeQL in `static-analysis/{node,go}`, and `static-analysis/codeql` follow it.
+  - The golden paths keep the `sarif-*` artifact on every run.
+  - `test/forgejo.sh` covers public, never-uploaded, private-without-Code-Security, unasked, Forgejo and unreachable.
+- **tpos is a tablet POS app in React Native,** not Expo. Expo support stays, but bare React Native is the path that matters.

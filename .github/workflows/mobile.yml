@@ -46,7 +46,7 @@ on:
         type: string
         default: ''
       codeql:
-        description: Run CodeQL and upload SARIF to code scanning (the caller must grant security-events write).
+        description: Run CodeQL and upload SARIF to code scanning (the caller must grant security-events write). Skipped with a warning where the repository has no code scanning (private without GitHub Code Security); the scans still gate, and the SARIF is kept as an artifact.
         type: boolean
         default: true
       vuln-scanners:
@@ -366,7 +366,7 @@ jobs:
           upload-sarif: ${{ inputs.codeql }}
           scanners: ${{ inputs.vuln-scanners }}
       # Without code scanning (codeql: false) the reports are kept as an artifact, e.g. for DefectDojo.
-      - if: ${{ always() && !inputs.codeql }}
+      - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sarif-mobile

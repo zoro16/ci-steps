@@ -1,8 +1,10 @@
-# Copy to .github/workflows/release.yml in a go repository: every merge to production runs the go stages again, then
-# creates the tag and GitHub release (with goreleaser: true, binaries built from .goreleaser.yaml).
-# Shipping an image instead? Use ../image/. Copy ../GitVersion.yml too, so production gets plain versions.
+# Copy to .github/workflows/release.yml in a go repository (GitHub Flow): a release tag on main (v1.2.3) runs the go
+# stages again on the tagged commit, then creates the GitHub release (with goreleaser: true, binaries built from
+# .goreleaser.yaml). The tag is the version, and it must be on a commit of main (a tag anywhere else fails). Protect
+# the tags with a ruleset on refs/tags/v*. Shipping an image instead? Use ../image/. Still releasing from a production
+# branch? Use on: {push: {branches: [production]}} and copy ../GitVersion.yml, so production gets plain versions.
 name: release
-on: {push: {branches: [production]}}
+on: {push: {tags: ['v*']}}
 jobs:
   release:
     uses: zoro16/ci-steps/.github/workflows/go.yml@v1

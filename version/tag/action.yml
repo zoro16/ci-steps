@@ -1,0 +1,33 @@
+name: ci-steps/version/tag
+description: >-
+  The release version from the pushed tag, for workflows triggered by a release tag (GitHub Flow: on push tags v* on
+  main) instead of a production branch. Checks that the tag is <tag-prefix><semver> and that its commit is on the
+  release branch (main), where CI and CD ran on it, so a tag on an unreviewed branch releases nothing. Needs a checkout
+  with history (fetch-depth 0) of the tag. On a branch push, use ci-steps/version (GitVersion) instead.
+inputs:
+  tag-prefix:
+    description: Prefix of release tags, e.g. v (v1.2.3) or api/v in a monorepo.
+    required: false
+    default: v
+  ref:
+    description: Branch the tagged commit must be on.
+    required: false
+    default: refs/heads/main
+outputs:
+  semver:
+    description: The version, e.g. 1.2.3 from v1.2.3.
+    value: ${{ steps.tag.outputs.semver }}
+  tag:
+    description: The tag name.
+    value: ${{ steps.tag.outputs.tag }}
+runs:
+  using: composite
+  steps:
+    - id: tag
+      shell: bash
+      env:
+        REF_TYPE: ${{ github.ref_type }}
+        TAG: ${{ github.ref_name }}
+        PREFIX: ${{ inputs.tag-prefix }}
+        BRANCH_REF: ${{ inputs.ref }}
+      run: '"$GITHUB_ACTION_PATH/tag.sh"'
