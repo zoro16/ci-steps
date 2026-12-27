@@ -4,6 +4,7 @@ answers 200 (500 for /hooks/fail). Each request body is appended to the file in 
 import http.server
 import json
 import sys
+from urllib.parse import parse_qs, urlparse
 
 URL = "https://github.example/o/manifests/pull/1"
 posts = 0
@@ -32,7 +33,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.reply(422, {"message": "A pull request already exists"})
 
     def do_GET(self):
-        self.reply(200, [{"html_url": URL}])
+        # GitHub filters on ?head=<owner>:<branch> and names each pull request's branch in head.ref.
+        head = parse_qs(urlparse(self.path).query).get("head", [""])[0]
+        self.reply(200, [{"html_url": URL, "head": {"ref": head.partition(":")[2]}}])
 
 
 http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()

@@ -53,7 +53,9 @@ sign_one() {
       "$apksigner" sign --ks "$ks" --ks-pass env:CI_STEPS_STOREPASS --key-pass env:CI_STEPS_KEYPASS --ks-key-alias "$KEY_ALIAS" \
         --out "$out" "$dir/aligned.apk" || die "apksigner failed"
       v=$("$apksigner" verify --print-certs "$out" 2>&1) || die "the signed APK does not verify: $(tail -3 <<<"$v")"
-      signers=$(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-f]+)$/\1/p' <<<"$v" | tr '[:lower:]' '[:upper:]' | sed 's/../&:/g; s/:$//' | sort -u)
+      # "Signer #1 certificate SHA-256 digest: <hex>"; newer apksigner names a signer by its SDK range instead of a number.
+      signers=$(sed -nE 's/^Signer[^:]* certificate SHA-256 digest: ([0-9a-fA-F]+)[[:space:]]*$/\1/p' <<<"$v" | tr '[:lower:]' '[:upper:]' | sed 's/../&:/g; s/:$//' | sort -u)
+      [[ -n $signers ]] || die "found no signer in the output of $apksigner verify --print-certs: $(grep -iE 'signer|digest' <<<"$v" | head -5)"
       rm -f "$out.idsig"
       ;;
     *) die "not an .aab or .apk: $in" ;;

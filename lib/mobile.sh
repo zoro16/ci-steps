@@ -124,7 +124,9 @@ bundletool() {
 build_tool() {
   local sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}} t=''
   [[ -n $sdk ]] || die "ANDROID_HOME is not set: run setup/android first"
-  t=$(find "$sdk/build-tools" -mindepth 2 -maxdepth 2 -name "$1" 2>/dev/null | sort -V | tail -1)
+  # The newest stable build-tools; a preview (36.1.0-rc1) only when there is nothing else.
+  t=$(find "$sdk/build-tools" -mindepth 2 -maxdepth 2 -name "$1" 2>/dev/null | sort -V | grep -vE '/[0-9.]+-[a-z]+[0-9]*/[^/]+$' | tail -1)
+  [[ -n $t ]] || t=$(find "$sdk/build-tools" -mindepth 2 -maxdepth 2 -name "$1" 2>/dev/null | sort -V | tail -1)
   [[ -n $t ]] || die "no $1 in $sdk/build-tools: add build-tools;<version> to setup/android's packages"
   echo "$t"
 }
