@@ -1,10 +1,9 @@
-# Copy to .github/workflows/release-api.yml in a monorepo: merges to production that touch services/api publish it,
-# tagged api/v<version> so each project's tags and GitHub releases stay apart.
+# Copy to .github/workflows/release-api.yml in a monorepo (GitHub Flow): a release tag api/v<version> on main
+# publishes services/api. The prefix keeps each project's tags and GitHub releases apart, and picks the project
+# (path filters don't apply to tag pushes). Still on a production branch? Use
+# on: {push: {branches: [production], paths: ['services/api/**']}}.
 name: release-api
-on:
-  push:
-    branches: [production]
-    paths: ['services/api/**']
+on: {push: {tags: ['api/v*']}}
 jobs:
   release:
     uses: zoro16/ci-steps/.github/workflows/node.yml@v1

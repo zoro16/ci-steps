@@ -1,0 +1,17 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Only the container images pinned as name:tag@sha256:digest inside scripts and workflow steps (scanners, linters, test servers). Dependabot (.github/dependabot.yml) bumps the actions.",
+  "enabledManagers": ["custom.regex"],
+  "minimumReleaseAge": "7 days",
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/(^|/)[^/]+\\.sh$/", "/^\\.github/workflows/[^/]+\\.ya?ml$/", "/(^|/)action\\.yml$/"],
+      "matchStrings": ["(?<depName>[a-z0-9][a-z0-9./_-]*/[a-z0-9./_-]+|alpine|registry):(?<currentValue>v?[0-9][0-9A-Za-z._-]*)@(?<currentDigest>sha256:[a-f0-9]{64})"],
+      "datasourceTemplate": "docker"
+    }
+  ],
+  "packageRules": [
+    {"matchManagers": ["custom.regex"], "groupName": "pinned images", "commitMessagePrefix": "deps:"}
+  ]
+}

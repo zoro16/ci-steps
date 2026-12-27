@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # Shared helpers for ci-steps scripts. Source it; don't execute it.
-# Needs: bash, curl, jq. Writes to GITHUB_ENV and records state under RUNNER_TEMP.
+# Needs: bash, curl (jq is fetched when missing). Writes to GITHUB_ENV and records state under RUNNER_TEMP.
 set -euo pipefail
 
 die() { echo "::error::$*" >&2; exit 1; }
@@ -44,10 +44,22 @@ export_secret() {
   echo "$name" >>"$(state_dir)/exported"
 }
 
+# export_var NAME VALUE: add a (non-secret) variable to the job env, recorded for auth/cleanup. The value goes in with a
+# random delimiter, so a newline in it can't add other variables (NAME=x then BASH_ENV=… on the next line).
+export_var() {
+  local name=$1 value=$2 delim
+  [[ $name =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die "invalid env var name: '$name'"
+  [[ $name =~ ^(PATH|BASH_ENV|ENV|IFS|SHELLOPTS|LD_.*|DYLD_.*|NODE_OPTIONS|GITHUB_.*|RUNNER_.*|ACTIONS_.*)$ ]] \
+    && die "refusing to overwrite reserved env var '$name'"
+  delim="ci_steps_$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+  printf '%s<<%s\n%s\n%s\n' "$name" "$delim" "$value" "$delim" >>"${GITHUB_ENV:?GITHUB_ENV not set}"
+  echo "$name" >>"$(state_dir)/exported"
+}
+
 # oidc_token [AUDIENCE]: sets OIDC_TOKEN to a masked GitHub Actions OIDC JWT.
 oidc_token() {
   [[ -n ${ACTIONS_ID_TOKEN_REQUEST_URL:-} ]] \
-    || die "no OIDC token available: give the job 'permissions: id-token: write' (forked pull_request runs never get one)"
+    || die "no OIDC token available: give the job 'permissions: id-token: write' (Forgejo: 'enable-openid-connect: true'); forked pull_request runs never get one"
   local url=$ACTIONS_ID_TOKEN_REQUEST_URL
   [[ -n ${1:-} ]] && url+="&audience=$(jq -rn --arg a "$1" '$a|@uri')"
   OIDC_TOKEN=$(curl -fsS --retry 3 -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN:?}" "$url" | jq -r '.value // empty')
@@ -80,8 +92,15 @@ cache_dir() {
 # fetch URL SHA256 DEST: download once into DEST, verify the checksum on every run (a tampered cached copy is caught too).
 fetch() {
   local url=$1 sum=$2 dest=$3
+  # A malformed line passes some sha256sum builds (macOS) as "nothing to check": insist on a real SHA-256.
+  [[ $sum =~ ^[0-9a-f]{64}$ ]] || die "not a SHA-256 checksum for $url: '$sum'"
   if [[ ! -f $dest ]]; then curl -fsSL --retry 3 -o "$dest.part" "$url" && mv "$dest.part" "$dest"; fi
-  echo "$sum  $dest" | sha256sum -c --quiet - || { rm -f "$dest"; die "checksum mismatch for $url"; }
+  echo "$sum  $dest" | sha256_check || { rm -f "$dest"; die "checksum mismatch for $url"; }
+}
+
+# sha256_check: sha256sum -c on stdin's "SUM  FILE" lines, quietly; shasum where sha256sum is missing (older macOS).
+sha256_check() {
+  if command -v sha256sum >/dev/null; then sha256sum -c --status -; else shasum -a 256 -c --status -; fi
 }
 
 # arch: amd64 | arm64
@@ -150,3 +169,27 @@ trivy_unfixed() {
     echo "$n at $sev with no fixed version. They don't fail the build (\`ignore-unfixed\`). Status \`will_not_fix\` or \`end_of_life\` means none is coming: replace the package or its base image."
     echo; echo "$table"; } >>"$GITHUB_STEP_SUMMARY"
 }
+
+# forge: github | forgejo (Forgejo and Gitea Actions; their runners set FORGEJO_* / GITEA_ACTIONS beside the
+# GITHUB_* names). GitHub Enterprise Server counts as github.
+forge() {
+  if [[ -n ${FORGEJO_SERVER_URL:-}${FORGEJO_ACTIONS:-}${GITEA_ACTIONS:-} ]]; then echo forgejo; else echo github; fi
+}
+
+# Every action needs jq; GitHub's images have it, Forgejo's default runner image (node:*-bookworm) doesn't: fetch
+# jq 1.8.2 (checksum-verified, cached) onto PATH for this step, and later ones.
+if ! command -v jq >/dev/null 2>&1 && [[ -z ${CI_STEPS_NO_JQ_FETCH:-} ]]; then
+  case $(uname -s)/$(arch) in
+    Linux/amd64) jq_sum=b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f jq_os=linux-amd64 ;;
+    Linux/arm64) jq_sum=8b85c817833814ddca00a144c33705546355afccf0cf39b188f3cdb48b852309 jq_os=linux-arm64 ;;
+    Darwin/amd64) jq_sum=e94b266e3c26690550006abe63152b782280f4e14374accdf04cbde844f00bc0 jq_os=macos-amd64 ;;
+    Darwin/arm64) jq_sum=2d75340ba57a4b4b4c8708a21c2dc8e958a48aaa8bba13b27f77f6e4c0eca07e jq_os=macos-arm64 ;;
+    *) die "jq is not installed and ci-steps has no jq download for $(uname -s)/$(arch)" ;;
+  esac
+  jq_dir=$(cache_dir jq-1.8.2)
+  fetch "https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-$jq_os" "$jq_sum" "$jq_dir/jq"
+  chmod +x "$jq_dir/jq"
+  PATH=$jq_dir:$PATH
+  [[ -n ${GITHUB_PATH:-} ]] && echo "$jq_dir" >>"$GITHUB_PATH"
+  unset jq_sum jq_os jq_dir
+fi

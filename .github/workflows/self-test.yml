@@ -18,13 +18,37 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0  # test/compat.sh compares with the last release tag
           persist-credentials: false
-      - name: actionlint
-        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
+      - name: actionlint and zizmor
+        uses: ./lint/workflows
+        with:
+          upload-sarif: 'false'
+      - name: a repository with an unsafe workflow
+        run: |
+          d=.ci-steps-fixtures/bad-workflows/.github/workflows && rm -rf "${d%/.github/workflows}" && mkdir -p "$d"
+          cp test/fixtures/workflows/injection.yml.txt "$d/ci.yml"
+      - id: bad-workflows
+        continue-on-error: true
+        uses: ./lint/workflows
+        with:
+          working-directory: .ci-steps-fixtures/bad-workflows
+          upload-sarif: 'false'
+          token: ''
+      - name: lint/workflows must have failed on it
+        env:
+          OUTCOME: ${{ steps.bad-workflows.outcome }}
+        run: '[[ $OUTCOME == failure ]] || { echo "::error::lint/workflows passed a workflow with script injection"; exit 1; }'
       - name: conventions
         run: test/conventions.sh
       - name: pinned SHAs match their tags
         run: test/pins.sh
+      - name: no breaking change since the last release
+        run: test/compat.sh
+      - name: release tags turn into versions only on main
+        run: test/release-tag.sh
+      - name: Forgejo paths and code scanning detection (release API, lib/forge.sh, jq download)
+        run: test/forgejo.sh
       - name: unit-test summary parser
         run: test/test-summary.sh
       - name: shellcheck
@@ -559,6 +583,25 @@ jobs:
           version: 9.9.9
           from: bad
           verify: 'false'
+      # CD's push is a new build (all platforms, real build secrets), not the image the stages scanned: release/docker
+      # scans the pushed digest and leaves it untagged and unsigned when the scan fails.
+      - id: push-vulnerable
+        continue-on-error: true
+        uses: ./release/docker
+        with:
+          image: localhost:5000/ci-steps/vulnerable-push
+          version: 5.0.0
+          context: .ci-steps-fixtures/vuln-fixable
+          sign: 'false'
+          cache: ''
+      - name: a build that fails its scan gets no tag
+        env:
+          OUTCOME: ${{ steps.push-vulnerable.outcome }}
+        run: |
+          [[ $OUTCOME == failure ]] || { echo "::error::release/docker accepted an image with fixable CVEs on arm64"; exit 1; }
+          # A repository with no tag at all answers 404 NAME_UNKNOWN, one whose tags were all deleted {"tags": null}.
+          tags=$(curl -sS http://localhost:5000/v2/ci-steps/vulnerable-push/tags/list | jq -c '.tags // []')
+          [[ $tags == '[]' ]] || { echo "::error::tags: '$tags', expected none"; exit 1; }
       - name: promotion re-tags the tested digest, never a missing one
         env:
           PRE: ${{ steps.pre.outputs.digest }}
@@ -822,6 +865,185 @@ jobs:
           [[ $TF == 1.17.3 && $(terraform version -json | jq -r .terraform_version) == 1.17.3 ]] || { echo "tf=$TF"; exit 1; }
           rm -rf "$WD/.terraform" "$WD/.terraform.lock.hcl"
 
+  # Android on a native fixture with React Native's AGP and Gradle wrapper: build (versions from CI), sign (the debug
+  # signature replaced), lint (SARIF), unit tests (and one that must fail); the store actions against a stub of the
+  # Google Play, App Store Connect and AppGallery APIs (test/stores.sh, then each action.yml once).
+  mobile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0  # build numbers count commits
+          persist-credentials: false
+      # Gradle writes build/ and .gradle/ next to the project: build a copy so local (act --bind) runs leave the fixture alone.
+      - run: rm -rf .ci-steps-fixtures/android && mkdir -p .ci-steps-fixtures && cp -R test/fixtures/android .ci-steps-fixtures/android
+      - id: sdk
+        uses: ./setup/android
+        with:
+          cache: 'false'
+      - id: build
+        uses: ./build/android
+        with:
+          working-directory: .ci-steps-fixtures/android
+          version: 1.4.0-alpha.7
+          build-number-offset: '100'
+          format: aab,apk
+      - name: the build has the CI version, not the project's 1 / 0.0.1
+        env:
+          CODE: ${{ steps.build.outputs.version-code }}
+          NAME: ${{ steps.build.outputs.version-name }}
+          ID: ${{ steps.build.outputs.application-id }}
+          AAB: ${{ steps.build.outputs.aab }}
+          APK: ${{ steps.build.outputs.apk }}
+        run: |
+          want=$(( $(git rev-list --count HEAD) + 100 ))
+          [[ $CODE == "$want" && $NAME == 1.4.0 && $ID == dev.cisteps.fixture ]] || { echo "code=$CODE (want $want) name=$NAME id=$ID"; exit 1; }
+          [[ -f $AAB && -f $APK ]] || { echo "aab=$AAB apk=$APK"; exit 1; }
+          aapt2=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -1)
+          grep -q "versionCode='$want' versionName='1.4.0'" <<<"$("$aapt2" dump badging "$APK")"
+      - id: keystore
+        run: |
+          d=$RUNNER_TEMP/keys && mkdir -p "$d"
+          for k in upload other; do
+            keytool -genkeypair -keystore "$d/$k.p12" -storetype PKCS12 -storepass self-test -alias upload -keyalg RSA -keysize 2048 \
+              -validity 2 -dname "CN=ci-steps-$k" >/dev/null 2>&1
+          done
+          echo "keystore=$(base64 -w0 "$d/upload.p12")" >>"$GITHUB_OUTPUT"
+          echo "other-sha256=$(keytool -list -v -keystore "$d/other.p12" -storepass self-test -alias upload | sed -nE 's/^[[:space:]]*SHA256: //p')" >>"$GITHUB_OUTPUT"
+      - id: sign
+        uses: ./sign/android
+        with:
+          file: ${{ runner.temp }}/android-dist
+          keystore: ${{ steps.keystore.outputs.keystore }}
+          keystore-password: self-test
+          key-alias: upload
+      - id: wrong-key
+        continue-on-error: true
+        uses: ./sign/android
+        with:
+          file: ${{ steps.build.outputs.apk }}
+          keystore: ${{ steps.keystore.outputs.keystore }}
+          keystore-password: self-test
+          key-alias: upload
+          certificate-sha256: ${{ steps.keystore.outputs.other-sha256 }}
+      - name: signed by the upload key only; a key that isn't the expected one is refused
+        env:
+          FILES: ${{ steps.sign.outputs.files }}
+          WRONG: ${{ steps.wrong-key.outcome }}
+        run: |
+          [[ $WRONG == failure ]] || { echo "wrong-key: $WRONG"; exit 1; }
+          [[ $(grep -c . <<<"$FILES") == 2 ]] || { echo "files: $FILES"; exit 1; }
+          apk=$(grep '\.apk$' <<<"$FILES") aab=$(grep '\.aab$' <<<"$FILES")
+          apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          certs=$("$apksigner" verify --print-certs "$apk")
+          # One signer, ours: "Signer #1 certificate DN: …" up to build-tools 36, "V3.0 Signer: certificate DN: …" in 37.
+          dns=$(sed -nE 's/^([A-Za-z0-9.]+ )?Signer[^:]*:? certificate DN: (.+)$/\2/p' <<<"$certs" | sort -u)
+          [[ $dns == 'CN=ci-steps-upload' ]] || { echo "APK signers: '$dns'"; echo "$certs"; exit 1; }
+          owners=$(keytool -printcert -jarfile "$aab" | grep 'Owner:')
+          [[ $(sort -u <<<"$owners") == 'Owner: CN=ci-steps-upload' ]] || { echo "AAB signers: $owners"; exit 1; }
+      - id: lint
+        uses: ./lint/android
+        with:
+          working-directory: .ci-steps-fixtures/android
+          upload-sarif: 'false'
+      - uses: ./unit-test/android
+        with:
+          working-directory: .ci-steps-fixtures/android
+      - id: failing-test
+        continue-on-error: true
+        uses: ./unit-test/android
+        env:
+          CI_STEPS_FAIL_TEST: 'true'
+        with:
+          working-directory: .ci-steps-fixtures/android
+          gradle-args: --rerun  # env vars aren't task inputs: Gradle would call the test task up to date
+      - name: lint wrote SARIF; the failing test failed the step
+        env:
+          SARIF: ${{ steps.lint.outputs.sarif }}
+          FAILING: ${{ steps.failing-test.outcome }}
+        run: |
+          jq -e '.runs[0].tool.driver.name == "Android Lint"' "$SARIF" >/dev/null || { echo "sarif: $SARIF"; exit 1; }
+          [[ $FAILING == failure ]] || { echo "failing test: $FAILING"; exit 1; }
+      - name: store actions against the API stub (test/stores.sh)
+        run: test/stores.sh
+      - name: the stub again, for the actions themselves
+        id: stub
+        run: |
+          d=$RUNNER_TEMP/stores && mkdir -p "$d"
+          openssl genrsa -out "$d/sa.pem" 2048 2>/dev/null && openssl pkey -in "$d/sa.pem" -pubout -out "$d/sa.pub"
+          openssl ecparam -name prime256v1 -genkey -noout 2>/dev/null | openssl pkcs8 -topk8 -nocrypt -out "$d/asc.p8"
+          openssl pkey -in "$d/asc.p8" -pubout -out "$d/asc.pub"
+          STUB_LOG=$d/stub.log STUB_SA_PUBKEY=$d/sa.pub STUB_ASC_PUBKEY=$d/asc.pub STUB_ASC_KID=ABC123DEFG \
+            nohup setsid python3 test/fixtures/stores/stub.py 18094 >"$d/stub.out" 2>&1 &
+          for _ in $(seq 1 50); do curl -fsS http://127.0.0.1:18094/_state >/dev/null 2>&1 && break; sleep 0.2; done
+          echo "sa-json=$(jq -cn --rawfile k "$d/sa.pem" '{client_email: "ci@p.iam.gserviceaccount.com", private_key: $k, token_uri: "http://127.0.0.1:18094/token"}')" >>"$GITHUB_OUTPUT"
+          { echo "asc-key<<EOF"; cat "$d/asc.p8"; echo "EOF"; } >>"$GITHUB_OUTPUT"
+          head -c 100000 /dev/urandom >"$d/app.ipa"
+      - id: play
+        uses: ./release/google-play
+        with:
+          package-name: dev.cisteps.fixture
+          file: ${{ steps.sign.outputs.file }}
+          track: internal
+          service-account-json: ${{ steps.stub.outputs.sa-json }}
+          api-url: http://127.0.0.1:18094
+      - id: agc
+        uses: ./release/appgallery
+        env:
+          CI_STEPS_POLL_SECONDS: '0'
+        with:
+          package-name: dev.cisteps.fixture
+          file: ${{ steps.sign.outputs.file }}
+          submit: 'true'
+          client-id: agc-id
+          client-secret: agc-secret
+          api-url: http://127.0.0.1:18094
+      - id: asc
+        uses: ./release/app-store
+        env:
+          CI_STEPS_POLL_SECONDS: '0'
+        with:
+          mode: upload
+          file: ${{ runner.temp }}/stores/app.ipa
+          bundle-id: dev.cisteps.fixture
+          version: 1.4.0
+          build-number: ${{ steps.build.outputs.version-code }}
+          testflight-groups: Internal QA
+          key-id: ABC123DEFG
+          issuer-id: 69a6de70-0000-47e3-e053-5b8c7c11a4d1
+          private-key: ${{ steps.stub.outputs.asc-key }}
+          api-url: http://127.0.0.1:18094
+      - name: each action reached its store
+        env:
+          PLAY: ${{ steps.play.outputs.version-code }}
+          AGC: ${{ steps.agc.outputs.app-id }}
+          ASC: ${{ steps.asc.outputs.build-id }}
+          CODE: ${{ steps.build.outputs.version-code }}
+        run: |
+          [[ $PLAY == 103 && $AGC == 104000001 && $ASC == "b$CODE" ]] || { echo "play=$PLAY agc=$AGC asc=$ASC"; exit 1; }
+      - if: always()
+        run: pkill -f 'stores/stub.py 18094' || true
+
+  # The iOS and App Store scripts on GitHub's macOS image (bash 3.2, BSD tools). No app is built: there is no iOS
+  # fixture yet, and act can't run macOS.
+  ios-scripts:
+    if: github.actor != 'nektos/act'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: xcode
+        uses: ./setup/ios
+      - name: store actions under bash 3.2
+        run: /bin/bash test/stores.sh
+      - name: the iOS scripts parse with bash 3.2
+        env:
+          XCODE: ${{ steps.xcode.outputs.xcode-version }}
+        run: |
+          [[ -n $XCODE ]] || { echo "no Xcode version"; exit 1; }
+          for f in build/ios/*.sh unit-test/ios/*.sh setup/ios/*.sh release/app-store/*.sh lib/ios.sh lib/mobile.sh lib/store.sh; do /bin/bash -n "$f"; done
+
   kubernetes:
     runs-on: ubuntu-latest
     steps:
@@ -878,6 +1100,12 @@ jobs:
         if: always()
       - name: cleaned up
         run: '[[ -z $KUBECONFIG ]] && [[ ! -e $RUNNER_TEMP/ci-steps/kubeconfig ]]'
+      # k3s has died during startup on GitHub runners: keep what it said for next time.
+      - name: k3s logs and kernel messages, on failure
+        if: failure()
+        run: |
+          docker logs --tail 80 ci-steps-k3s 2>&1 || true
+          sudo dmesg 2>/dev/null | tail -40 || true
       - if: always()
         run: docker rm -f ci-steps-k3s >/dev/null 2>&1 || true
 
@@ -1023,10 +1251,10 @@ jobs:
       - if: always()
         run: docker rm -f ci-steps-ldap ci-steps-kdc ci-steps-keycloak >/dev/null 2>&1 || true
 
-  # Golden-path reusable workflows, end to end (release jobs as dry runs). They call this repo's actions as
+  # Standard pipelines (reusable workflows), end to end (release jobs as dry runs). They call this repo's actions as
   # zoro16/ci-steps/<path>@v1, which test/act.sh maps to this checkout. On GitHub that runs the published v1, not
   # the commit under test, and fails until a v1 tag exists: so they run under act only for now.
-  golden-node:
+  standard-node:
     if: github.actor == 'nektos/act'
     uses: ./.github/workflows/node.yml
     permissions: {contents: write, id-token: write, actions: read, security-events: write}
@@ -1036,7 +1264,7 @@ jobs:
       release: true
       dry-run: true
 
-  golden-go:
+  standard-go:
     if: github.actor == 'nektos/act'
     uses: ./.github/workflows/go.yml
     permissions: {contents: write, id-token: write, actions: read, security-events: write}
@@ -1046,7 +1274,7 @@ jobs:
       release: true
       dry-run: true
 
-  golden-rust:
+  standard-rust:
     if: github.actor == 'nektos/act'
     uses: ./.github/workflows/rust.yml
     permissions: {contents: write, id-token: write, actions: read, security-events: write}
@@ -1056,18 +1284,18 @@ jobs:
       release: true
       dry-run: true
 
-  golden-ruby:
+  standard-ruby:
     if: github.actor == 'nektos/act'
     uses: ./.github/workflows/ruby.yml
     permissions: {contents: write, id-token: write, actions: read, security-events: write}
     with:
       working-directory: test/fixtures/ruby
       codeql: false
-      skip: lint, integration-test  # skipped stages must not stop the chain (golden-chain checks release ran)
+      skip: lint, integration-test  # skipped stages must not stop the chain (standard-chain checks release ran)
       release: true
       dry-run: true
 
-  golden-dotnet:
+  standard-dotnet:
     if: github.actor == 'nektos/act'
     uses: ./.github/workflows/dotnet.yml
     permissions: {contents: write, id-token: write, actions: read, security-events: write}
@@ -1077,7 +1305,7 @@ jobs:
       release: true
       dry-run: true
 
-  golden-terraform:
+  standard-terraform:
     if: github.actor == 'nektos/act'
     uses: ./.github/workflows/terraform.yml
     permissions: {contents: write, actions: read, security-events: write}
@@ -1087,6 +1315,15 @@ jobs:
       skip: ''  # run the integration tests too (the terraform default skips them)
       release: true
       dry-run: true
+
+  standard-mobile:
+    if: github.actor == 'nektos/act'
+    uses: ./.github/workflows/mobile.yml
+    permissions: {contents: read, actions: read, security-events: write}
+    with:
+      working-directory: test/fixtures/android
+      platforms: android
+      codeql: false
 
   # deploy/manifests against a local manifests repository; mode pr against a mock of GitHub's pulls API.
   deploy-manifests:
@@ -1645,10 +1882,14 @@ jobs:
       - env:
           NOKEY: ${{ steps.nokey.outcome }}
           NOPR: ${{ steps.nopr.outcome }}
-        run: '[[ $NOKEY == success && $NOPR == failure ]] || { echo "::error::no key: $NOKEY, not a pull request: $NOPR"; exit 1; }'
+          EVENT: ${{ github.event_name }}
+        # On a pull request the not-a-pull-request case can't run, so it is skipped.
+        run: |
+          want=failure; [[ $EVENT == pull_request ]] && want=skipped
+          [[ $NOKEY == success && $NOPR == "$want" ]] || { echo "::error::no key: $NOKEY, not a pull request: $NOPR (want $want)"; exit 1; }
 
   # deploy.yml end to end (no apply: the kubernetes job covers deploy/kubernetes against k3s).
-  golden-deploy:
+  standard-deploy:
     if: github.actor == 'nektos/act'
     needs: deploy-manifests
     uses: ./.github/workflows/deploy.yml
@@ -1663,13 +1904,13 @@ jobs:
       manifests-url: .ci-steps-fixtures/manifests.git  # relative to the workspace (github.workspace is empty here)
       overlay: apps/api/overlays/dev
 
-  golden-deploy-check:
+  standard-deploy-check:
     if: github.actor == 'nektos/act'
-    needs: golden-deploy
+    needs: standard-deploy
     runs-on: ubuntu-latest
     steps:
       - env:
-          COMMIT: ${{ needs.golden-deploy.outputs.commit }}
+          COMMIT: ${{ needs.standard-deploy.outputs.commit }}
           M: ${{ github.workspace }}/.ci-steps-fixtures/manifests.git
         run: |
           got=$(git --git-dir="$M" show main:apps/api/overlays/dev/kustomization.yaml | yq -r '.images[0] | .newTag + " " + .digest')
@@ -1678,22 +1919,22 @@ jobs:
           git --git-dir="$M" log -1 --format=%s main | grep -qx 'deploy 1.3.0_build.5 to dev'
 
   # Every chain must reach its release job: a skipped stage (codeql: false here) must not skip the rest.
-  golden-chain:
+  standard-chain:
     if: github.actor == 'nektos/act'
-    needs: [golden-node, golden-go, golden-rust, golden-ruby, golden-dotnet, golden-terraform]
+    needs: [standard-node, standard-go, standard-rust, standard-ruby, standard-dotnet, standard-terraform]
     runs-on: ubuntu-latest
     steps:
       - env:
           TAGS: >-
-            node=${{ needs.golden-node.outputs.tag }} go=${{ needs.golden-go.outputs.tag }}
-            rust=${{ needs.golden-rust.outputs.tag }} ruby=${{ needs.golden-ruby.outputs.tag }}
-            dotnet=${{ needs.golden-dotnet.outputs.tag }} terraform=${{ needs.golden-terraform.outputs.tag }}
+            node=${{ needs.standard-node.outputs.tag }} go=${{ needs.standard-go.outputs.tag }}
+            rust=${{ needs.standard-rust.outputs.tag }} ruby=${{ needs.standard-ruby.outputs.tag }}
+            dotnet=${{ needs.standard-dotnet.outputs.tag }} terraform=${{ needs.standard-terraform.outputs.tag }}
         run: |
           echo "$TAGS"
           for t in $TAGS; do [[ $t == *=v[0-9]* ]] || { echo "::error::${t%%=*}: release job did not run"; exit 1; }; done
 
   # Release (push, sign) is covered by the docker job against a local registry; here only the stage jobs run.
-  golden-rescan:
+  standard-rescan:
     if: github.actor == 'nektos/act'
     uses: ./.github/workflows/rescan.yml
     permissions: {contents: read, packages: read, id-token: write, security-events: write}
@@ -1702,7 +1943,7 @@ jobs:
       tag: 1.37-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d
       codeql: false
 
-  golden-docker:
+  standard-docker:
     if: github.actor == 'nektos/act'
     uses: ./.github/workflows/docker.yml
     permissions: {contents: write, packages: write, id-token: write, actions: read, security-events: write}

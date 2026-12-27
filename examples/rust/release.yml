@@ -1,8 +1,10 @@
-# Copy to .github/workflows/release.yml in a rust repository: every merge to production runs the rust stages again,
-# then packages the crate, publishes it to crates.io and creates the tag and GitHub release.
-# Shipping an image instead? Use ../image/. Copy ../GitVersion.yml too, so production gets plain versions.
+# Copy to .github/workflows/release.yml in a rust repository (GitHub Flow): a release tag on main (v1.2.3) runs the
+# rust stages again on the tagged commit, then packages the crate, publishes it to crates.io and creates the GitHub
+# release. The tag is the version, and it must be on a commit of main (a tag anywhere else fails). Protect the tags
+# with a ruleset on refs/tags/v*. Shipping an image instead? Use ../image/. Still releasing from a production branch?
+# Use on: {push: {branches: [production]}} and copy ../GitVersion.yml, so production gets plain versions.
 name: release
-on: {push: {branches: [production]}}
+on: {push: {tags: ['v*']}}
 jobs:
   release:
     uses: zoro16/ci-steps/.github/workflows/rust.yml@v1

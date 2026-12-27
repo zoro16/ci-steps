@@ -23,7 +23,8 @@ inputs:
     required: false
     default: https://api.nuget.org/v3/index.json
   package-dir:
-    description: Directory of prebuilt .nupkg files to push as is (no pack, no build). Used by the .NET golden workflow.
+    description: >-
+      Directory of prebuilt .nupkg files to push as is (no pack, no build). Used by the .NET standard pipeline.
     required: false
     default: ''
   dry-run:

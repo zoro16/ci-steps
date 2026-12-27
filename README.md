@@ -1,8 +1,16 @@
 # ci-steps
 
-Reusable GitHub Actions **composite actions**, one per CI step. You choose which steps run and in what order. See [PLAN.md](PLAN.md) for the full roadmap.
+Reusable GitHub Actions **composite actions**, one per CI step (they run on Forgejo Actions too, see [Forgejo](#forgejo)). You choose which steps run and in what order. See [PLAN.md](PLAN.md) for the full roadmap.
 
-> **Status: pre-release (0.x).** Every action except the cloud logins runs in this repo's self-test under [nektos/act](https://github.com/nektos/act), against real servers where it matters: OpenBao, Vault, OpenLDAP, an MIT KDC, Keycloak, k3s, a registry and a NuGet feed. Nothing has run on GitHub-hosted runners yet, so OIDC, CodeQL, SARIF upload, cosign signing, cloud logins (AWS/Azure/GCP, EKS/AKS/GKE) and real publishing (npm, crates.io, RubyGems, NuGet, GoReleaser) are untested end to end. `v1` gets tagged when GitHub CI is green and a real repo uses these actions. Until then, pin a commit SHA.
+> **Status: released as `v1`** (`v1.0.0` to `v1.4.0`; `v1` follows the newest). Names, inputs and outputs are fixed for `v1`: `test/compat.sh` fails CI on any breaking change against the last release, and `self-release.yml` moves `v1` only to a commit whose self-test run passed. Pin `@v1`, or a commit SHA with its version as a comment (`@<sha> # v1.4.0`) and let Dependabot or Renovate bump it.
+>
+> **What has been tested where:**
+> - **The self-test, on GitHub-hosted runners and under [nektos/act](https://github.com/nektos/act):** every action except the cloud logins, against real servers where it matters: OpenBao, Vault, OpenLDAP, an MIT KDC, Keycloak, k3s, Argo CD, a registry and a NuGet feed.
+> - **Live on GitHub, in a sandbox repository (2026-12-20):** the image path end to end. `ci.yml`; `cd.yml` (ghcr.io, cosign keyless signing with GitHub OIDC, overlays pushed to a manifests repository); `release.yml` (signature checked against `main` and the tree, the same digest promoted, a GitHub release, the production pull request). Also Helm values synced by a real Argo CD, and DORA metrics.
+> - **Locally:** the Android actions (SDK, Gradle build with the CI version, signing, lint, unit tests) on a fixture app.
+> - **Against local stubs:** the store uploads (Google Play, AppGallery, App Store Connect) and Forgejo's release API. The stubs check request bodies and JWT signatures.
+> - **Not verified end to end:** CodeQL and SARIF upload to code scanning, the cloud logins (AWS/Azure/GCP, EKS/AKS/GKE), real publishing (npm, crates.io, RubyGems, NuGet, GoReleaser), the GitHub App token, real chat webhooks and real store uploads.
+> - **Never run yet:** `build/ios`, `unit-test/ios` and `integration-test/android` (the emulator). On GitHub the self-test runs only `setup/ios` and the store scripts on macOS. No workflow has run on a Forgejo instance yet.
 
 ## Available
 
@@ -13,8 +21,10 @@ Reusable GitHub Actions **composite actions**, one per CI step. You choose which
 | `auth/command` | Escape hatch: any command that prints `{"ENV": "value"}`, e.g. 1Password, Doppler, Infisical, your own script |
 | `auth/cleanup` | Revoke tokens and blank exported vars. **Run last with `if: always()`** |
 | `version` | GitVersion 7 → `semver`, `major-minor-patch`, `major`, `sha`, … |
+| `version/tag` | The version of a pushed release tag (`v1.4.0` → `1.4.0`), refused unless the tag is `<tag-prefix><semver>` on a commit of `main` |
 | `vuln-scan/common` | Trivy (dependencies, licences, IaC misconfig) and gitleaks (secrets), SARIF to code scanning; vulnerabilities with no fix are listed, not failed. Linux runners |
-| `release/github` | Tag and GitHub release for a version; re-runs skip an existing release |
+| `release/github` | Tag and release for a version with assets: GitHub (gh), or Forgejo / Gitea through their API; re-runs skip an existing release |
+| `lint/workflows` | Checks the repository's own CI: actionlint and zizmor (script injection, unpinned or impostor actions, excessive permissions, persisted credentials) over `.github/workflows`, `.forgejo/workflows` and every `action.yml`. `ci.yml` runs it (`workflow-lint`) |
 | `auth/aws` · `auth/azure` · `auth/gcp` | Cloud login with GitHub OIDC (IAM role · Entra ID federated credential, which also exports `ARM_*` for Terraform · Workload Identity Federation) |
 | `auth/gcp-ssh` | **IAP + OS Login SSH** as the Workload Identity service account: short-lived OS Login key, host keys pinned from guest attributes, ssh config with an IAP ProxyCommand (ssh, scp, Ansible by VM name; no public IP, no port 22, no stored key) |
 | `auth/registry` | `docker login`: ECR/ACR/Artifact Registry use the cloud session, ghcr.io the job token, others username/password |
@@ -57,7 +67,18 @@ Reusable GitHub Actions **composite actions**, one per CI step. You choose which
 | **Terraform modules** | |
 | `setup/terraform` | Terraform from `.terraform-version` (checksum-verified, tool-cached), `init -backend=false`, plugin cache |
 | `lint/terraform` · `unit-test/terraform` · `integration-test/terraform` | `fmt -check` + `validate` · `terraform test` · `terraform test` on `tests/integration` |
-| **React Native** | JS/TS steps: use the Node actions. Native builds and store releases aren't built yet (see PLAN.md §11) |
+| **Mobile apps** | React Native, Expo, Capacitor (Ionic), Cordova or native: the framework is detected (`framework: auto`). JS/TS steps are the Node actions; the standard pipeline is [`mobile.yml`](#mobile-apps) |
+| `setup/android` | JDK (Temurin 17) and the Android SDK: the runner's, or the command-line tools (checksum-verified, metrics off); Gradle cache |
+| `lint/android` · `unit-test/android` | Android Lint with a SARIF report · JVM unit tests (`test<Variant>UnitTest`) with counts in the summary |
+| `integration-test/android` | Boot a headless emulator (KVM on Linux) and run end-to-end tests against it (Detox, Maestro, `connectedAndroidTest`); always stopped. *Not run yet* |
+| `version/build-number` | The store build number (versionCode, CFBundleVersion): commit count on main + offset. On a release it finds the main commit with the same tree, so production gets the number CD gave that build |
+| `build/android` | Expo prebuild / `cap sync` / `cordova prepare`, then the AAB and/or APK with versionName = X.Y.Z and versionCode = build number, set by a Gradle init script (no project file changes) and checked in the output |
+| `sign/android` | Sign AABs (jarsigner) and APKs (zipalign for 16 KB pages, apksigner v2/v3) with the upload key, replacing the debug signature; checks the certificate fingerprint. Meant for a job with no checkout |
+| `release/google-play` | Upload to a track with a service account (Edits API), staged rollout, release notes, mapping file; or move a versionCode Play already has to another track. A re-run finds its own upload |
+| `release/appgallery` | **Huawei AppGallery Connect**: upload the AAB/APK to the draft, wait for processing, optionally submit for review |
+| `setup/ios` · `unit-test/ios` | Xcode version and CocoaPods (from the Gemfile) · XCTest on the newest iPhone simulator (*not run yet*) |
+| `build/ios` | Archive and export the IPA with CFBundleShortVersionString = X.Y.Z and the build number; manual signing (a temporary keychain, deleted afterwards), automatic (App Store Connect key), or an unsigned simulator build for pull requests. *Not run yet* |
+| `release/app-store` | App Store Connect API key (no Apple ID): `upload` the IPA to TestFlight from Linux or macOS (Build Uploads API) and add tester groups; `submit` sends the uploaded build of a version for review |
 | **Docker** | |
 | `setup/docker` | Buildx (+ QEMU for other architectures) |
 | `build/docker` | Build once and load locally: the image the next four steps test |
@@ -69,7 +90,7 @@ Reusable GitHub Actions **composite actions**, one per CI step. You choose which
 | `release/docker` | Multi-arch push tagged `1.2.3`/`1.2`/`1`/`latest`/`sha-…`/`tree-…`, SBOM + provenance, cosign keyless signing |
 | `release/docker-promote` | Release an image already pushed (found by its source tree) by adding version tags to the same digest; no rebuild. Rescans the digest first: fixable HIGH/CRITICAL CVEs stop the release |
 
-Runner requirements: bash, curl and jq for every action, plus docker (with compose) for `vuln-scan/common`, `vuln-scan/docker` and the Docker steps. `auth/ldap` and `auth/kerberos` install `ldap-utils` / `krb5-user` with apt when missing. GitHub-hosted Ubuntu runners have the rest. Terraform IaC misconfiguration and Ruby/Rust dependency vulnerabilities are covered by `vuln-scan/common` (Trivy reads `Gemfile.lock` and `Cargo.lock`).
+Runner requirements: bash and curl for every action (jq too; when it's missing, as in Forgejo's default image, jq 1.8.2 is downloaded and checksum-verified), plus docker (with compose) for `vuln-scan/common`, `vuln-scan/docker` and the Docker steps. `auth/ldap` and `auth/kerberos` install `ldap-utils` / `krb5-user` with apt when missing. GitHub-hosted Ubuntu runners have the rest. Terraform IaC misconfiguration and Ruby/Rust dependency vulnerabilities are covered by `vuln-scan/common` (Trivy reads `Gemfile.lock` and `Cargo.lock`).
 
 ## Example
 
@@ -149,7 +170,7 @@ Use the server's `ldap` auth method (`method: ldap`, `username`, `password`). Or
         with: { image: 'ghcr.io/${{ github.repository }}', version: '${{ steps.v.outputs.semver }}' }
 ```
 
-## Golden-path workflows
+## Standard pipelines
 
 For the usual order, call one reusable workflow per project instead of listing steps:
 
@@ -179,14 +200,45 @@ Trade-off: every stage job checks out and runs setup again (dependency installs 
 
 Release jobs restore no caches, because the stage jobs run dependency code and could have poisoned them. `dry-run: true` runs the release job without publishing. A different order, extra services or cloud auth for integration tests means using the actions directly. The workflows reference this repo as `zoro16/ci-steps@v1` (a reusable workflow can't address its own repo any other way). A fork must replace that name everywhere, or its workflows keep running this repo's actions: `grep -rl zoro16/ci-steps . | xargs sed -i 's#zoro16/ci-steps#acme/ci-steps#g'`.
 
+### Permissions a caller grants
+
+GitHub checks the `permissions:` of every job in a called workflow against what the calling job grants, before the run starts. This includes jobs an `if:` would skip, so the caller has to grant the whole set even on pull requests. Each job inside still gets only what it asks for: stage jobs get `contents: read`, and the release and deploy jobs get the rest.
+
+| Workflow | Calling job's `permissions:` |
+|---|---|
+| `ci.yml`, `cd.yml`, `docker.yml` | `{contents: write, packages: write, id-token: write, actions: read, security-events: write}` |
+| `node.yml`, `ruby.yml`, `rust.yml`, `dotnet.yml` | `{contents: write, id-token: write, actions: read, security-events: write}` |
+| `go.yml`, `terraform.yml` | `{contents: write, actions: read, security-events: write}` |
+| `release.yml`, `promote.yml` | `{contents: write, packages: write, id-token: write}` |
+| `deploy.yml`, `deploy-gce.yml` | `{contents: read, id-token: write}` |
+| `rescan.yml` | `{contents: read, packages: read, id-token: write, security-events: write}` |
+| `mobile.yml` | `{contents: read, actions: read, security-events: write}` |
+| `mobile-release.yml` | `{contents: write, actions: read}` |
+| `metrics.yml` | `{contents: read, deployments: read}` |
+| `terraform-cost.yml` | `{contents: read, pull-requests: write}` |
+
+What each permission is for:
+- `contents: write`: the git tag and GitHub release.
+- `id-token: write`: OIDC, for the cloud logins, Vault `jwt`, trusted publishing (npm, crates.io, RubyGems, NuGet) and cosign keyless signing.
+- `packages: write`: pushing to ghcr.io.
+- `security-events: write`: SARIF upload to code scanning.
+- `actions: read`: CodeQL and SARIF upload on private repositories, and `mobile-release.yml` downloading the signed Android build from the CD run.
+
+Granting more than a workflow needs is harmless, because the jobs ask for less. Outside the token:
+- **A private ci-steps repository** has to be shared: in its *Settings → Actions → General → Access*, allow repositories of the same owner. GitHub can't share a private repository's actions outside its owner or enterprise.
+- **An organization that limits actions** must allow `zoro16/ci-steps/*` and the actions it calls: `actions/*`, `github/codeql-action`, `docker/*`, `aws-actions/configure-aws-credentials`, `azure/login`, `google-github-actions/*`, `gittools/actions`, `sigstore/cosign-installer`, `goreleaser/goreleaser-action`, `ruby/setup-ruby`, `rubygems/configure-rubygems-credentials`, `rust-lang/crates-io-auth-action`, `Swatinem/rust-cache` and `NuGet/login`. Each is pinned by SHA, so "require SHA pinning" policies pass.
+- **OIDC is trusted on the other side**: the AWS role's trust policy, the GCP Workload Identity pool, the Entra ID federated credential, the Vault `jwt` role, and the package registry's trusted publisher. Each names the caller's repository, and usually its branch or environment.
+- **Pull requests from forks** get a read-only token, no OIDC token and no secrets, whatever the caller asks. The stage jobs run without them; release and deploy jobs must not run on fork pull requests (the examples run them only on pushes to `main`, `production` or a tag).
+- **On Forgejo** `permissions:` is ignored: see [Forgejo](#forgejo).
+
 ### CI, CD and release for an app shipped as an image
 
 Every language has two modes; ready-to-copy callers live in [`examples/`](examples):
 
-- **Package** (`examples/<language>/`): `ci.yml` on pull requests, `release.yml` on merges to production, which runs the stages again and publishes the package (npm, crates.io, RubyGems, NuGet, GoReleaser binaries, or a tag and GitHub release for Go and Terraform modules).
-- **Image** (`examples/image/`): `ci.yml` (the language's stages, then the image's), `cd.yml` (push to ECR, deploy to dev and staging) and `release.yml` (promote to production). Set `language:` to the app's language, or `none` for a repository that is only a Dockerfile.
+- **Package** (`examples/<language>/`): `ci.yml` on pull requests, `release.yml` on a release tag on `main`, which runs the stages again on the tagged commit and publishes the package (npm, crates.io, RubyGems, NuGet, GoReleaser binaries, or a tag and GitHub release for Go and Terraform modules).
+- **Image** (`examples/image/`): `ci.yml` (the language's stages, then the image's), `cd.yml` (push to ECR, deploy to dev and staging) and `release.yml` (a release tag on `main`: promote to production). Set `language:` to the app's language, or `none` for a repository that is only a Dockerfile.
 
-Copy `examples/GitVersion.yml` too, so the production branch gets plain versions. `ci.yml` runs under act once per language against the fixtures (`test/workflows/golden.yml`).
+Releases follow GitHub Flow: everything merges to `main`, and a release is a tag on `main` (see [Releases](#releases-a-tag-on-main)). `ci.yml` runs under act once per language against the fixtures (`test/workflows/standard.yml`).
 
 ### Monorepos
 
@@ -201,7 +253,7 @@ calculation:
     paths: ['^(?!/?services/api/)']   # commits that change nothing under services/api don't count
 ```
 
-and pass `version-config: services/api/GitVersion.yml` and `tag-prefix: api/v` to the workflow (every golden workflow, `ci.yml`, `cd.yml`, `release.yml` and `promote.yml` take them), with `on: … paths: ['services/api/**']` so each project's pipeline runs only for its changes. A commit that touches only `services/web` leaves the API's version alone (the self-test checks exactly that). GoReleaser reads tags itself and isn't monorepo-aware.
+and pass `version-config: services/api/GitVersion.yml` and `tag-prefix: api/v` to the workflow (every standard pipeline, `ci.yml`, `cd.yml`, `release.yml` and `promote.yml` take them), with `on: … paths: ['services/api/**']` so each project's pipeline runs only for its changes. A commit that touches only `services/web` leaves the API's version alone (the self-test checks exactly that). GoReleaser reads tags itself and isn't monorepo-aware.
 
 ### Build arguments and secrets
 
@@ -282,8 +334,8 @@ jobs:
 ```
 
 ```yaml
-# .github/workflows/production.yml: every merge to production. Promote the image staging ran, release, deploy.
-on: {push: {branches: [production]}}
+# .github/workflows/production.yml: a release tag on main (v1.4.0). Promote the image staging ran, release, deploy.
+on: {push: {tags: ['v*']}}
 jobs:
   release:
     uses: zoro16/ci-steps/.github/workflows/release.yml@v1
@@ -305,18 +357,84 @@ The `permissions` are the most any job inside asks for (GitHub checks that befor
 How the pieces fit:
 - **Overlays pin the digest.** `deploy/manifests` sets `images: [{name: api, newName: <ECR repo>, newTag: <version>, digest: sha256:…}]` in the overlay's `kustomization.yaml`; kustomize then runs `<repo>@<digest>`, so a moved tag can't change what runs. Dev and staging are pushed to the manifests repo (retrying if another deploy pushed first); production is a pull request.
 - **Helm charts** (an Argo CD / Flux app with per-environment values files): point the overlay at the values file (`dev-overlay: apps/api/values-dev.yaml`) and set `image-name` to the image map's key (`image`, or `api.image` in an umbrella chart). `deploy/manifests` sets `repository`, `tag` and, if the chart has one, `digest`; otherwise the digest goes into the tag (`1.4.0@sha256:…`), which a `repository:tag` template renders as a pinned reference. `apply: true` needs a Kustomize overlay; Helm values are rendered by Argo CD / Flux.
-- **Production runs the image staging ran.** CD tags every image `tree-<git tree hash>`. On `production`, `promote.yml` looks up the image for its own source tree and adds the release tags (`1.4.0`, `1.4`, `1`, `latest`) to that digest without rebuilding. Merge commits, squash merges and fast-forwards all keep the tree of `main`; a fix committed only on `production` doesn't, and the release fails rather than ship an image nobody tested (build it on `main` first). Before tagging, it checks the image's cosign signature: it must come from a workflow run of this repository on `main` (CD signs by default) and name this same source tree, so someone who can only push to the registry can neither plant a `tree-*` image nor point the tag at an older signed one.
+- **Production runs the image staging ran.** CD tags every image `tree-<git tree hash>`. For a release tag, `promote.yml` looks up the image for the tagged commit's source tree and adds the release tags (`1.4.0`, `1.4`, `1`, `latest`) to that digest without rebuilding. With a production branch instead, merge commits, squash merges and fast-forwards all keep the tree of `main`; a fix committed only on `production` doesn't, and the release fails rather than ship an image nobody tested (build it on `main` first). Before tagging, it checks the image's cosign signature: it must come from a workflow run of this repository on `main` (CD signs by default) and name this same source tree, so someone who can only push to the registry can neither plant a `tree-*` image nor point the tag at an older signed one.
 - **Registries with immutable tags** (Artifact Registry immutable tags, ECR `IMMUTABLE`): set `immutable-tags: true` on `cd.yml` and `release.yml` (or `docker.yml` / `promote.yml`). The moving tags `1.2`, `1` and `latest` are skipped; the exact version, `sha-*` and `tree-*` still work, so promotion is unchanged. If a tree was built before (a revert back to earlier content), its `tree-*` tag stays on the first image and production promotes that one. A re-run of an image job that already pushed fails, because its version tag exists: re-run only the failed jobs.
 - **Licences** are checked by default (`vuln-scanners: vuln,misconfig,license` on `ci.yml`, `cd.yml` and the language workflows) and fail at the same severities as vulnerabilities: Trivy rates forbidden licences (AGPL and the like) CRITICAL and restricted ones (GPL, LGPL) HIGH. The source scan reads them from lockfiles that record them (npm's) and installed packages; Go, Rust, Ruby and Python lockfiles don't, so for those the image scan is the check. The image scan covers application dependencies only: OS packages (GPL coreutils) would flag every distro image. To allow one, list its name (`LGPL-2.1-only`) in `.trivyignore` in the project directory (the Docker build context for the image); to turn the check off, drop `license` from `vuln-scanners`.
-- **Versions** come from GitVersion on each branch. Give the production branch a stable label in your `GitVersion.yml` (`calculation: {branches: {production: {regex: ^production$, label: '', increment: Patch, mode: ContinuousDeployment}}}`, GitVersion 7's layout; see `examples/GitVersion.yml`), or releases are tagged as pre-releases.
+- **Versions:** a release is the version of its tag. Builds on `main` get GitVersion's numbering, a pre-release of the next version (`1.4.1-3` after `v1.4.0`). With a production branch, give it a stable label in your `GitVersion.yml` (`calculation: {branches: {production: {regex: ^production$, label: '', increment: Patch, mode: ContinuousDeployment}}}`, GitVersion 7's layout; see `examples/GitVersion.yml`), or releases are tagged as pre-releases.
 - **Wait for Argo CD** (`argocd-server`, `dev-argocd-application`, `staging-argocd-application`, secret `argocd-token`): after pushing, each deploy job polls Argo CD's API until the app has synced this commit (or a later one) and is Synced and Healthy on the new digest, so staging only starts once dev runs, and the notification reports the rollout, not just the commit. It fails early when the app turns Degraded on this deploy, or the sync of this commit fails, and at once on a bad token. The token needs only `applications, get` (an Argo CD account with `apiKey`, policy `p, role:ci, applications, get, */*, allow`), and the runner must reach the API server: a self-hosted runner, or the API exposed with TLS. Production in `release.yml` is a pull request by default and can't be waited on; with `production-mode: push`, set `production-argocd-application`. Flux isn't covered.
 - **Vulnerabilities after the build.** CD scans each image once, and new CVEs keep being published. `release.yml` scans the exact digest again before tagging it (`scan: true`): fixable HIGH/CRITICAL ones stop the release. `rescan.yml` (see `examples/image/rescan.yml`) scans the latest release's image on a schedule and posts to chat when it finds fixable ones. Every scan also lists the HIGH/CRITICAL vulnerabilities that have **no fix**: they don't fail anything (`ignore-unfixed`), but they appear as a warning and in the run summary, per package with Trivy's status. `will_not_fix` or `end_of_life` there means no fix is coming: replace the package or the base image. CVEs accepted in `.trivyignore` are listed too (`--show-suppressed`).
 - **Metrics.** Every unit-test action writes a summary table on the run page: tests passed, failed and skipped (parsed from the runner's own summary: go test, cargo test, RSpec / Minitest, dotnet test, terraform test, node --test, Jest, Vitest) and line coverage when the run leaves a report (Go always; Istanbul `coverage-summary.json`, `lcov.info`, SimpleCov or Cobertura from your own test setup). `metrics.yml` (see `examples/image/metrics.yml`) reports DORA metrics from the deployments GitHub records for each `environment:` job. In pull-request mode a production "deployment" is the PR being opened, and a failure is a failed deploy run, not an incident.
 - **Apply from the workflow** (`apply: true`) assumes the environment's AWS role, writes a kubeconfig for the EKS cluster and `kubectl apply`s the overlay (server-side), waiting for rollouts. It isn't available with `mode: pr`; there Argo CD / Flux applies on merge, or a workflow in the manifests repository runs `auth/aws` → `auth/kubernetes` (`method: eks`) → `deploy/kubernetes` on push.
 
+### Releases: a tag on main
+
+Releases follow GitHub Flow (trunk-based). Everything merges to `main`, CD deploys `main` to dev and staging, and a release is a tag on `main`: `on: {push: {tags: ['v*']}}`, as in every `release.yml` under `examples/`.
+- **The tag is the version.** `v1.4.0` releases 1.4.0; `tag-prefix` sets the `v` (`api/v` in a monorepo).
+- **The tag must be on a commit of `main`.** `version/tag` refuses any other tag, because CI and CD never ran on its commit.
+- **What a tag releases:**
+  - Images: the digest that staging ran is promoted, and production is a pull request in the manifests repository.
+  - Packages: the stages run again on the tagged commit before publishing.
+  - Mobile apps: the store builds CD uploaded for that commit are promoted.
+- **Protect `refs/tags/v*` with a ruleset**, so only release managers can create release tags.
+- **A production branch still works**, for repositories that haven't moved: use `on: {push: {branches: [production]}}`, and copy `examples/GitVersion.yml` so its releases get plain versions.
+
+`test/release-tag.sh` checks `version/tag`, and that every release workflow uses it.
+
+### Mobile apps
+
+[`mobile.yml`](.github/workflows/mobile.yml) and [`mobile-release.yml`](.github/workflows/mobile-release.yml) build a React Native, Expo, Capacitor (Ionic), Cordova or native app for **Google Play**, **Huawei AppGallery** and the **App Store**. Copy the three callers from [`examples/mobile/`](examples/mobile):
+
+- **`ci.yml`, on pull requests.** Runs JS lint, type check and tests (the Node actions), Android Lint and JVM unit tests, and the scans. Then builds both apps to prove they compile: an unsigned AAB and an iOS simulator build. No secrets.
+- **`cd.yml`, on every push to `main`** (`release: true`). Runs the same stages, then signs each build and uploads it to the store's testers: Play's internal track, the AppGallery draft and TestFlight. `versionName` and `CFBundleShortVersionString` are GitVersion's X.Y.Z. The build number is the commit count of `main` plus `build-number-offset`, the same on Android and iOS; set the offset above the last number you uploaded by hand.
+- **`release.yml`, on a tag `v1.4.0` on `main`.** Releases the builds CD uploaded for that commit, with no new build:
+  - Play moves that versionCode to `production`, staged with `play-user-fraction` if you set it.
+  - The App Store submits that TestFlight build for review.
+  - AppGallery gets the signed package CD kept (artifact `android-signed`, 90 days) and submits it.
+  - The workflow then creates the tag's GitHub release.
+
+  The tag must be the X.Y.Z that CD built.
+
+Secrets reach only the job that uses them. The keystore goes to a signing job that checks out no code and builds nothing, and each store's key goes to its upload job; put them in the `stores` environment with required reviewers. iOS can't work that way, because Xcode signs while it builds. So on CD the iOS build job gets the certificate and profiles, while on pull requests it gets nothing and builds for the simulator. Expo apps build on the runner after `expo prebuild`, with no EAS account. Versions set in `app.json` or `build.gradle` are overridden by CI's values, and no project file is changed.
+
+What each store needs:
+- **Google Play:** a service account with release permissions in Play Console, and its JSON key. The API can't create an app, so upload the first build by hand.
+- **AppGallery:** an AppGallery Connect API client (client ID and secret). If the app uses Google Play services, give it a `huawei` product flavor that uses HMS and set `huawei-flavor`. AAB uploads need AppGallery's app signing; otherwise set `appgallery-format: apk`.
+- **App Store:** an App Store Connect API key (key ID, issuer ID, `.p8`). For manual signing, also a distribution certificate (`.p12`) and the provisioning profiles. iOS jobs need a macOS runner; `runs-on-macos` picks it.
+
+Status: the Android actions ran locally on a fixture app (AGP 9 and 8). The store uploads ran against stubs of the three APIs. `build/ios`, `unit-test/ios` and the emulator haven't run yet, so expect fixes on an app's first iOS build.
+
+### Scanner results without GitHub Code Security
+
+Code scanning (CodeQL, and SARIF uploaded by any scanner) is free on public repositories. Private repositories need GitHub Code Security, part of GitHub Advanced Security and paid per active committer. Nothing has to be set for either case:
+- **The check.** Each action that would use code scanning asks the repository's code scanning API once whether it is available.
+- **Where it isn't:** CodeQL and the SARIF upload are skipped with a warning. CodeQL's licence doesn't cover private code without Code Security, so it isn't run at all. The other scanners still run and still fail the build. Their findings appear on the run page as a table and as file and line annotations on the pull request, and the standard pipelines keep every SARIF file as a `sarif-<language>` artifact (`sarif-docker`, `sarif-mobile`), which you can import into a self-hosted tool such as DefectDojo.
+- **Public repositories,** and private ones with Code Security, keep uploading.
+
+`codeql: false` skips CodeQL and uploads without the check. On .NET, Ruby and Rust it also saves the runner of the static-analysis job, whose only tool is CodeQL.
+
+### Checking your own workflows
+
+`ci.yml` runs `lint/workflows` on the calling repository (`workflow-lint: true`, the default). It runs actionlint, then zizmor, which looks for script injection, unpinned or impostor actions, broad permissions, persisted credentials and cache poisoning. zizmor fails the build from `medium` severity (`fail-on`), and its pin policy comes from the repository's `.github/zizmor.yml`; this repo's copy requires SHA pins for everything except this repo's own `@v1`. A caller that uses `@v1` needs the same `unpinned-uses` block in its own `.github/zizmor.yml`, or must pin ci-steps by SHA; otherwise zizmor flags `@v1` as unpinned. As a step: `- uses: zoro16/ci-steps/lint/workflows@v1`.
+
+## Forgejo
+
+The composite actions run on **Forgejo Actions** (and Gitea's), tested so far against stubs only; no Forgejo instance has run them yet.
+
+- **Resolving `uses:`.** Forgejo looks up `owner/repo@ref` on its `DEFAULT_ACTIONS_URL` (data.forgejo.org), not GitHub. Either set `[actions] DEFAULT_ACTIONS_URL = https://github.com` in the instance's `app.ini`, which also makes `actions/checkout` and the rest resolve, or mirror this repo and its pinned actions on the instance. A single action can also be named by URL: `uses: https://github.com/zoro16/ci-steps/release/github@v1`.
+- **Runner image.** The actions need bash, git and curl. jq is downloaded when missing, as it is in the default `node:*-bookworm` image. Steps that run scanners or Docker in containers (`vuln-scan/common`, `vuln-scan/docker`, the Docker actions) need a Docker CLI and daemon: use Forgejo's docker-in-docker setup or mount the host's socket.
+- **What changes on Forgejo:**
+  - `release/github` creates the release and uploads assets through Forgejo's API, using the job's token.
+  - Code scanning doesn't exist there. CodeQL and SARIF uploads are skipped with a warning, and findings go to the job summary instead.
+  - `deploy/manifests` finds an existing pull request by its branch.
+  - `lint/workflows` checks `.forgejo/workflows` too and accepts actions named by URL.
+  - `cost/terraform` can't post its PR comment (Infracost has no Forgejo support), so the cost appears in the summary only.
+  - `metrics/dora` fails: Forgejo records no deployments.
+- **OIDC** (`auth/vault` with `jwt`, the cloud logins) needs `enable-openid-connect: true` on the job (Forgejo 13 or newer) instead of `permissions: id-token: write`.
+- **The standard pipelines are GitHub-only.** They pass builds between jobs with `actions/upload-artifact` v4, which refuses servers other than GitHub. They also rely on environments, `permissions:` and code scanning, which Forgejo doesn't have. Finally, Forgejo runs a reusable workflow from another instance as one job. [`examples/forgejo/`](examples/forgejo) wires the mobile stages from the actions instead (`ci.yml`, `cd.yml`, `release.yml`), using Forgejo's own artifact actions.
+
 ## Conventions
 
-`test/conventions.sh` enforces the mechanical rules in CI, and `test/pins.sh` checks that every pinned SHA really is the tag its comment names. These rules are fixed for `v1`: once it is tagged, breaking one means `v2`.
+`test/conventions.sh` enforces the mechanical rules in CI, and `test/pins.sh` checks that every pinned SHA really is the tag its comment names. `test/compat.sh` compares every action and workflow with the last release: a removed action, workflow, input, output or secret, a newly required input or secret, or a changed workflow input type fails CI (unless a commit says `+semver: major`). Dependabot (`.github/dependabot.yml`) bumps the pinned actions, and Renovate (`renovate.json`) bumps the container images pinned by digest inside scripts. Both wait 7 days after a release before proposing it. These rules are fixed for `v1`; breaking one means `v2`.
 
 - **One action per step**, at `<stage>/<language>` (or `auth/<provider>`, `version`, `vuln-scan/common`, `release/<target>`). Each is a composite action named `ci-steps/<path>`, with a description.
 - **Names are kebab-case**, for inputs and outputs alike.
@@ -332,7 +450,7 @@ How the pieces fit:
 - **Two kinds of stage steps.** Steps that run your project's own commands take `command`, which replaces the default (Node also takes `script`, a `package.json` script name). Steps that wrap a tool take that tool's config instead (`configs`, `compose-file`, `ignore`, …).
 - **Secrets never go into outputs.** They are masked env vars, and `auth/cleanup` blanks them.
 - **No `${{ }}` inside `run:`.** Values reach scripts through `env:`, which prevents script injection.
-- **Golden-path workflows call this repo's actions as `zoro16/ci-steps/<path>@v1`.** The conventions check verifies that the path exists, that only declared inputs are passed and that required ones are set.
+- **Standard pipelines call this repo's actions as `zoro16/ci-steps/<path>@v1`.** The conventions check verifies that the path exists, that only declared inputs are passed and that required ones are set.
 - **Everything is pinned.** Third-party actions use full commit SHAs and container images use digests. Downloaded binaries are checksum-verified on every run.
 
 ## Notes
@@ -358,20 +476,21 @@ test/act.sh                # every job; or: test/act.sh go kubernetes
 ACT=/path/to/act test/act.sh   # if act is not on PATH
 ```
 
-The golden-path workflows' `zoro16/ci-steps/...@v1` actions are served from a snapshot of your working tree (tagged `v1` in a throwaway repo under `~/.cache/ci-steps`). Fixture files that a release step rewrites are restored after each job, and files you had already changed are left alone.
+The standard pipelines' `zoro16/ci-steps/...@v1` actions are served from a snapshot of your working tree (tagged `v1` in a throwaway repo under `~/.cache/ci-steps`). Fixture files that a release step rewrites are restored after each job, and files you had already changed are left alone.
 
 Everything is downloaded once and reused: action repos (act offline mode), the Trivy DB, tool binaries and the .NET SDK (in `~/.cache/ci-steps`), Node and GitVersion (act's `act-toolcache` volume), and the npm and buildx caches (act's cache server). Logs go to `~/.cache/ci-steps/logs/`. Under act, OIDC, CodeQL and SARIF upload don't exist; the workflow skips those checks there.
 
 CI (`.github/workflows/self-test.yml`) runs:
-- actionlint, shellcheck, the conventions check and the pin check;
+- `lint/workflows` on this repository (actionlint and zizmor, and a workflow with an injection that must fail), shellcheck, the conventions check, the pin check, the compatibility check against the last release and the release-tag check;
 - the auth tests against OpenBao **and** Vault;
 - `auth/ldap` against OpenLDAP (LDAPS, StartTLS, and the refusals for a wrong password, cleartext and an untrusted CA), `auth/kerberos` against an MIT KDC, and `auth/oidc-exchange` against Keycloak (client credentials, then a real RFC 8693 exchange);
 - `auth/kubernetes` and `deploy/kubernetes` against k3s (kubeconfig and service-account token logins, a rollout, RBAC scoping, cleanup);
 - GitVersion, and vuln-scan against generated bad fixtures (the gates must fail);
-- `release/github` against a stub `gh`;
+- `release/github` against a stub `gh` and a stub of Forgejo's API (`test/forgejo.sh`, which also covers the jq download);
+- mobile, on a fixture Android app: `setup/android`, `build/android` (versionCode and versionName checked in the AAB and APK), `sign/android` (with a wrong key that must fail), `lint/android` and `unit-test/android` (with a failing test that must fail), and the three store actions against stubs of the Play, AppGallery and App Store Connect APIs (`test/stores.sh`, which also runs the iOS-side scripts on macOS's bash 3.2). Under act, `mobile.yml` end to end;
 - the full stage set for every language on a fixture project. Publishing runs as a dry run, except NuGet (a real push to a folder feed) and Docker (a real push to a throwaway registry, then a digest check on every tag);
-- every golden-path workflow end to end, with the release job as a dry run (Docker: stage jobs only, since its release is covered above). The subdirectory secret-history scan must find a leak that was committed and later deleted;
-- under act only, `test/workflows/golden.yml`: `ci.yml` once per language, as the callers in `examples/` use it. GitHub resolves `ci.yml`'s nested `@v1` calls while parsing any workflow that calls it, so these can't sit in `.github/workflows` until a `v1` tag exists (the conventions check enforces that);
+- every standard pipeline end to end, with the release job as a dry run (Docker: stage jobs only, since its release is covered above). The subdirectory secret-history scan must find a leak that was committed and later deleted;
+- under act only, `test/workflows/standard.yml`: `ci.yml` once per language, as the callers in `examples/` use it. On GitHub, `ci.yml`'s nested `@v1` calls would run the published `v1`, not the commit under test; act serves them from the working tree;
 - on GitHub only, CodeQL for node, go, ruby, rust and csharp.
 
-`self-release.yml` (manual) releases this repo with its own actions and moves the major tag.
+`self-release.yml` (manual) releases this repo with its own actions and moves the major tag, only once `self-test.yml` has passed on that commit.

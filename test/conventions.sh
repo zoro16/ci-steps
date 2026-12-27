@@ -1,16 +1,23 @@
 #!/usr/bin/env bash
 # Enforce the frozen action conventions (README "Conventions"). Run from anywhere; exits non-zero on any violation.
+# Env: YQ_BIN (a local mikefarah yq v4; default: the pinned container image).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 YQ=mikefarah/yq:4.55.1@sha256:fa87b3ad7c976c0bed64906caf15d7038da29b47d70259a613aa7694de6dc71b
 kebab='^[a-z0-9]+(-[a-z0-9]+)*$'
 sha_ref='^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}$'
 n=0
+# yq_json FILE...: [{"file": ..., "doc": ...}] for YAML files. YQ_BIN = a local mikefarah yq v4 instead of the image.
+yq_json() {
+  local q='[{"file": filename, "doc": .}]'
+  if [[ -n ${YQ_BIN:-} ]]; then "$YQ_BIN" ea -o=json -I0 "$q" "$@"
+  else docker run --rm -i -v "$PWD:/w:ro" -w /w "$YQ" ea -o=json -I0 "$q" "$@"; fi
+}
 bad() { echo "✗ $1: $2"; n=$((n + 1)); }
 
 mapfile -t files < <(find . -name action.yml -not -path './.git/*' -not -path './test/*' -not -path './.ci-steps-fixtures/*' | sed 's|^\./||' | sort)
 # One yq run converts every action.yml to JSON: [{"file": ..., "doc": ...}, ...]
-json=$(docker run --rm -i -v "$PWD:/w:ro" -w /w "$YQ" ea -o=json -I0 '[{"file": filename, "doc": .}]' "${files[@]}")
+json=$(yq_json "${files[@]}")
 
 while IFS= read -r a; do
   file=$(jq -r .file <<<"$a"); dir=${file%/action.yml}; doc=$(jq -c .doc <<<"$a")
@@ -41,9 +48,11 @@ while IFS= read -r a; do
   done < <(jq -r '.runs.steps | to_entries[] | [.key, (.value.uses // ""), (.value.shell // ""), (.value.run // "" | gsub("\n"; " "))] | map(tostring | gsub("\n"; " ")) | join("\u001f")' <<<"$doc")
 done < <(jq -c '.[]' <<<"$json")
 
-# Workflows: third-party actions pinned too. The golden-path workflows call this repo's own actions as
+# Workflows: third-party actions pinned too. The standard pipelines call this repo's own actions as
 # zoro16/ci-steps/<path>@v1 (a reusable workflow can't address its own repo any other way).
 self_ref='^zoro16/ci-steps/(.+)@v1$'
+# Forgejo workflows may name an action by URL (actions that exist only on a Forgejo instance), pinned the same way.
+url_sha_ref='^https://[A-Za-z0-9.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}$'
 # This repo's workflows, the act-only ones under test/workflows and the callers under examples/.
 mapfile -t workflows < <(ls .github/workflows/*.yml test/workflows/*.yml; find examples -name '*.yml' -not -name GitVersion.yml -not -name infracost.yml | sort)
 while IFS= read -r line; do
@@ -52,12 +61,13 @@ while IFS= read -r line; do
     [[ ${BASH_REMATCH[1]} == .github/workflows/* || -f ${BASH_REMATCH[1]}/action.yml ]] || bad "${line%%:*}" "'$ref': no such action in this repo"
     continue
   fi
+  [[ ${line%%:*} == examples/forgejo/* && $ref =~ $url_sha_ref ]] && continue
   [[ $ref == ./* || $ref =~ $sha_ref ]] || bad "${line%%:*}" "'$ref' must be pinned to a full commit SHA"
 done < <(grep -Hn 'uses:' "${workflows[@]}")
 
 # Workflow steps that call this repo's actions (./x or zoro16/ci-steps/x@v1) must pass only declared inputs and
 # every required one.
-wfjson=$(docker run --rm -i -v "$PWD:/w:ro" -w /w "$YQ" ea -o=json -I0 '[{"file": filename, "doc": .}]' "${workflows[@]}")
+wfjson=$(yq_json "${workflows[@]}")
 while IFS=$'\x1f' read -r wf job path given; do
   a=$(jq -c --arg f "$path/action.yml" '.[] | select(.file == $f) | .doc' <<<"$json")
   [[ -n $a ]] || continue  # missing actions are reported above

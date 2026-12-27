@@ -1,0 +1,27 @@
+name: ci-steps/setup/ios
+description: >-
+  Xcode and CocoaPods for iOS builds on a macOS runner: selects the Xcode version (runner images keep several side by
+  side), and installs the project's Gemfile (CocoaPods pinned by the app, as React Native's template does) when there
+  is one. Run setup/node first for React Native / Expo / Capacitor / Cordova.
+inputs:
+  xcode-version:
+    description: Xcode version, e.g. 26.4 (the newest installed 26.4.x). Empty = the runner's default.
+    required: false
+    default: ''
+  working-directory:
+    description: App root (where a Gemfile with cocoapods may be).
+    required: false
+    default: .
+outputs:
+  xcode-version:
+    description: Xcode version selected.
+    value: ${{ steps.xcode.outputs.xcode-version }}
+runs:
+  using: composite
+  steps:
+    - id: xcode
+      shell: bash
+      env:
+        XCODE_VERSION: ${{ inputs.xcode-version }}
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+      run: '"$GITHUB_ACTION_PATH/setup.sh"'

@@ -33,8 +33,12 @@ runs:
         SUBSCRIPTION_ID: ${{ inputs.subscription-id }}
       run: |
         source "$GITHUB_ACTION_PATH/../../lib/common.sh"
-        printf 'ARM_CLIENT_ID=%s\nARM_TENANT_ID=%s\nARM_SUBSCRIPTION_ID=%s\nARM_USE_OIDC=true\n' \
-          "$CLIENT_ID" "$TENANT_ID" "$SUBSCRIPTION_ID" >>"$GITHUB_ENV"
-        dir=$(state_dir)
-        printf '%s\n' ARM_CLIENT_ID ARM_TENANT_ID ARM_SUBSCRIPTION_ID ARM_USE_OIDC >>"$dir/exported"
-        touch "$dir/azure"
+        guid='^[0-9A-Fa-f]{8}-([0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}$'
+        for v in CLIENT_ID TENANT_ID SUBSCRIPTION_ID; do
+          [[ -z ${!v} || ${!v} =~ $guid ]] || die "$v must be a GUID, got '${!v}'"
+        done
+        export_var ARM_CLIENT_ID "$CLIENT_ID"
+        export_var ARM_TENANT_ID "$TENANT_ID"
+        export_var ARM_SUBSCRIPTION_ID "$SUBSCRIPTION_ID"
+        export_var ARM_USE_OIDC true
+        touch "$(state_dir)/azure"

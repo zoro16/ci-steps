@@ -1,0 +1,47 @@
+name: ci-steps/unit-test/android
+description: >-
+  JVM unit tests of the Android app module (Gradle test<Variant>UnitTest), with counts in the job summary. Covers native
+  Android code (Kotlin / Java) of a hybrid app; JavaScript tests are unit-test/node's job. Run setup/android (and
+  setup/node) first.
+inputs:
+  working-directory:
+    description: App root.
+    required: false
+    default: .
+  framework:
+    description: auto, react-native, expo, capacitor, cordova, flutter or native.
+    required: false
+    default: auto
+  module:
+    description: Gradle application module.
+    required: false
+    default: app
+  variant:
+    description: Variant to test.
+    required: false
+    default: debug
+  gradle-args:
+    description: Extra Gradle arguments, space-separated.
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - id: test
+      shell: bash
+      env:
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        FRAMEWORK: ${{ inputs.framework }}
+        MODULE: ${{ inputs.module }}
+        VARIANT: ${{ inputs.variant }}
+        GRADLE_ARGS: ${{ inputs.gradle-args }}
+        TASK: test
+        TEST_LOG: ${{ runner.temp }}/ci-steps-unit-test.log
+      run: '"$GITHUB_ACTION_PATH/../../lib/gradle-task.sh"'
+    - if: always() && steps.test.outputs.junit-dir != ''
+      shell: bash
+      env:
+        LANGUAGE: android
+        TEST_LOG: ${{ runner.temp }}/ci-steps-unit-test.log
+        JUNIT_DIR: ${{ steps.test.outputs.junit-dir }}
+      run: '"$GITHUB_ACTION_PATH/../../lib/test-summary.sh"'

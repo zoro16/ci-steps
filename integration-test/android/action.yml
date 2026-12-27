@@ -1,0 +1,42 @@
+name: ci-steps/integration-test/android
+description: >-
+  Boot an Android emulator (KVM on Linux runners, Hypervisor.framework on Apple silicon) and run the app's end-to-end
+  tests against it, e.g. Detox, Maestro or Gradle connectedAndroidTest; the emulator is stopped whatever the result.
+  Run setup/android (and setup/node) first; build the app inside command or before.
+inputs:
+  command:
+    description: Test command, run in working-directory once the emulator has booted (adb sees it as emulator-5554).
+    required: true
+  working-directory:
+    description: Directory to run command in.
+    required: false
+    default: .
+  api-level:
+    description: Android API level of the system image.
+    required: false
+    default: '35'
+  target:
+    description: System image target, google_apis | default | google_apis_playstore | aosp_atd (faster, for tests).
+    required: false
+    default: google_apis
+  device:
+    description: Device profile (avdmanager list device).
+    required: false
+    default: pixel_7
+  boot-timeout:
+    description: Seconds to wait for the emulator to boot.
+    required: false
+    default: '600'
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        COMMAND: ${{ inputs.command }}
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        API_LEVEL: ${{ inputs.api-level }}
+        TARGET: ${{ inputs.target }}
+        DEVICE: ${{ inputs.device }}
+        BOOT_TIMEOUT: ${{ inputs.boot-timeout }}
+        TEST_LOG: ${{ runner.temp }}/ci-steps-integration-test.log
+      run: '"$GITHUB_ACTION_PATH/emulator.sh"'

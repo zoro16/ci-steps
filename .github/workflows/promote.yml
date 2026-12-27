@@ -1,6 +1,6 @@
 name: promote
-# Production release of an image CD already built: on a push to the production/release branch, find the image built
-# on main for this exact source tree (merge, squash and fast-forward all keep the tree), tag it with the release
+# Production release of an image CD already built: on a push to the production/release branch, or of a release tag
+# (v1.2.3) on main, find the image built on main for this exact source tree (merge, squash and fast-forward all keep the tree), tag it with the release
 # version without rebuilding, and create the git tag and GitHub release. Then deploy that digest with deploy.yml:
 #   on: push (production)
 #   jobs:
@@ -12,8 +12,9 @@ name: promote
 #       needs: release
 #       uses: zoro16/ci-steps/.github/workflows/deploy.yml@v1
 #       with: {environment: production, mode: pr, digest: '${{ needs.release.outputs.digest }}', version: '${{ needs.release.outputs.semver }}', ...}
-# The version comes from GitVersion on this branch: configure the branch in GitVersion.yml so it gets a stable
-# version (label ''), or the release is tagged as a pre-release.
+# The version comes from the tag (tag trigger: it must be <tag-prefix><semver> on main), or from GitVersion on the
+# branch: configure the branch in GitVersion.yml so it gets a stable version (label ''), or the release is tagged as a
+# pre-release. With a tag trigger, protect the tags (a ruleset on refs/tags/v*) so only release managers create them.
 on:
   workflow_call:
     inputs:
@@ -96,13 +97,22 @@ jobs:
     permissions:
       contents: read
     outputs:
-      semver: ${{ steps.v.outputs.semver }}
+      semver: ${{ steps.tag.outputs.semver || steps.v.outputs.semver }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+      # Triggered by a release tag (on: push: tags): the tag is the version. It must be on the branch CD builds on,
+      # where every image was built, scanned and signed; a tag anywhere else has nothing tested to promote.
+      - id: tag
+        if: github.ref_type == 'tag'
+        uses: zoro16/ci-steps/version/tag@v1
+        with:
+          tag-prefix: ${{ inputs.tag-prefix }}
+          ref: ${{ inputs.signed-ref }}
       - id: v
+        if: github.ref_type != 'tag'
         uses: zoro16/ci-steps/version@v1
         with:
           config-file: ${{ inputs.version-config }}

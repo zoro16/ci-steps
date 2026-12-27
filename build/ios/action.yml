@@ -1,0 +1,129 @@
+name: ci-steps/build/ios
+description: >-
+  Archive and export the iOS app (.ipa) of a React Native, Expo, Capacitor (Ionic), Cordova, Flutter or native project
+  on a macOS runner, with the version from CI: CFBundleShortVersionString is the release's X.Y.Z, CFBundleVersion the
+  build number (the same as Android's versionCode). Signing: manual (a distribution certificate and provisioning
+  profiles, in a temporary keychain removed at the end), automatic (Xcode cloud signing with an App Store Connect API
+  key), or none (a simulator build for tests). Unlike Android, Xcode signs while it builds, so this job holds the
+  signing secrets: keep it to trusted code (the default branch), and use signing none on pull requests.
+  Run setup/ios (and setup/node) first.
+inputs:
+  working-directory:
+    description: App root.
+    required: false
+    default: .
+  framework:
+    description: auto, react-native, expo, capacitor, cordova, flutter or native.
+    required: false
+    default: auto
+  version:
+    description: Release version (semver); CFBundleShortVersionString is its X.Y.Z.
+    required: true
+  build-number:
+    description: CFBundleVersion. Empty = commits up to HEAD plus build-number-offset (as build/android).
+    required: false
+    default: ''
+  build-number-offset:
+    description: Added to the commit count.
+    required: false
+    default: '0'
+  scheme:
+    description: Xcode scheme. Empty = the scheme named like the workspace / project, or the only one.
+    required: false
+    default: ''
+  configuration:
+    description: Build configuration.
+    required: false
+    default: Release
+  signing:
+    description: manual | automatic | none (simulator .app, no secrets).
+    required: false
+    default: manual
+  export-method:
+    description: app-store-connect | release-testing (ad hoc) | enterprise | debugging.
+    required: false
+    default: app-store-connect
+  team-id:
+    description: Apple Developer team ID (DEVELOPMENT_TEAM). Empty = the project's.
+    required: false
+    default: ''
+  certificate:
+    description: Distribution certificate with its private key, .p12 base64-encoded (signing manual).
+    required: false
+    default: ''
+  certificate-password:
+    description: Password of the .p12.
+    required: false
+    default: ''
+  provisioning-profiles:
+    description: Provisioning profiles, base64-encoded, one per line (the app's and each extension's), for signing manual.
+    required: false
+    default: ''
+  api-key-id:
+    description: App Store Connect API key ID (signing automatic).
+    required: false
+    default: ''
+  api-issuer-id:
+    description: Issuer ID of the API key (signing automatic).
+    required: false
+    default: ''
+  api-private-key:
+    description: The API key's .p8 content (signing automatic).
+    required: false
+    default: ''
+  xcodebuild-args:
+    description: Extra xcodebuild arguments, space-separated.
+    required: false
+    default: ''
+  web-build:
+    description: Command that builds the web assets of a Capacitor or Cordova app. Empty = npm run build if present.
+    required: false
+    default: ''
+outputs:
+  ipa:
+    description: Path of the .ipa (signing manual or automatic).
+    value: ${{ steps.build.outputs.ipa }}
+  app:
+    description: Path of the simulator .app, zipped (signing none).
+    value: ${{ steps.build.outputs.app }}
+  version:
+    description: CFBundleShortVersionString built.
+    value: ${{ steps.build.outputs.version }}
+  build-number:
+    description: CFBundleVersion built.
+    value: ${{ steps.build.outputs.build-number }}
+  bundle-id:
+    description: CFBundleIdentifier built.
+    value: ${{ steps.build.outputs.bundle-id }}
+  framework:
+    description: Framework detected.
+    value: ${{ steps.build.outputs.framework }}
+runs:
+  using: composite
+  steps:
+    - id: build
+      shell: bash
+      env:
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        FRAMEWORK: ${{ inputs.framework }}
+        VERSION: ${{ inputs.version }}
+        BUILD_NUMBER: ${{ inputs.build-number }}
+        BUILD_NUMBER_OFFSET: ${{ inputs.build-number-offset }}
+        SCHEME: ${{ inputs.scheme }}
+        CONFIGURATION: ${{ inputs.configuration }}
+        SIGNING: ${{ inputs.signing }}
+        EXPORT_METHOD: ${{ inputs.export-method }}
+        TEAM_ID: ${{ inputs.team-id }}
+        CERTIFICATE: ${{ inputs.certificate }}
+        CERTIFICATE_PASSWORD: ${{ inputs.certificate-password }}
+        PROFILES: ${{ inputs.provisioning-profiles }}
+        API_KEY_ID: ${{ inputs.api-key-id }}
+        API_ISSUER_ID: ${{ inputs.api-issuer-id }}
+        API_PRIVATE_KEY: ${{ inputs.api-private-key }}
+        XCODEBUILD_ARGS: ${{ inputs.xcodebuild-args }}
+        WEB_BUILD: ${{ inputs.web-build }}
+      run: '"$GITHUB_ACTION_PATH/build.sh"'
+    # The keychain, profiles and API key are removed whatever happened.
+    - if: always()
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/cleanup.sh"'

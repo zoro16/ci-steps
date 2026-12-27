@@ -1,8 +1,10 @@
-# Copy to .github/workflows/release.yml: every merge to production. Promote the image main built and staging ran
-# (same digest, no rebuild), tag the release, then open a pull request for the production overlay. Copy
-# ../GitVersion.yml too, so production gets plain versions.
+# Copy to .github/workflows/release.yml (GitHub Flow): a release tag on main (v1.4.0). Promote the image main built
+# and staging ran for that commit (same digest, no rebuild), add the version tags, create the GitHub release, then open
+# a pull request for the production overlay. The tag must be on a commit of main; protect the tags with a ruleset on
+# refs/tags/v*. Still releasing from a production branch? Use on: {push: {branches: [production]}} and copy
+# ../GitVersion.yml, so production gets plain versions.
 name: release
-on: {push: {branches: [production]}}
+on: {push: {tags: ['v*']}}
 jobs:
   release:
     uses: zoro16/ci-steps/.github/workflows/release.yml@v1

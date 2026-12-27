@@ -1,0 +1,81 @@
+# Copy to .forgejo/workflows/cd.yml: every push to main builds the Android app, signs it in a job that checks out no
+# code, and uploads it to the Play internal track and the AppGallery draft; release.yml next to this file promotes it.
+# Builds go between jobs with Forgejo's own artifact actions (actions/upload-artifact v4+ refuses Forgejo), named by
+# URL. iOS needs a macOS runner registered with the host executor: there is no hosted one on Forgejo; the steps are
+# those of mobile.yml's ios and testflight jobs.
+# Forgejo has no environments: limit who can push to main (branch protection) and keep the store secrets in this
+# repository or organization only.
+name: cd
+on: {push: {branches: [main]}}
+concurrency: {group: mobile-cd, cancel-in-progress: false}
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    outputs:
+      application-id: ${{ steps.build.outputs.application-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: zoro16/ci-steps/setup/node@v1
+      - uses: zoro16/ci-steps/setup/android@v1
+        with:
+          cache: 'false'
+      - id: version
+        uses: zoro16/ci-steps/version@v1
+      - id: build
+        uses: zoro16/ci-steps/build/android@v1
+        with:
+          version: ${{ steps.version.outputs.semver }}
+      - uses: https://code.forgejo.org/forgejo/upload-artifact@16871d9e8cfcf27ff31822cac382bbb5450f1e1e # v4
+        with:
+          name: android-unsigned
+          path: ${{ steps.build.outputs.aab }}
+
+  sign:
+    needs: android
+    runs-on: ubuntu-latest
+    steps:
+      - uses: https://code.forgejo.org/forgejo/download-artifact@d8d0a99033603453ad2255e58720b460a0555e1e # v4
+        with:
+          name: android-unsigned
+          path: ${{ runner.temp }}/android
+      - uses: zoro16/ci-steps/setup/android@v1
+        with:
+          cache: 'false'
+      - uses: zoro16/ci-steps/sign/android@v1
+        with:
+          file: ${{ runner.temp }}/android
+          keystore: ${{ secrets.ANDROID_KEYSTORE }}
+          keystore-password: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          key-alias: ${{ secrets.ANDROID_KEY_ALIAS }}
+      - uses: https://code.forgejo.org/forgejo/upload-artifact@16871d9e8cfcf27ff31822cac382bbb5450f1e1e # v4
+        with:
+          name: android-signed
+          path: ${{ runner.temp }}/android/*-signed.aab
+
+  stores:
+    needs: [android, sign]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: https://code.forgejo.org/forgejo/download-artifact@d8d0a99033603453ad2255e58720b460a0555e1e # v4
+        with:
+          name: android-signed
+          path: ${{ runner.temp }}/signed
+      - id: file
+        run: |
+          set -- "$RUNNER_TEMP"/signed/*-signed.aab
+          echo "file=$1" >>"$GITHUB_OUTPUT"
+      - uses: zoro16/ci-steps/release/google-play@v1
+        with:
+          package-name: ${{ needs.android.outputs.application-id }}
+          file: ${{ steps.file.outputs.file }}
+          track: internal
+          service-account-json: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+      - uses: zoro16/ci-steps/release/appgallery@v1
+        with:
+          package-name: ${{ needs.android.outputs.application-id }}
+          file: ${{ steps.file.outputs.file }}
+          client-id: ${{ secrets.APPGALLERY_CLIENT_ID }}
+          client-secret: ${{ secrets.APPGALLERY_CLIENT_SECRET }}

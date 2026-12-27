@@ -23,7 +23,7 @@ runs:
       working-directory: ${{ inputs.working-directory }}
       env:
         VERSION: ${{ inputs.terraform-version }}
-      run: |
+      run: | # zizmor: ignore[github-env] writes only the tool cache path (version validated) and fixed values
         source "$GITHUB_ACTION_PATH/../../lib/common.sh"
         v=$VERSION
         [[ -z $v && -f .terraform-version ]] && v=$(tr -d '[:space:]' <.terraform-version)

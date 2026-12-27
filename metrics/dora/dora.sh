@@ -10,6 +10,7 @@
 # shellcheck source=lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../lib/common.sh"
 : "${REPO:?repository is required}" "${TOKEN:?token is required}"
+[[ $(forge) == github ]] || die "metrics/dora reads GitHub deployments, which Forgejo doesn't have"
 [[ ${DAYS:-} =~ ^[1-9][0-9]*$ ]] || die "days must be a positive whole number, got '${DAYS:-}'"
 API=${API_URL:-${GITHUB_API_URL:-https://api.github.com}}
 since=$(date -u -d "-$DAYS days" +%Y-%m-%dT%H:%M:%SZ)

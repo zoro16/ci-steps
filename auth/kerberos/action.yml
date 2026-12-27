@@ -57,7 +57,7 @@ runs:
         export KRB5_CONFIG="$dir/krb5.conf" KRB5CCNAME="FILE:$dir/krb5cc"
         kinit -k -t "$dir/krb5.keytab" "$PRINCIPAL" || die "kinit failed for $PRINCIPAL"
         klist
-        printf 'KRB5_CONFIG=%s\nKRB5CCNAME=%s\n' "$KRB5_CONFIG" "$KRB5CCNAME" >>"$GITHUB_ENV"
-        printf 'KRB5_CONFIG\nKRB5CCNAME\n' >>"$dir/exported"
+        export_var KRB5_CONFIG "$KRB5_CONFIG"
+        export_var KRB5CCNAME "$KRB5CCNAME"
         touch "$dir/kerberos"
         echo "principal=$PRINCIPAL" >>"$GITHUB_OUTPUT"

@@ -1,4 +1,4 @@
-name: golden
+name: standard
 # The entry points (ci.yml, ...) call the language workflows as zoro16/ci-steps/.github/workflows/<x>.yml@v1, and
 # GitHub resolves such nested calls while parsing the caller: before a v1 tag exists, any workflow under
 # .github/workflows that reaches them is rejected as invalid. So these runs live here, outside .github/workflows, and

@@ -1,0 +1,24 @@
+# Copy to .github/workflows/release.yml: a release tag (v1.4.0) on main releases the builds cd.yml uploaded for that
+# commit - Play internal -> production, the TestFlight build submitted for App Review, the AppGallery package
+# submitted - then tags the GitHub release. Nothing is built again. Protect the tags with a ruleset on refs/tags/v*.
+# The tag must be the X.Y.Z CD built: with GitVersion's default config, main builds 1.4.0-alpha.N before v1.4.0.
+name: release
+on: {push: {tags: ['v*']}}
+jobs:
+  release:
+    uses: zoro16/ci-steps/.github/workflows/mobile-release.yml@v1
+    permissions: {contents: write, actions: read}
+    with:
+      stores: google-play,appgallery,app-store
+      package-name: com.example.app
+      bundle-id: com.example.app
+      environment: stores
+      play-user-fraction: '0.1'     # staged rollout; empty = everyone
+    secrets:
+      play-service-account-json: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+      appgallery-client-id: ${{ secrets.APPGALLERY_CLIENT_ID }}
+      appgallery-client-secret: ${{ secrets.APPGALLERY_CLIENT_SECRET }}
+      asc-key-id: ${{ secrets.ASC_KEY_ID }}
+      asc-issuer-id: ${{ secrets.ASC_ISSUER_ID }}
+      asc-private-key: ${{ secrets.ASC_PRIVATE_KEY }}
+      notify-webhooks: ${{ secrets.NOTIFY_WEBHOOKS }}

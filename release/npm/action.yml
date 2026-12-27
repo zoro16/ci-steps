@@ -29,7 +29,7 @@ inputs:
   package:
     description: >
       Tarball from npm pack, already at the version, to publish as is: no version rewrite, no lifecycle scripts. Used by
-      the npm golden workflow to publish from a job that builds nothing.
+      the npm standard pipeline to publish from a job that builds nothing.
     required: false
     default: ''
   dry-run:

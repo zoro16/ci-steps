@@ -1,0 +1,44 @@
+name: ci-steps/unit-test/ios
+description: >-
+  XCTest unit tests of the iOS app on a simulator (xcodebuild test, no signing), with counts in the job summary.
+  Covers native iOS code of a hybrid app; JavaScript tests are unit-test/node's job. macOS runner; run setup/ios (and
+  setup/node) first.
+inputs:
+  working-directory:
+    description: App root.
+    required: false
+    default: .
+  framework:
+    description: auto, react-native, expo, capacitor, cordova, flutter or native.
+    required: false
+    default: auto
+  scheme:
+    description: Scheme with the test target. Empty = as build/ios.
+    required: false
+    default: ''
+  destination:
+    description: xcodebuild destination. Empty = the newest available iPhone simulator.
+    required: false
+    default: ''
+  xcodebuild-args:
+    description: Extra xcodebuild arguments, space-separated (e.g. -only-testing:AppTests).
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        FRAMEWORK: ${{ inputs.framework }}
+        SCHEME: ${{ inputs.scheme }}
+        DESTINATION: ${{ inputs.destination }}
+        XCODEBUILD_ARGS: ${{ inputs.xcodebuild-args }}
+        TEST_LOG: ${{ runner.temp }}/ci-steps-unit-test.log
+      run: '"$GITHUB_ACTION_PATH/test.sh"'
+    - if: always()
+      shell: bash
+      env:
+        LANGUAGE: ios
+        TEST_LOG: ${{ runner.temp }}/ci-steps-unit-test.log
+      run: '"$GITHUB_ACTION_PATH/../../lib/test-summary.sh"'

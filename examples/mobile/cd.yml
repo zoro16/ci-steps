@@ -1,0 +1,32 @@
+# Copy to .github/workflows/cd.yml: every merge to main builds, signs and uploads both apps to the stores' testers
+# (Play internal track, TestFlight, the AppGallery draft). release.yml next to this file later promotes these very
+# builds. Each build number is the commit count on main (plus build-number-offset): keep main's history linear and
+# never rewrite it. Store the secrets in an environment (here: stores) with the default branch as its only branch.
+name: cd
+on: {push: {branches: [main]}}
+concurrency: {group: mobile-cd, cancel-in-progress: false}   # one upload at a time: build numbers only go up
+jobs:
+  mobile:
+    uses: zoro16/ci-steps/.github/workflows/mobile.yml@v1
+    permissions: {contents: read, actions: read, security-events: write}
+    with:
+      release: true
+      stores: google-play,appgallery,app-store
+      environment: stores
+      # build-number-offset: 1000   # if the app already has versionCodes / builds above the commit count
+      # huawei-flavor: huawei       # a flavor without Google Play services, for AppGallery
+      # testflight-groups: QA
+    secrets:
+      android-keystore: ${{ secrets.ANDROID_KEYSTORE }}                   # base64 -w0 upload.jks
+      android-keystore-password: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      android-key-alias: ${{ secrets.ANDROID_KEY_ALIAS }}
+      play-service-account-json: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+      appgallery-client-id: ${{ secrets.APPGALLERY_CLIENT_ID }}
+      appgallery-client-secret: ${{ secrets.APPGALLERY_CLIENT_SECRET }}
+      ios-certificate: ${{ secrets.IOS_DISTRIBUTION_P12 }}                # base64 of the .p12
+      ios-certificate-password: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
+      ios-provisioning-profiles: ${{ secrets.IOS_PROVISIONING_PROFILES }} # base64, one per line
+      asc-key-id: ${{ secrets.ASC_KEY_ID }}
+      asc-issuer-id: ${{ secrets.ASC_ISSUER_ID }}
+      asc-private-key: ${{ secrets.ASC_PRIVATE_KEY }}
+      notify-webhooks: ${{ secrets.NOTIFY_WEBHOOKS }}

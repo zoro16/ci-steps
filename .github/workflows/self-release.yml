@@ -5,6 +5,7 @@ on:
 
 permissions:
   contents: write
+  actions: read   # to find this commit's self-test run
 
 jobs:
   release:
@@ -15,6 +16,21 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # Callers follow the major tag, so nothing is released (or moves v1) unless self-test passed on this commit.
+      - name: self-test passed on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/self-test.yml/runs?head_sha=$SHA&branch=main&per_page=50" \
+            --jq '[.workflow_runs[] | {status, conclusion, url: .html_url}]')
+          if jq -e 'any(.[]; .conclusion == "success")' <<<"$runs" >/dev/null; then
+            echo "self-test passed on $SHA: $(jq -r '[.[] | select(.conclusion == "success")][0].url' <<<"$runs")"
+          elif jq -e 'any(.[]; .status != "completed")' <<<"$runs" >/dev/null; then
+            echo "::error::self-test is still running on $SHA: release once it has passed"; exit 1
+          else
+            echo "::error::no passing self-test run on main for $SHA ($(jq -r 'map(.conclusion) | join(", ") | if . == "" then "none" else . end' <<<"$runs")): fix it first"; exit 1
+          fi
       - id: v
         uses: ./version
       - uses: ./release/github

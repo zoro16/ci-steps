@@ -1,0 +1,28 @@
+# Copy to .forgejo/workflows/release.yml: a release tag (v1.4.0) on main moves the build cd.yml uploaded for that
+# commit from Play's internal track to production, then creates the Forgejo release (release/github uses Forgejo's
+# API there). AppGallery: Forgejo can't download another run's artifacts, so submit the draft cd.yml uploaded in
+# AppGallery Connect, or re-run cd.yml's stores job with release/appgallery submit: 'true'.
+# Protect the tags (Settings > Tags) so only release managers create them.
+name: release
+on: {push: {tags: ['v*']}}
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: n
+        uses: zoro16/ci-steps/version/build-number@v1   # the versionCode cd.yml gave this tree on main
+      - uses: zoro16/ci-steps/release/google-play@v1
+        with:
+          package-name: com.example.app
+          version-code: ${{ steps.n.outputs.build-number }}
+          track: production
+          service-account-json: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+      - id: v
+        uses: zoro16/ci-steps/version/tag@v1          # the tag's version; refused unless the tag is on main
+      - uses: zoro16/ci-steps/release/github@v1
+        with:
+          version: ${{ steps.v.outputs.semver }}

@@ -27,7 +27,7 @@ inputs:
     required: false
     default: https://rubygems.org
   gem:
-    description: Prebuilt .gem file to push as is (no version rewrite, no build). Used by the Ruby golden workflow.
+    description: Prebuilt .gem file to push as is (no version rewrite, no build). Used by the Ruby standard pipeline.
     required: false
     default: ''
   dry-run:

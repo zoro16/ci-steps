@@ -67,7 +67,7 @@ on:
         type: string
         default: ''
       codeql:
-        description: Upload the image scan SARIF to code scanning (needs security-events write).
+        description: Upload the image scan SARIF to code scanning (needs security-events write). Skipped with a warning where the repository has no code scanning (private without GitHub Code Security); the scans still gate, and the SARIF is kept as an artifact.
         type: boolean
         default: true
       vuln-scanners:
@@ -201,6 +201,7 @@ on:
 jobs:
   image:
     uses: zoro16/ci-steps/.github/workflows/docker.yml@v1
+    permissions: {contents: write, actions: read, security-events: write, packages: write, id-token: write}  # the most docker.yml asks for (checked before the run starts)
     with:
       version-config: ${{ inputs.version-config }}
       image: ${{ inputs.image }}
@@ -227,6 +228,7 @@ jobs:
   dev:
     needs: image
     uses: zoro16/ci-steps/.github/workflows/deploy.yml@v1
+    permissions: {contents: read, id-token: write}  # the most deploy.yml asks for (checked before the run starts)
     with:
       environment: ${{ inputs.dev-environment }}
       image: ${{ inputs.image }}
@@ -255,6 +257,7 @@ jobs:
     needs: [image, dev]
     if: inputs.staging-overlay != ''
     uses: zoro16/ci-steps/.github/workflows/deploy.yml@v1
+    permissions: {contents: read, id-token: write}  # the most deploy.yml asks for (checked before the run starts)
     with:
       environment: ${{ inputs.staging-environment }}
       image: ${{ inputs.image }}

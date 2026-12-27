@@ -1,0 +1,20 @@
+# Bumps the pinned third-party actions: the SHA and its "# vX.Y.Z" comment together (test/pins.sh checks they agree).
+# Container images pinned by digest inside scripts and workflow steps (Trivy, gitleaks, hadolint, …) are outside what
+# Dependabot reads; renovate.json covers those for a repository that runs Renovate.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    # The workflows, and the composite actions (one action.yml per directory, one or two levels down).
+    directories: ["/", "/*", "/*/*", "/*/*/*"]
+    schedule: {interval: weekly}
+    cooldown: {default-days: 7}   # let a bad release be yanked before it is proposed
+    groups:
+      actions: {patterns: ["*"]}
+    commit-message: {prefix: "deps"}
+  - package-ecosystem: docker
+    directories: ["/test/fixtures/docker", "/test/fixtures/kdc", "/test/fixtures/gce/vm"]
+    schedule: {interval: weekly}
+    cooldown: {default-days: 7}
+    groups:
+      fixture-images: {patterns: ["*"]}
+    commit-message: {prefix: "deps"}

@@ -1,0 +1,46 @@
+# Copy to .forgejo/workflows/ci.yml of a React Native / Expo app on Forgejo (15 or newer, forgejo-runner 12.5 or
+# newer). Forgejo runs ci-steps' composite actions; the reusable workflows (mobile.yml, node.yml, ...) are GitHub-only
+# (they hand builds between jobs with actions/upload-artifact, which refuses servers other than GitHub, and Forgejo
+# runs a reusable workflow from another instance as one job), so this file wires the stages itself.
+# Instance setup (README, Forgejo): zoro16/ci-steps/... and the actions it calls must resolve on GitHub, with
+#   [actions] DEFAULT_ACTIONS_URL = https://github.com    (app.ini; or mirror them on the instance and use self)
+# and the runner label needs an image with bash, git and curl (jq is fetched if missing), plus docker access for the
+# scanners that run in containers (vuln-scan/common): see Forgejo's docker-in-docker or docker_host automount.
+name: ci
+on: pull_request
+jobs:
+  js:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: zoro16/ci-steps/setup/node@v1
+      - uses: zoro16/ci-steps/lint/node@v1
+      - uses: zoro16/ci-steps/unit-test/node@v1
+      - uses: zoro16/ci-steps/static-analysis/node@v1
+        with:
+          codeql: 'false'          # CodeQL and code scanning are GitHub-only
+      - uses: zoro16/ci-steps/vuln-scan/node@v1
+      - uses: zoro16/ci-steps/vuln-scan/common@v1
+        with:
+          upload-sarif: 'false'    # findings go to the job summary and the log
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0           # build numbers count commits
+          persist-credentials: false
+      - uses: zoro16/ci-steps/setup/node@v1
+      - uses: zoro16/ci-steps/setup/android@v1
+      - uses: zoro16/ci-steps/lint/android@v1
+        with:
+          upload-sarif: 'false'
+      - uses: zoro16/ci-steps/unit-test/android@v1
+      - id: version
+        uses: zoro16/ci-steps/version@v1
+      - uses: zoro16/ci-steps/build/android@v1
+        with:
+          version: ${{ steps.version.outputs.semver }}

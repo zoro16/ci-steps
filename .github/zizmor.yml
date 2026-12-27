@@ -1,0 +1,13 @@
+# zizmor (workflow security linter) policy for this repository; lint/workflows and self-test run it.
+rules:
+  unpinned-uses:
+    config:
+      policies:
+        # The standard pipelines call this repo's own actions as zoro16/ci-steps/<path>@v1: a reusable workflow
+        # can't name its own commit (README, "Standard pipelines"). self-release.yml moves v1 only after self-test
+        # passed on that commit, and test/compat.sh keeps v1 backwards compatible.
+        "zoro16/ci-steps/*": ref-pin
+        "*": hash-pin
+  self-repository:
+    # Same reason: a remote reference to this repository is the only reference that works from a caller's workflow.
+    disable: true

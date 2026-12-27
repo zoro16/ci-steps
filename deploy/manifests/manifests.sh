@@ -100,7 +100,8 @@ else
       '{title: $t, head: $h, base: $b, body: "Opened by ci-steps/deploy/manifests in \($run)."}')
     # 422 = a pull request for this branch is already open (a re-run): use that one.
     pr=$(api -X POST "$API/repos/$REPOSITORY/pulls" -d "$body" | jq -r .html_url) \
-      || pr=$(api "$API/repos/$REPOSITORY/pulls?state=open&head=${REPOSITORY%%/*}:$branch" | jq -r '.[0].html_url // empty') \
+      || pr=$(if [[ $(forge) == github ]]; then api "$API/repos/$REPOSITORY/pulls?state=open&head=${REPOSITORY%%/*}:$branch"
+              else api "$API/repos/$REPOSITORY/pulls?state=open&limit=50"; fi | jq -r --arg b "$branch" '[.[] | select(.head.ref == $b)][0].html_url // empty') \
       || true
     [[ -n $pr ]] || die "pushed $branch but could not open a pull request against $REF"
   else
