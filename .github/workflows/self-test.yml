@@ -936,8 +936,9 @@ jobs:
           apk=$(grep '\.apk$' <<<"$FILES") aab=$(grep '\.aab$' <<<"$FILES")
           apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
           certs=$("$apksigner" verify --print-certs "$apk")
-          grep -q 'Signer #1 certificate DN: CN=ci-steps-upload' <<<"$certs" || { echo "$certs"; exit 1; }
-          if grep -q 'Signer #2' <<<"$certs"; then echo "two signers: $certs"; exit 1; fi
+          # One signer, ours: "Signer #1 certificate DN: …" up to build-tools 36, "V3.0 Signer: certificate DN: …" in 37.
+          dns=$(sed -nE 's/^([A-Za-z0-9.]+ )?Signer[^:]*:? certificate DN: (.+)$/\2/p' <<<"$certs" | sort -u)
+          [[ $dns == 'CN=ci-steps-upload' ]] || { echo "APK signers: '$dns'"; echo "$certs"; exit 1; }
           owners=$(keytool -printcert -jarfile "$aab" | grep 'Owner:')
           [[ $(sort -u <<<"$owners") == 'Owner: CN=ci-steps-upload' ]] || { echo "AAB signers: $owners"; exit 1; }
       - id: lint
