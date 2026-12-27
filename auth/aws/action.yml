@@ -1,5 +1,7 @@
 name: ci-steps/auth/aws
-description: Assume an IAM role with GitHub OIDC (no stored keys). Needs id-token write. auth/cleanup blanks the credentials.
+description: >
+  Assume an IAM role with GitHub OIDC (no stored keys) and export the credentials, masked. Needs id-token write.
+  auth/cleanup blanks them.
 inputs:
   role-to-assume:
     description: Role ARN. Its trust policy should pin token.actions.githubusercontent.com:sub to this repo (and environment).
@@ -19,17 +21,23 @@ inputs:
     description: OIDC audience the IAM identity provider expects.
     required: false
     default: sts.amazonaws.com
+outputs:
+  aws-account-id:
+    description: Account ID of the assumed role.
+    value: ${{ steps.login.outputs.aws-account-id }}
+  authenticated-arn:
+    description: ARN of the assumed-role session (arn:aws:sts::<account>:assumed-role/<role>/<session>).
+    value: ${{ steps.login.outputs.authenticated-arn }}
 runs:
   using: composite
   steps:
-    - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
-      with:
-        role-to-assume: ${{ inputs.role-to-assume }}
-        aws-region: ${{ inputs.region }}
-        role-session-name: ${{ inputs.role-session-name }}
-        role-duration-seconds: ${{ inputs.role-duration-seconds }}
-        audience: ${{ inputs.audience }}
-    - shell: bash
-      run: |
-        source "$GITHUB_ACTION_PATH/../../lib/common.sh"
-        printf '%s\n' AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN >>"$(state_dir)/exported"
+    # AssumeRoleWithWebIdentity with this job's OIDC token, by lib/auth.sh (no third-party action).
+    - id: login
+      shell: bash
+      env:
+        ROLE: ${{ inputs.role-to-assume }}
+        REGION: ${{ inputs.region }}
+        SESSION: ${{ inputs.role-session-name }}
+        DURATION: ${{ inputs.role-duration-seconds }}
+        AUDIENCE: ${{ inputs.audience }}
+      run: '"$GITHUB_ACTION_PATH/login.sh"'

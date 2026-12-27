@@ -45,7 +45,7 @@ runs:
           [[ -n $m ]] || continue
           [[ -e $m ]] || die "no such manifest path: $m"
           if [[ -f $m/kustomization.yaml || -f $m/kustomization.yml || -f $m/Kustomization ]]; then src=(-k "$m"); else src=(-f "$m"); fi
-          json=$(kubectl apply "${ns[@]}" --server-side --field-manager="$FIELD_MANAGER" "${src[@]}" -o json)
+          json=$(kubectl apply ${ns[@]+"${ns[@]}"} --server-side --field-manager="$FIELD_MANAGER" "${src[@]}" -o json)
           objs='if .kind == "List" then .items[] else . end'
           out=$(jq -r "$objs | \"\\(.kind)/\\(.metadata.name)\"" <<<"$json")
           echo "$out"

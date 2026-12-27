@@ -1,12 +1,13 @@
 name: ci-steps/setup/docker
-description: Set up Docker Buildx (and QEMU when building for other architectures).
+description: >-
+  Set up Docker Buildx with a builder of its own on a pinned BuildKit (and QEMU when building for other architectures).
 inputs:
   platforms:
     description: Extra platforms to emulate with QEMU, e.g. linux/arm64. Empty = no QEMU.
     required: false
     default: ''
   driver-opts:
-    description: Buildx driver options, e.g. network=host to reach a registry service on localhost.
+    description: Buildx driver options, one per line, e.g. network=host to reach a registry service on localhost.
     required: false
     default: ''
   buildkitd-config-inline:
@@ -16,11 +17,10 @@ inputs:
 runs:
   using: composite
   steps:
-    - if: inputs.platforms != ''
-      uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-      with:
-        platforms: ${{ inputs.platforms }}
-    - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      with:
-        driver-opts: ${{ inputs.driver-opts }}
-        buildkitd-config-inline: ${{ inputs.buildkitd-config-inline }}
+    # A pinned BuildKit and binfmt (lib/common.sh), in place of docker/setup-buildx-action and setup-qemu-action.
+    - shell: bash
+      env:
+        PLATFORMS: ${{ inputs.platforms }}
+        DRIVER_OPTS: ${{ inputs.driver-opts }}
+        BUILDKITD_CONFIG_INLINE: ${{ inputs.buildkitd-config-inline }}
+      run: '"$GITHUB_ACTION_PATH/docker.sh"'

@@ -6,8 +6,8 @@
 # Persistent caches (delete a directory to reset it):
 #   ~/.cache/act        action repos, fetched once (--action-offline-mode never re-fetches them)
 #   ~/.cache/actcache   act's actions/cache server: npm cache, buildx gha layer cache
-#   act-toolcache       docker volume act mounts at /opt/hostedtoolcache: Node, GitVersion
-#   $CI_STEPS_CACHE     Trivy DB, tool binaries, .NET SDK (default ~/.cache/ci-steps)
+#   act-toolcache       docker volume act mounts at /opt/hostedtoolcache: Node
+#   $CI_STEPS_CACHE     Trivy DB, tool binaries (lib/tools.txt), .NET SDK (default ~/.cache/ci-steps)
 # Env: ACT (act binary, default act), ACT_IMAGE (runner image).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -22,7 +22,7 @@ docker image inspect "$IMAGE" >/dev/null 2>&1 || docker pull "$IMAGE"
 # act clones a repo once per sub-action path. codeql-action is ~800 MB and used as init, analyze and
 # upload-sarif, so copy one finished clone to the other two paths instead of cloning it three times.
 # ponytail: hard-coded to codeql-action; generalise if another large multi-action repo shows up.
-sha=$(grep -rhoE 'github/codeql-action/[a-z-]+@[0-9a-f]{40}' --include='*.yml' . | head -1 | sed 's/.*@//')
+sha=$(find . -name '*.yml' -type f -exec grep -hoE 'github/codeql-action/[a-z-]+@[0-9a-f]{40}' {} + | head -1 | sed 's/.*@//')
 src=$(find "$actions" -maxdepth 1 -name "github-codeql-action-*@$sha" 2>/dev/null | head -1)
 if [[ -n $src ]]; then
   for p in init analyze upload-sarif; do
@@ -38,7 +38,7 @@ rm -rf "$self" && mkdir -p "$self"
 while IFS= read -r -d '' f; do
   # Skips files deleted but not yet staged, and the top-level .gitignore: act deletes an action's .gitignore before
   # copying it, and with every action pointing at this one snapshot, parallel jobs race on that delete.
-  if [[ -e $f && $f != .gitignore ]]; then cp --parents -- "$f" "$self"; fi
+  if [[ -e $f && $f != .gitignore ]]; then mkdir -p "$self/$(dirname "$f")" && cp -- "$f" "$self/$f"; fi
 done < <(git ls-files -z --cached --others --exclude-standard)
 git -C "$self" init -q && git -C "$self" add -A
 git -C "$self" -c user.name=act -c user.email=act@localhost commit -qm snapshot && git -C "$self" tag v1
@@ -73,7 +73,7 @@ act_args=(push --bind --pull=false --action-offline-mode -P "ubuntu-latest=$IMAG
   --env "CI_STEPS_CACHE=$cache" --env "DOTNET_INSTALL_DIR=$cache/dotnet")
 
 jobs=("$@")
-[[ ${#jobs[@]} -gt 0 ]] || mapfile -t jobs < <(for w in "${WFS[@]}"; do yq -r '.jobs | keys | .[]' "$w"; done)
+[[ ${#jobs[@]} -gt 0 ]] || while IFS= read -r j; do jobs+=("$j"); done < <(for w in "${WFS[@]}"; do yq -r '.jobs | keys | .[]' "$w"; done)
 # Release steps rewrite versions in the fixtures (package.json, Cargo.toml, version.rb) and setup/build steps leave
 # ignored files (vendor/bundle, target, bin/obj, .terraform) owned by the container's root. After each job, restore
 # the fixture files the job changed (never ones you had already changed) and remove ignored files in test/fixtures.
@@ -86,11 +86,11 @@ tidy_fixtures() {
 }
 
 failed=0
-for job in "${jobs[@]}"; do
+for job in ${jobs[@]+"${jobs[@]}"}; do
   WF=$(grep -l "^  $job:\$" "${WFS[@]}" | head -1)
   [[ -n $WF ]] || { echo "FAIL  $job  (no such job)"; failed=1; continue; }
   # Matrix legs run one at a time: under act they share the host network (and ports).
-  mapfile -t legs < <(yq -r ".jobs.\"$job\".strategy.matrix.include[]? | to_entries | .[0] | .key + \":\" + .value" "$WF")
+  legs=(); while IFS= read -r l; do legs+=("$l"); done < <(yq -r ".jobs.\"$job\".strategy.matrix.include[]? | to_entries | .[0] | .key + \":\" + .value" "$WF")
   [[ ${#legs[@]} -gt 0 ]] || legs=('')
   for leg in "${legs[@]}"; do
     name=$job${leg:+-${leg#*:}}

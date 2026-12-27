@@ -65,4 +65,4 @@ api_error() {
 
 # file_size FILE / file_sha256 FILE (portable)
 file_size() { wc -c <"$1" | tr -d ' '; }
-file_sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
+file_sha256() { sha256_of "$1"; }

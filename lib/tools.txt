@@ -1,0 +1,91 @@
+# The tools ci-steps downloads, and their SHA-256 per platform: read by tool_fetch and tool_install (lib/common.sh),
+# checked against what each vendor publishes by test/tools.sh.
+#
+# tool NAME DEFAULT-VERSION URL MEMBER CHECKSUMS
+#   URL        where the release is; placeholders: {version}, {v} (without a leading v), {os} (linux, darwin),
+#              {arch} (amd64, arm64), {os:L,D} and {arch:A,B} (the vendor's words for them), {musl:M,G} (M on musl
+#              Linux such as Alpine, else G; the tool then has linux-musl-ARCH sum lines too)
+#              {platform:LA,LR,DA,DR} (one word for each of linux-amd64, linux-arm64, darwin-amd64, darwin-arm64).
+#              A URL with none of these is one download for all platforms: its sum line is for "any".
+#   MEMBER     the executable in a .tar.gz, .tgz or .zip; - when the download is the executable, a .jar, or an
+#              archive its caller unpacks whole (tool_download)
+#   CHECKSUMS  where the vendor publishes them, for versions without sum lines here: a URL (a sha256sum list, or
+#              just the sum; {url} = the download's URL), github:OWNER/REPO (the release asset's digest), or - (none:
+#              only the versions pinned here can be installed)
+# sum NAME VERSION OS-ARCH SHA256
+#
+# A new version: test/tools.sh print NAME VERSION prints its sum lines, from the vendor's checksums (or the
+# download, for a vendor that publishes none). Keep one pinned version a tool, the default.
+
+tool jq 1.8.2 https://github.com/jqlang/jq/releases/download/jq-{version}/jq-{os:linux,macos}-{arch} - https://github.com/jqlang/jq/releases/download/jq-{version}/sha256sum.txt
+sum jq 1.8.2 linux-amd64 b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f
+sum jq 1.8.2 linux-arm64 8b85c817833814ddca00a144c33705546355afccf0cf39b188f3cdb48b852309
+sum jq 1.8.2 darwin-amd64 e94b266e3c26690550006abe63152b782280f4e14374accdf04cbde844f00bc0
+sum jq 1.8.2 darwin-arm64 2d75340ba57a4b4b4c8708a21c2dc8e958a48aaa8bba13b27f77f6e4c0eca07e
+
+tool kubectl v1.38.0 https://dl.k8s.io/release/{version}/bin/{os}/{arch}/kubectl - {url}.sha256
+sum kubectl v1.38.0 linux-amd64 1926169e7cc6b4db41157ea544fb523ef2bf610602d2685839e5628fea9c6cdd
+sum kubectl v1.38.0 linux-arm64 221b7e17e75568a6b65f8c73e8c2db5392784c0083328b83e9c80e603817eee0
+sum kubectl v1.38.0 darwin-amd64 6794699814a5bb1f461b8ce06b6c4edde128273810d683032be8a2a752496f68
+sum kubectl v1.38.0 darwin-arm64 6a684d35df8804a63611144380b918cbcc0874a316f0c41917fbb1c167b2b978
+
+tool terraform 1.17.3 https://releases.hashicorp.com/terraform/{version}/terraform_{version}_{os}_{arch}.zip terraform https://releases.hashicorp.com/terraform/{version}/terraform_{version}_SHA256SUMS
+sum terraform 1.17.3 linux-amd64 c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded020ccd0510
+sum terraform 1.17.3 linux-arm64 f776c79bfd8ab9c2ddef36a2a2c27b8b44f9cd0ab56f7e6ce1e39e5884a985db
+sum terraform 1.17.3 darwin-amd64 f5dc415ff9368b0856f3c97c90191bf4715f9f9cfcbd6e9c9926515cd1f9f2c4
+sum terraform 1.17.3 darwin-arm64 1ec818694f4905a016f34daf131ea6e8a058d1c8fb031eca3b63a19d1f22d184
+
+tool infracost v0.10.54 https://github.com/infracost/infracost/releases/download/{version}/infracost-{os}-{arch}.tar.gz infracost-{os}-{arch} {url}.sha256
+sum infracost v0.10.54 linux-amd64 5345f721ec2df7b1ab851a3417906542b2379d01e6fd0f532a4f6d5361be529b
+sum infracost v0.10.54 linux-arm64 4bb5decfb7a188549dedae3f2d4dc835925635aff49158b775ac0485f2d9d50c
+sum infracost v0.10.54 darwin-amd64 15ab2ab4ab8e46043011920031d7a6d50fd0951ae122fed7835308fbafbd7154
+sum infracost v0.10.54 darwin-arm64 fe78c703da3ffce4a4f5b25072913dd4b9f9b70cf11efe1e1bc1835e8d1f03f1
+
+tool container-structure-test v1.22.1 https://github.com/GoogleContainerTools/container-structure-test/releases/download/{version}/container-structure-test-{os}-{arch} - github:GoogleContainerTools/container-structure-test
+sum container-structure-test v1.22.1 linux-amd64 fa35e89512a8978585f76cf41397956d2e3a30c62c2ad3fb857b1597074d14ca
+sum container-structure-test v1.22.1 linux-arm64 801826ed107222120eb6df8c143b7de752cfebbe3aebfeea576e7098486917c2
+sum container-structure-test v1.22.1 darwin-amd64 1ca7265ed9061785a39cda83d5a8104c769bbf432dab40a269596ea6f1a13c45
+sum container-structure-test v1.22.1 darwin-arm64 ba00172029ecec3afda7fd93a5eee7cdaef710196df7103689da3386eba56b0a
+
+tool rustup-init 1.29.3 https://static.rust-lang.org/rustup/archive/{version}/{arch:x86_64,aarch64}-{os:unknown-linux-gnu,apple-darwin}/rustup-init - {url}.sha256
+sum rustup-init 1.29.3 linux-amd64 b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
+sum rustup-init 1.29.3 linux-arm64 9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282
+sum rustup-init 1.29.3 darwin-amd64 bc107f1fb0228de7fa32413c89c1b305cea9cd256e94b01150cd054128145429
+sum rustup-init 1.29.3 darwin-arm64 63752a1919a3a4793173ec70f8f212621a7ce38ba6a246095984482f4de20f9f
+
+tool cosign v3.1.5 https://github.com/sigstore/cosign/releases/download/{version}/cosign-{os}-{arch} - https://github.com/sigstore/cosign/releases/download/{version}/cosign_checksums.txt
+sum cosign v3.1.5 linux-amd64 912502def4baf810eaf36b210a4f51e1da214f9f6d664e2a9a2154cfc67ee0d6
+sum cosign v3.1.5 linux-arm64 516893301e9ec0f2594edfcf8f943ec3b3ba96f3aad2b507eff2b71e644e5fca
+sum cosign v3.1.5 darwin-amd64 8b6133ebdaf1e5c50df1eb4602d242a0581b63bbcf5fff3883148781cba71403
+sum cosign v3.1.5 darwin-arm64 35cfceffe68448019f75bcbb2c470045ee2f4264cf5ad6d564f08f327f97d13f
+
+tool gitversion 7.0.2 https://github.com/GitTools/GitVersion/releases/download/{version}/gitversion-{os:linux,osx}{musl:-musl,}-{arch:x64,arm64}-{version}.tar.gz gitversion github:GitTools/GitVersion
+sum gitversion 7.0.2 linux-amd64 5daa10b4c58f18f26d85e3c35435b926f180f60feb910d4cf59993231135044b
+sum gitversion 7.0.2 linux-arm64 a35aa943cc18971f71793c122d2498ceffadb3093ff4075dc520482ec55e4644
+sum gitversion 7.0.2 darwin-amd64 8d30c0406430aa8deed6f9f99cb2be869aa67c140105899e82f2d8cd681b5d2a
+sum gitversion 7.0.2 darwin-arm64 d6b460701a0c5205527450f940a8d2b40aac84c9bfab7104458674a7b1460e87
+sum gitversion 7.0.2 linux-musl-amd64 ea78bd17c59004b7b0df6c364a4cfa24bcfad4a435f355e0d067ec14f6e5e66e
+sum gitversion 7.0.2 linux-musl-arm64 0b363c81953278c58fd3710f7aca3f36b9ebdb4df1cf8b935c385c5b52b285f1
+
+tool goreleaser v2.20.6 https://github.com/goreleaser/goreleaser/releases/download/{version}/goreleaser_{os:Linux,Darwin}_{arch:x86_64,arm64}.tar.gz goreleaser https://github.com/goreleaser/goreleaser/releases/download/{version}/checksums.txt
+sum goreleaser v2.20.6 linux-amd64 73322553fcadde34cb79b8f889d97f08065d9eb33d54aa99a14500fd3c3def02
+sum goreleaser v2.20.6 linux-arm64 c2186d626995175f51927d895e2a596dd2cf9da3be076349a39a20e7e0562b1b
+sum goreleaser v2.20.6 darwin-amd64 64c2561f29dd66931444e6ffbf83db00b64c7993ea03b9080c7840f94957a3e8
+sum goreleaser v2.20.6 darwin-arm64 461c96edf8f158459abb0bdcbdbb1ee68e63fd1fc211081c6a30cd9005bb3fe7
+
+tool buildx v0.39.1 https://github.com/docker/buildx/releases/download/{version}/buildx-{version}.{os}-{arch} - https://github.com/docker/buildx/releases/download/{version}/checksums.txt
+sum buildx v0.39.1 linux-amd64 903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4
+sum buildx v0.39.1 linux-arm64 05c88e0f9152825e609a1cdb391faf14d5f94d23d071eaecb87bae69d98da8b8
+sum buildx v0.39.1 darwin-amd64 52f6c18ba57d1d103aaaecd9c38087af124909c83aa8aa66fd6f130fc6c0619d
+sum buildx v0.39.1 darwin-arm64 7a7f10602f0826d36b046e8db012b4cbfaa4ba56f9d2a5d374fe5bb7ae864fc4
+
+tool bundletool 1.18.3 https://github.com/google/bundletool/releases/download/{version}/bundletool-all-{version}.jar - github:google/bundletool
+sum bundletool 1.18.3 any a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29
+
+# The version is the build number (17093898: command-line tools 24.0). Google publishes the SHA-256 only on its
+# download page.
+tool android-cmdline-tools 17093898 https://dl.google.com/android/repository/commandlinetools-{platform:linux,linux,mac_x86_64,mac_arm64}-{version}_latest.zip - -
+sum android-cmdline-tools 17093898 linux-amd64 c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3
+sum android-cmdline-tools 17093898 linux-arm64 c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3
+sum android-cmdline-tools 17093898 darwin-amd64 68fff08b9029a454da85def3ecba2063853e59ec68895734ab64bee222d83bda
+sum android-cmdline-tools 17093898 darwin-arm64 ad8b5eb52d4c3138caa7cc23533d6ac2fb2768276c4c2ccf903965e89a39bb9a

@@ -38,7 +38,7 @@ echo "true abc123" >"$repo/stub/plan"
 g add -A && g commit -qm base
 main1=$(g rev-parse HEAD)
 g switch -qc change
-sed -i.bak 's/^VERSION=base$/VERSION=pr/' "$repo/scripts/tf" && rm "$repo/scripts/tf.bak"
+sed 's/^VERSION=base$/VERSION=pr/' "$repo/scripts/tf" >"$work/tf" && cat "$work/tf" >"$repo/scripts/tf"
 cp "$repo/scripts/tf" "$repo/scripts/new-tf"
 g add -A && g commit -qm change
 head=$(g rev-parse HEAD)
@@ -102,14 +102,14 @@ no "pull_request_target is refused" 'use pull_request' terraform/roles.sh COMMAN
 no "a target that looks like an option is refused" 'plain name' terraform/roles.sh COMMAND=plan "${pr_env[@]}" TARGET=--destroy
 
 echo "== apply-role refuses pull requests"
-canary=(terraform/canary.sh REGION=eu-central-1 AUDIENCE=sts.amazonaws.com "${pr_env[@]}")
+canary=(terraform/canary.sh REGION=eu-central-1 AUDIENCE=sts.amazonaws.com AUTH_RETRY_DELAY=0 "${pr_env[@]}")
 state '{"open_roles": [], "sts_calls": []}'
 if step "${canary[@]}" && grep -q 'apply-role refuses this pull_request run' "$work/log" \
   && [[ $(get '.sts_calls[-1] | [.Action, .RoleArn, (.WebIdentityToken | test("payload-for-sts.amazonaws.com"))] | join(" ")') == "AssumeRoleWithWebIdentity $A true" ]]; then
   pass "STS refuses apply-role this run's OIDC token: the plan goes on"; else fail "canary denied: $(tail -2 "$work/log")"; fi
 state "{\"open_roles\": [\"$A\"]}"
 if step "${canary[@]}"; then fail "an apply role that trusts pull requests passed"
-elif grep -q 'accepted the OIDC token of this pull_request run' "$work/log" && ! grep -qE 'do-not-print|ASIASECRETKEY' "$work/log"; then
+elif grep -q 'accepted the OIDC token of this pull_request run' "$work/log" && ! grep -v '^::add-mask::' "$work/log" | grep -E 'do-not-print|ASIASECRETKEY' >/dev/null; then
   pass "an apply role that trusts pull requests fails the run, and its credentials aren't printed"; else fail "canary open: $(tail -2 "$work/log")"; fi
 if step "${canary[@]}" APPLY_ROLE=arn:aws:iam::111111111111:role/broken && grep -q '::warning::could not check' "$work/log"; then
   pass "an STS error is a warning, not a pass or a failure"; else fail "canary error: $(tail -2 "$work/log")"; fi

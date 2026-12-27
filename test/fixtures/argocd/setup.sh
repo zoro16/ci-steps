@@ -23,7 +23,7 @@ docker run -d --name ci-steps-argocd --privileged -p 127.0.0.1:18080:30080 \
   server --disable=traefik,metrics-server,servicelb \
   --kubelet-arg=eviction-hard=nodefs.available\<200Mi,imagefs.available\<200Mi >/dev/null
 curl -fsSL -o "$f/install.yaml" "https://raw.githubusercontent.com/argoproj/argo-cd/$VERSION/manifests/install.yaml"
-echo "$SHA256  $f/install.yaml" | sha256sum -c --quiet
+echo "$SHA256  $f/install.yaml" | sha256sum -c - >/dev/null
 for _ in $(seq 120); do k get --raw /readyz >/dev/null 2>&1 && break; sleep 1; done
 ip=$(docker inspect ci-steps-argocd-git | jq -r '.[0].NetworkSettings.Networks[].IPAddress' | head -1)
 url=git://$ip/manifests.git

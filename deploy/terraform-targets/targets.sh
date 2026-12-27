@@ -29,7 +29,7 @@ case $event in
     driver check
     base=$(git rev-parse 'HEAD^1')
     targets=$(driver changed "$base" HEAD --json --for plan)
-    mapfile -t stacks < <(driver changed "$base" HEAD --for validate)
+    stacks=(); while IFS= read -r l || [[ -n $l ]]; do stacks+=("$l"); done < <(driver changed "$base" HEAD --for validate)
     if (( ${#stacks[@]} )); then driver validate "${stacks[@]}"; fi ;;
   push)
     [[ $ref == "$APPLY_REF" ]] || die "a push applies only on $APPLY_REF; run this workflow on pull requests and on pushes to it"

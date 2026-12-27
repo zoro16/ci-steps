@@ -32,6 +32,71 @@ state_dir() {
 }
 
 # export_secret NAME VALUE: mask it, add it to the job env and record the name so auth/cleanup can blank it.
+# read_lines NAME: the lines of stdin into the array NAME, as mapfile -t NAME would (bash 3.2 has no mapfile).
+read_lines() {
+  [[ $1 =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die "read_lines: bad array name '$1'"
+  local _line
+  eval "$1=()"
+  while IFS= read -r _line || [[ -n $_line ]]; do eval "$1+=(\"\$_line\")"; done
+}
+
+# version_sort: sort stdin's lines by the numbers in them (1.10.0 after 1.9.2), like GNU sort -V, which BusyBox lacks.
+version_sort() {
+  awk '{
+    k = ""; s = $0
+    while (match(s, /[0-9]+/)) {
+      k = k substr(s, 1, RSTART - 1) substr("0000000000", 1, RLENGTH < 10 ? 10 - RLENGTH : 0) substr(s, RSTART, RLENGTH)
+      s = substr(s, RSTART + RLENGTH)
+    }
+    print k s "\t" $0
+  }' | LC_ALL=C sort | cut -f2-
+}
+
+# glob_paths PATTERN: set GLOB_PATHS to the paths the glob PATTERN matches (none when nothing does), split on IFS like
+# an unquoted $PATTERN, with ** as under globstar: any number of directories. bash 3.2 has no globstar: there each **/
+# is tried as nothing, */, */*/ ... down to the deepest directory.
+glob_paths() {
+  local restore
+  restore=$(shopt -p nullglob || true; shopt -p globstar 2>/dev/null || true)
+  shopt -s nullglob
+  GLOB_PATHS=()
+  if [[ $1 != *'**'* ]] || shopt -s globstar 2>/dev/null; then  # portable: bash 3.2 takes the else branch
+    # shellcheck disable=SC2206 # glob expansion intended
+    GLOB_PATHS=($1)
+  else
+    _glob_levels "$1"
+  fi
+  eval "$restore"
+}
+_glob_levels() {
+  local p=$1 head tail base depth k stars='' x
+  [[ $p == '**' || $p == *'/**' ]] && p="$p/*"
+  if [[ $p != *'**/'* ]]; then
+    # A level without wildcards left is a plain path: keep it only if it exists, as the glob would.
+    for x in ${p//\*\*/*}; do [[ -e $x || -L $x ]] && GLOB_PATHS+=("$x"); done
+    return 0
+  fi
+  head=${p%%'**/'*} tail=${p#*'**/'}
+  # The directories below the part of the pattern without wildcards: their depth bounds what **/ stands for.
+  base=${head%%[*?[]*}
+  if [[ $base == */* ]]; then base=${base%/*}; base=${base:-/}; else base=.; fi
+  depth=$( { find "$base" -type d 2>/dev/null || true; } | awk -F/ -v b="$base" 'BEGIN { n = split(b, x, "/") } NF - n > m { m = NF - n } END { print m + 1 }')
+  for ((k = 0; k <= depth; k++)); do
+    _glob_levels "$head$stars$tail"
+    stars+='*/'
+  done
+}
+
+# rewrite FILE COMMAND [ARGS...]: replace FILE's content with the output of COMMAND ARGS FILE, keeping its mode. The
+# portable stand-in for sed -i, which GNU and BSD sed spell differently: rewrite "$f" sed -E 's/a/b/'.
+rewrite() {
+  local f=$1 tmp rc=0
+  shift
+  tmp=$(mktemp "$(state_dir)/rewrite.XXXXXX")
+  { "$@" "$f" >"$tmp" && cat "$tmp" >"$f"; } || rc=$?
+  rm -f "$tmp"
+  return "$rc"
+}
 export_secret() {
   local name=$1 value=$2 delim
   [[ $name =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || die "invalid env var name: '$name'"
@@ -60,10 +125,14 @@ export_var() {
 oidc_token() {
   [[ -n ${ACTIONS_ID_TOKEN_REQUEST_URL:-} ]] \
     || die "no OIDC token available: give the job 'permissions: id-token: write' (Forgejo: 'enable-openid-connect: true'); forked pull_request runs never get one"
-  local url=$ACTIONS_ID_TOKEN_REQUEST_URL
-  [[ -n ${1:-} ]] && url+="&audience=$(jq -rn --arg a "$1" '$a|@uri')"
-  OIDC_TOKEN=$(curl -fsS --retry 3 -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN:?}" "$url" | jq -r '.value // empty')
-  [[ -n $OIDC_TOKEN ]] || die "OIDC token request returned no token"
+  local url=$ACTIONS_ID_TOKEN_REQUEST_URL hdr
+  if [[ -n ${1:-} ]]; then url="$url&audience=$(printf '%s' "$1" | jq -sRr @uri)"; fi
+  # The request token mints tokens for any audience: it goes to curl in a 0600 file, not on the command line.
+  hdr=$(mktemp "$(state_dir)/oidc.XXXXXX") && chmod 600 "$hdr"
+  printf 'Authorization: bearer %s\n' "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:?}" >"$hdr"
+  OIDC_TOKEN=$(curl -fsS --retry 3 -H "@$hdr" "$url" | jq -r '.value // empty') || OIDC_TOKEN=''
+  rm -f "$hdr"
+  [[ -n $OIDC_TOKEN ]] || die "the OIDC token request returned no token"
   mask "$OIDC_TOKEN"
 }
 
@@ -82,6 +151,11 @@ node_pm() {
 TRIVY_IMAGE=aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
 # shellcheck disable=SC2034
 GITLEAKS_IMAGE=ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+# setup/docker: the BuildKit daemon of the builder (buildx's own default, buildx-stable-1, pinned), and QEMU.
+# shellcheck disable=SC2034
+BUILDKIT_IMAGE=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+# shellcheck disable=SC2034
+BINFMT_IMAGE=tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
 
 # Where downloaded tools are kept between runs: CI_STEPS_CACHE (persistent, e.g. self-hosted) or the job's temp dir.
 cache_dir() {
@@ -95,32 +169,168 @@ fetch() {
   # A malformed line passes some sha256sum builds (macOS) as "nothing to check": insist on a real SHA-256.
   [[ $sum =~ ^[0-9a-f]{64}$ ]] || die "not a SHA-256 checksum for $url: '$sum'"
   if [[ ! -f $dest ]]; then curl -fsSL --retry 3 -o "$dest.part" "$url" && mv "$dest.part" "$dest"; fi
-  echo "$sum  $dest" | sha256_check || { rm -f "$dest"; die "checksum mismatch for $url"; }
+  [[ $(sha256_of "$dest") == "$sum" ]] || { rm -f "$dest"; die "checksum mismatch for $url"; }
 }
 
-# sha256_check: sha256sum -c on stdin's "SUM  FILE" lines, quietly; shasum where sha256sum is missing (older macOS).
-sha256_check() {
-  if command -v sha256sum >/dev/null; then sha256sum -c --status -; else shasum -a 256 -c --status -; fi
+# sha256_of [FILE]: the SHA-256 of FILE (default: stdin), in hex: sha256sum (GNU, BusyBox), else shasum (macOS).
+sha256_of() {
+  local out
+  if command -v sha256sum >/dev/null; then out=$(sha256sum ${1+"$1"}); else out=$(shasum -a 256 ${1+"$1"}); fi || return 1
+  printf '%s\n' "${out%% *}"
 }
 
-# install_kubectl VERSION: put kubectl VERSION (vX.Y.Z, checksum-verified, cached) first on PATH, for this step and
-# later ones. v1.38.0's checksums are pinned here; other versions use the .sha256 file published beside the binary.
-install_kubectl() {
-  local v=$1 sum bin bindir
-  [[ $v =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "kubectl version must be vX.Y.Z, got '$v'"
-  case $(arch) in
-    amd64) sum=1926169e7cc6b4db41157ea544fb523ef2bf610602d2685839e5628fea9c6cdd ;;
-    arm64) sum=221b7e17e75568a6b65f8c73e8c2db5392784c0083328b83e9c80e603817eee0 ;;
+# --- Tools: every binary ci-steps downloads is in lib/tools.txt, with its SHA-256 per platform ---------------------
+
+# tool_download NAME [VERSION]: download NAME (default: its version in lib/tools.txt) into the cache once and check
+# its checksum on every run: TOOL_FILE is the checked download, TOOL_MEMBER the executable in it (- for the file
+# itself). A version without sum lines is checked against the checksums the vendor publishes, with a notice; a
+# vendor that publishes none gets only the pinned versions. A URL without a platform placeholder is one download for
+# every platform (sum lines for "any").
+tool_download() {
+  local name=$1 ver=${2:-} table line default url sums os a plat file sum src dir
+  table="$(dirname "${BASH_SOURCE[0]}")/tools.txt"
+  line=$(awk -v n="$name" '$1 == "tool" && $2 == n' "$table")
+  [[ -n $line ]] || die "ci-steps does not download '$name' (not in lib/tools.txt)"
+  read -r _ _ default url TOOL_MEMBER sums <<<"$line"
+  ver=$(tool_resolve "$name" "${ver:-$default}") || exit 1
+  [[ $ver =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]] || die "not a version of $name: '$ver'"
+  case $(uname -s) in Linux) os=linux ;; Darwin) os=darwin ;; *) die "ci-steps has no $name for $(uname -s)" ;; esac
+  # A tool with a {musl:...} placeholder has its own build for musl Linux (Alpine).
+  if [[ $os == linux && $url == *'{musl:'* ]] && tool_musl; then os=linux-musl; fi
+  a=$(arch)
+  case $url in *'{os'* | *'{arch'* | *'{musl:'* | *'{platform:'*) plat=$os-$a ;; *) plat=any ;; esac
+  url=$(tool_expand "$url" "$ver" "$os" "$a")
+  file=${url##*/}
+  sum=$(awk -v n="$name" -v v="$ver" -v p="$plat" '$1 == "sum" && $2 == n && $3 == v && $4 == p { print $5 }' "$table")
+  if [[ -z $sum ]]; then
+    [[ $sums != - ]] || die "$name $ver ($plat) is not pinned in lib/tools.txt, and $name publishes no checksums: pin it (test/tools.sh print $name $ver)"
+    src=$(tool_expand "$sums" "$ver" "$os" "$a" "$url")
+    sum=$(tool_published_sum "$src" "$file" "$ver" "$url") || die "no published checksum for $file at $src"
+    echo "::notice::$name $ver is not pinned in lib/tools.txt: checked against the checksum $name publishes"
+  fi
+  dir=$(cache_dir "tools/$name/$ver/$plat")
+  fetch "$url" "$sum" "$dir/$file"
+  TOOL_FILE=$dir/$file
+  [[ $TOOL_MEMBER == - ]] || TOOL_MEMBER=$(tool_expand "$TOOL_MEMBER" "$ver" "$os" "$a")
+  TOOL_VERSION=$ver
+}
+
+# tool_fetch NAME [VERSION]: tool_download, then a fresh copy of the executable in this job's private state dir, made
+# from the checked download each run and renamed into place (safe while another job runs one): TOOL_BIN is its path.
+tool_fetch() {
+  local out tmp member
+  tool_download "$@"
+  out="$(state_dir)/tools/$1-$TOOL_VERSION"
+  mkdir -p "$out"
+  tmp=$(mktemp -d "$out.XXXXXX")
+  if [[ $TOOL_MEMBER == - ]]; then
+    member=${TOOL_FILE##*/}
+    cp "$TOOL_FILE" "$tmp/$member"
+  else
+    member=$TOOL_MEMBER
+    case $TOOL_FILE in
+      *.tar.gz | *.tgz) tar -xzf "$TOOL_FILE" -C "$tmp" "$member" ;;
+      *.zip) unzip -oq "$TOOL_FILE" "$member" -d "$tmp" ;;
+      *) die "lib/tools.txt: $1: no way to unpack ${TOOL_FILE##*/}" ;;
+    esac || die "${TOOL_FILE##*/} has no $member"
+  fi
+  TOOL_BIN="$out/${member##*/}"
+  chmod +x "$tmp/$member" && mv -f "$tmp/$member" "$TOOL_BIN"
+  rm -r "${tmp:?}"
+}
+
+# tool_version NAME: NAME's default version in lib/tools.txt.
+tool_version() { awk -v n="$1" '$1 == "tool" && $2 == n { print $3 }' "$(dirname "${BASH_SOURCE[0]}")/tools.txt"; }
+
+# tool_resolve NAME SPEC: SPEC itself when it is one version; for a range, the newest version of NAME pinned in
+# lib/tools.txt that it takes (what the vendor actions resolved online): latest, 7.x, 7.0.x, v2.x, '~> v2'.
+tool_resolve() {
+  local name=$1 spec=$2 start got
+  case $spec in
+    latest | '*') start='' ;;
+    *.x) start=${spec%x} ;;
+    '~> '*) start=${spec#'~> '}. ;;
+    *) printf '%s\n' "$spec" && return 0 ;;
   esac
-  [[ $v == v1.38.0 ]] || sum=$(curl -fsSL --retry 3 "https://dl.k8s.io/release/$v/bin/linux/$(arch)/kubectl.sha256")
-  bin="$(cache_dir bin)/kubectl-$v"
-  fetch "https://dl.k8s.io/release/$v/bin/linux/$(arch)/kubectl" "$sum" "$bin"
-  bindir="$(state_dir)/bin"
-  chmod +x "$bin" && mkdir -p "$bindir" && ln -sf "$bin" "$bindir/kubectl"
-  export PATH="$bindir:$PATH" && echo "$bindir" >>"${GITHUB_PATH:?}"
+  [[ $start =~ ^(v?[0-9]+\.)*$ && $start != *..* ]] || die "$name: '$spec' is neither a version nor a range such as 1.x or '~> v1'"
+  got=$(awk -v n="$name" '($1 == "tool" || $1 == "sum") && $2 == n { print $3 }' "$(dirname "${BASH_SOURCE[0]}")/tools.txt" \
+    | awk -v p="$start" 'index($0, p) == 1 && !/-/' | version_sort | tail -1)
+  [[ -n $got ]] || die "$name: no version pinned in lib/tools.txt is in '$spec': give an exact version"
+  echo "::notice::$name '$spec': $got, the newest version pinned in ci-steps" >&2
+  printf '%s\n' "$got"
 }
 
-# arch: amd64 | arm64
+# tool_install NAME [VERSION]: tool_fetch, then put it first on PATH as NAME, for this step and later ones.
+tool_install() {
+  local bindir
+  tool_fetch "$@"
+  bindir="$(state_dir)/bin"
+  mkdir -p "$bindir" && ln -sf "$TOOL_BIN" "$bindir/$1"
+  case ":$PATH:" in *":$bindir:"*) ;; *) export PATH="$bindir:$PATH" ;; esac
+  if [[ -n ${GITHUB_PATH:-} ]]; then echo "$bindir" >>"$GITHUB_PATH"; fi
+}
+
+# tool_musl: this is a musl libc system (Alpine), where glibc builds don't run.
+tool_musl() {
+  local f
+  for f in /lib/ld-musl-*.so.1; do [[ ! -e $f ]] || return 0; done
+  return 1
+}
+
+# tool_expand TEMPLATE VERSION OS ARCH [URL]: fill in a lib/tools.txt template. OS is linux, linux-musl or darwin.
+tool_expand() {
+  local s=$1 v=$2 os=$3 a=$4 url=${5:-} out='' tok vals
+  while [[ $s == *'{'* ]]; do
+    out=$out${s%%\{*}
+    s=${s#*\{}
+    tok=${s%%\}*}
+    s=${s#*\}}
+    case $tok in
+      version) out=$out$v ;;
+      v) out=$out${v#v} ;;
+      os) out=$out${os%-musl} ;;
+      arch) out=$out$a ;;
+      url) out=$out$url ;;
+      os:*,*) vals=${tok#os:}; if [[ $os == linux* ]]; then out=$out${vals%%,*}; else out=$out${vals#*,}; fi ;;
+      musl:*,*) vals=${tok#musl:}; if [[ $os == linux-musl ]]; then out=$out${vals%%,*}; else out=$out${vals#*,}; fi ;;
+      platform:*,*,*,*)  # linux-amd64, linux-arm64, darwin-amd64, darwin-arm64
+        vals=${tok#platform:},
+        case ${os%-musl}-$a in linux-arm64) vals=${vals#*,} ;; darwin-amd64) vals=${vals#*,*,} ;; darwin-arm64) vals=${vals#*,*,*,} ;; esac
+        out=$out${vals%%,*} ;;
+      arch:*,*) vals=${tok#arch:}; if [[ $a == amd64 ]]; then out=$out${vals%%,*}; else out=$out${vals#*,}; fi ;;
+      *) die "lib/tools.txt: unknown placeholder {$tok}" ;;
+    esac
+  done
+  printf '%s' "$out$s"
+}
+
+# tool_published_sum SOURCE FILE VERSION [URL]: the SHA-256 the vendor publishes for FILE, from a checksums URL (a
+# sha256sum list, or a file holding just the sum) or github:OWNER/REPO (the digest of release VERSION's asset). A list
+# without FILE falls back to the asset digest when URL is a GitHub release download.
+tool_published_sum() {
+  local src=$1 file=$2 ver=$3 url=${4:-} sum re='^https://github\.com/([^/]+/[^/]+)/releases/download/([^/]+)/'
+  case $src in
+    github:*)
+      sum=$(curl -fsSL --retry 3 -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/${src#github:}/releases/tags/$ver" \
+        | jq -r --arg f "$file" '.assets[] | select(.name == $f) | .digest // empty | sub("^sha256:"; "")') ;;
+    *)
+      sum=$(curl -fsSL --retry 3 "$src" | awk -v f="$file" '
+        { n = $2; sub(/^\*/, "", n); sub(/^\.\//, "", n) }
+        NF >= 2 && n == f { print $1; found = 1; exit }
+        NR == 1 { first = $1 }
+        END { if (!found && NR == 1 && first ~ /^[0-9a-f]+$/) print first }') ;;
+  esac
+  if [[ -z $sum && $src != github:* && $url =~ $re ]]; then
+    sum=$(tool_published_sum "github:${BASH_REMATCH[1]}" "$file" "${BASH_REMATCH[2]}") || sum=''
+  fi
+  [[ $sum =~ ^[0-9a-f]{64}$ ]] && printf '%s' "$sum"
+}
+
+# install_kubectl VERSION: kubectl VERSION (vX.Y.Z) first on PATH, for this step and later ones (lib/tools.txt).
+install_kubectl() {
+  [[ $1 =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "kubectl version must be vX.Y.Z, got '$1'"
+  tool_install kubectl "$1"
+}
 arch() {
   case $(uname -m) in
     x86_64) echo amd64 ;;
@@ -194,19 +404,5 @@ forge() {
 }
 
 # Every action needs jq; GitHub's images have it, Forgejo's default runner image (node:*-bookworm) doesn't: fetch
-# jq 1.8.2 (checksum-verified, cached) onto PATH for this step, and later ones.
-if ! command -v jq >/dev/null 2>&1 && [[ -z ${CI_STEPS_NO_JQ_FETCH:-} ]]; then
-  case $(uname -s)/$(arch) in
-    Linux/amd64) jq_sum=b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f jq_os=linux-amd64 ;;
-    Linux/arm64) jq_sum=8b85c817833814ddca00a144c33705546355afccf0cf39b188f3cdb48b852309 jq_os=linux-arm64 ;;
-    Darwin/amd64) jq_sum=e94b266e3c26690550006abe63152b782280f4e14374accdf04cbde844f00bc0 jq_os=macos-amd64 ;;
-    Darwin/arm64) jq_sum=2d75340ba57a4b4b4c8708a21c2dc8e958a48aaa8bba13b27f77f6e4c0eca07e jq_os=macos-arm64 ;;
-    *) die "jq is not installed and ci-steps has no jq download for $(uname -s)/$(arch)" ;;
-  esac
-  jq_dir=$(cache_dir jq-1.8.2)
-  fetch "https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-$jq_os" "$jq_sum" "$jq_dir/jq"
-  chmod +x "$jq_dir/jq"
-  PATH=$jq_dir:$PATH
-  [[ -n ${GITHUB_PATH:-} ]] && echo "$jq_dir" >>"$GITHUB_PATH"
-  unset jq_sum jq_os jq_dir
-fi
+# jq (lib/tools.txt): everything here needs it, and not every runner has it.
+if ! command -v jq >/dev/null 2>&1 && [[ -z ${CI_STEPS_NO_JQ_FETCH:-} ]]; then tool_install jq; fi

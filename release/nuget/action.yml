@@ -53,22 +53,21 @@ runs:
           out="$RUNNER_TEMP/nupkg" && rm -rf "$out"
           dotnet pack -c Release -p:Version="$VERSION" -o "$out"
         fi
-        mapfile -t pkgs < <(find "$out" -name '*.nupkg' | sort)
+        read_lines pkgs < <(find "$out" -name '*.nupkg' | sort)
         [[ ${#pkgs[@]} -gt 0 ]] || die "dotnet pack produced no packages (IsPackable=false everywhere?)"
         { echo 'packages<<EOF'; printf '%s\n' "${pkgs[@]}"; echo EOF; } >>"$GITHUB_OUTPUT"
-    - id: login
-      if: inputs.api-key == '' && inputs.dry-run != 'true'
-      uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
-      with:
-        user: ${{ inputs.user }}
     - shell: bash
       env:
         PACKAGES: ${{ steps.pack.outputs.packages }}
         SOURCE: ${{ inputs.source }}
         DRY_RUN: ${{ inputs.dry-run }}
-        API_KEY: ${{ inputs.api-key || steps.login.outputs.NUGET_API_KEY }}
+        API_KEY: ${{ inputs.api-key }}
+        NUGET_USER: ${{ inputs.user }}
       run: |
         source "$GITHUB_ACTION_PATH/../../lib/common.sh"
+        source "$GITHUB_ACTION_PATH/../../lib/auth.sh"
+        # Trusted publishing (lib/auth.sh): a short-lived key, only for this step.
+        if [[ -z $API_KEY && $DRY_RUN != true ]]; then nuget_api_key "$NUGET_USER"; API_KEY=$NUGET_API_KEY; fi
         while IFS= read -r p; do
           if [[ $DRY_RUN == true ]]; then echo "dry run, not pushing $p"; continue; fi
           args=(nuget push "$p" --source "$SOURCE" --skip-duplicate)

@@ -10,7 +10,7 @@ log=${TEST_LOG:-}
 [[ -f $log && -f $log.start ]] || exit 0
 start=$(realpath "$log.start")
 cd "${WORKING_DIRECTORY:-.}" || exit 0
-clean=$(sed 's/\x1b\[[0-9;]*m//g' "$log")  # no colour codes
+clean=$(sed $'s/\033\\[[0-9;]*m//g' "$log")  # no colour codes (BusyBox sed has no \x1b)
 # Sum of the numbers in every match of $1.
 n() { grep -oE -e "$1" <<<"$clean" | grep -oE '[0-9]+' | awk '{s += $1} END {print s + 0}'; }
 has() { grep -qE -e "$1" <<<"$clean"; }

@@ -46,7 +46,7 @@ run() { # service image
     || { echo "docker login $host failed"; return 1; }
   docker pull -q "$image" >/dev/null 2>&1 || { echo "docker pull failed"; return 1; }
   var=IMAGE_$(tr 'a-z-' 'A-Z_' <<<"$svc")
-  if ! { touch "$COMPOSE_DIR/.env" && sed -i "/^$var=/d" "$COMPOSE_DIR/.env" && echo "$var=$image" >>"$COMPOSE_DIR/.env"; }; then
+  if ! { touch "$COMPOSE_DIR/.env" && sed -i "/^$var=/d" "$COMPOSE_DIR/.env" && echo "$var=$image" >>"$COMPOSE_DIR/.env"; }; then  # portable: runs on the GCE VM (GNU/Linux, systemd)
     echo "could not write $COMPOSE_DIR/.env"; return 1
   fi
   (cd "$COMPOSE_DIR" && docker compose up -d --no-deps "$svc" >/dev/null 2>&1) || { echo "docker compose up failed"; return 1; }

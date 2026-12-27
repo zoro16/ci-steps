@@ -59,18 +59,27 @@ if [[ -z $token ]]; then
 fi
 
 # Secrets: one per line, "path key | ENV_NAME". KV v2 paths include /data/ (secret/data/app).
-declare -A cache=()
+# Read each path once: dynamic engines (database, ldap, aws) return new creds on every read. Kept in memory, in two
+# lists (bash 3.2 has no associative arrays).
+read_paths=() read_bodies=()
+read_once() {
+  local i
+  for ((i = 0; i < ${#read_paths[@]}; i++)); do
+    if [[ ${read_paths[i]} == "$1" ]]; then body=${read_bodies[i]}; return 0; fi
+  done
+  body=$(api GET "$1")
+  read_paths+=("$1") read_bodies+=("$body")
+}
 while IFS= read -r line; do
   [[ $line =~ ^[[:space:]]*(#.*)?$ ]] && continue
   [[ $line =~ ^[[:space:]]*([^[:space:]]+)[[:space:]]+([^[:space:]|]+)[[:space:]]*\|[[:space:]]*([^[:space:]]+)[[:space:]]*$ ]] \
     || die "bad secrets line '$line' (want: path key | ENV_NAME)"
   path=${BASH_REMATCH[1]} key=${BASH_REMATCH[2]} name=${BASH_REMATCH[3]}
-  # Read each path once: dynamic engines (database, ldap, aws) return new creds on every read.
-  [[ -v cache[$path] ]] || cache[$path]=$(api GET "$path")
+  read_once "$path"
   value=$(jq -r --arg k "$key" '
     (if (.data.data|type) == "object" and (.data.metadata|type) == "object" then .data.data else .data end) as $d
     | if ($d|type) == "object" and ($d|has($k)) then ($d[$k] | if type == "string" then . else tojson end)
-      else error("missing") end' <<<"${cache[$path]}" 2>/dev/null) || die "key '$key' not found at '$path'"
+      else error("missing") end' <<<"$body" 2>/dev/null) || die "key '$key' not found at '$path'"
   export_secret "$name" "$value"
   echo "Exported $path $key -> $name"
 done <<<"${SECRETS:-}"

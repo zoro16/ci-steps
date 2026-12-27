@@ -14,7 +14,7 @@ set -euo pipefail
 url=${URL:-$SERVER/$REPOSITORY.git}
 if [[ -n $TOKEN ]]; then
   # Same as actions/checkout: an auth header from the environment, never in the URL, argv or .git/config.
-  basic=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+  basic=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
   mask "$TOKEN"; mask "$basic"
   export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$url.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"
 elif [[ $url == http* ]]; then

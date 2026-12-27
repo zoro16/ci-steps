@@ -1,0 +1,32 @@
+# The third-party actions ci-steps may call, one repository a line, then who maintains it. test/allowed-actions.sh
+# fails on a uses: of any other repository, and on a line here that nothing uses any more.
+#
+# Adding one is a decision for review: prefer a script (download a pinned binary, call the API with curl) unless the
+# action does something a script can't. Every uses: is pinned to a commit SHA and its tag (test/pins.sh), and
+# Dependabot proposes updates after a 7-day cooldown (.github/dependabot.yml).
+#
+# Organizations that limit which actions run must allow zoro16/ci-steps/* and these.
+
+# GitHub: the platform these workflows already run on.
+actions/cache                             GitHub
+actions/checkout                          GitHub
+actions/create-github-app-token           GitHub
+actions/download-artifact                 GitHub
+actions/setup-dotnet                      GitHub
+actions/setup-go                          GitHub
+actions/setup-java                        GitHub
+actions/setup-node                        GitHub
+actions/upload-artifact                   GitHub
+github/codeql-action                      GitHub
+
+# Forgejo: the platform, for the Forgejo workflows.
+code.forgejo.org/forgejo/download-artifact  Forgejo
+code.forgejo.org/forgejo/upload-artifact    Forgejo
+
+# The vendor of the service or tool the action is for, where a script can't do the job yet.
+# build-push-action: the gha cache (cache-from/to type=gha) needs the Actions runtime token, which the runner gives
+# JavaScript actions only, never run: steps; everything else it does is docker buildx build flags.
+docker/build-push-action                  Docker, for BuildKit (build/docker, release/docker)
+# setup-ruby: its prebuilt Rubies are built per runner image and installed at the tool cache's path, with JRuby,
+# TruffleRuby and bundler caching besides.
+ruby/setup-ruby                           The Ruby organization (setup/ruby)

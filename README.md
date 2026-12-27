@@ -25,7 +25,7 @@ Reusable GitHub Actions **composite actions**, one per CI step (they run on Forg
 | `vuln-scan/common` | Trivy (dependencies, licences, IaC misconfig) and gitleaks (secrets), SARIF to code scanning; vulnerabilities with no fix are listed, not failed. Linux runners |
 | `release/github` | Tag and release for a version with assets: GitHub (gh), or Forgejo / Gitea through their API; re-runs skip an existing release |
 | `lint/workflows` | Checks the repository's own CI: actionlint and zizmor (script injection, unpinned or impostor actions, excessive permissions, persisted credentials) over `.github/workflows`, `.forgejo/workflows` and every `action.yml`. `ci.yml` runs it (`workflow-lint`) |
-| `auth/aws` · `auth/azure` · `auth/gcp` | Cloud login with GitHub OIDC (IAM role · Entra ID federated credential, which also exports `ARM_*` for Terraform · Workload Identity Federation) |
+| `auth/aws` · `auth/azure` · `auth/gcp` | Cloud login with GitHub OIDC (IAM role · Entra ID federated credential, which also exports `ARM_*` for Terraform · Workload Identity Federation), exchanged by ci-steps' own scripts (`lib/auth.sh`) |
 | `auth/gcp-ssh` | **IAP + OS Login SSH** as the Workload Identity service account: short-lived OS Login key, host keys pinned from guest attributes, ssh config with an IAP ProxyCommand (ssh, scp, Ansible by VM name; no public IP, no port 22, no stored key) |
 | `auth/registry` | `docker login`: ECR/ACR/Artifact Registry use the cloud session, ghcr.io the job token, others username/password |
 | `auth/oidc-exchange` | **SSO / IdP** token: RFC 8693 exchange of the GitHub OIDC JWT (or any token), or client credentials with a secret or the GitHub JWT as client assertion (Entra ID federation). Okta, Entra ID, Keycloak, Auth0, Dex, Authentik |
@@ -54,7 +54,7 @@ Reusable GitHub Actions **composite actions**, one per CI step (they run on Forg
 | `static-analysis/go` · `vuln-scan/go` | staticcheck + CodeQL · govulncheck (reachable vulnerabilities only) |
 | `release/goreleaser` | GoReleaser binaries and GitHub release (or a snapshot) |
 | **Rust** | |
-| `setup/rust` | Toolchain from `rust-toolchain(.toml)` (installs rustup if missing), clippy, rustfmt, cargo cache |
+| `setup/rust` | Toolchain from `rust-toolchain(.toml)` (installs rustup if missing), clippy, rustfmt, cargo cache (keyed on the toolchain, `Cargo.lock` and the `CARGO*`/`RUST*` env) |
 | `lint/rust` · `unit-test/rust` · `integration-test/rust` | `cargo fmt --check` + clippy `-D warnings` · lib/bin tests · `tests/` |
 | `release/crate` | Set version, `cargo publish` with crates.io trusted publishing or a token |
 | **Ruby** | |
@@ -82,7 +82,7 @@ Reusable GitHub Actions **composite actions**, one per CI step (they run on Forg
 | `build/ios` | Archive and export the IPA with CFBundleShortVersionString = X.Y.Z and the build number; manual signing (a temporary keychain, deleted afterwards), automatic (App Store Connect key), or an unsigned simulator build for pull requests. *Not run yet* |
 | `release/app-store` | App Store Connect API key (no Apple ID): `upload` the IPA to TestFlight from Linux or macOS (Build Uploads API) and add tester groups; `submit` sends the uploaded build of a version for review |
 | **Docker** | |
-| `setup/docker` | Buildx (+ QEMU for other architectures) |
+| `setup/docker` | Buildx with a builder of its own on a pinned BuildKit (+ QEMU, pinned, for other architectures) |
 | `build/docker` | Build once and load locally: the image the next four steps test |
 | `lint/docker` | hadolint |
 | `unit-test/docker` | container-structure-test |
@@ -92,7 +92,7 @@ Reusable GitHub Actions **composite actions**, one per CI step (they run on Forg
 | `release/docker` | Multi-arch push tagged `1.2.3`/`1.2`/`1`/`latest`/`sha-…`/`tree-…`, SBOM + provenance, cosign keyless signing |
 | `release/docker-promote` | Release an image already pushed (found by its source tree) by adding version tags to the same digest; no rebuild. Rescans the digest first: fixable HIGH/CRITICAL CVEs stop the release |
 
-Runner requirements: bash and curl for every action (jq too; when it's missing, as in Forgejo's default image, jq 1.8.2 is downloaded and checksum-verified), plus docker (with compose) for `vuln-scan/common`, `vuln-scan/docker` and the Docker steps. `auth/ldap` and `auth/kerberos` install `ldap-utils` / `krb5-user` with apt when missing. GitHub-hosted Ubuntu runners have the rest. Terraform IaC misconfiguration and Ruby/Rust dependency vulnerabilities are covered by `vuln-scan/common` (Trivy reads `Gemfile.lock` and `Cargo.lock`).
+Runner requirements: bash 3.2 or later and curl for every action (jq too; when it's missing, as in Forgejo's default image, jq 1.8.2 is downloaded and checksum-verified), plus docker (with compose) for `vuln-scan/common`, `vuln-scan/docker` and the Docker steps. `auth/ldap` and `auth/kerberos` install `ldap-utils` / `krb5-user` with apt when missing. GitHub-hosted Ubuntu runners have the rest. macOS's own bash 3.2 works, and so do Alpine and other BusyBox images after `apk add bash curl jq` (with `libstdc++` for `version`'s GitVersion; `setup/rust` needs glibc, since rustup has no musl build). Terraform IaC misconfiguration and Ruby/Rust dependency vulnerabilities are covered by `vuln-scan/common` (Trivy reads `Gemfile.lock` and `Cargo.lock`).
 
 ## Example
 
@@ -230,7 +230,7 @@ What each permission is for:
 
 Granting more than a workflow needs is harmless, because the jobs ask for less. Outside the token:
 - **A private ci-steps repository** has to be shared: in its *Settings → Actions → General → Access*, allow repositories of the same owner. GitHub can't share a private repository's actions outside its owner or enterprise.
-- **An organization that limits actions** must allow `zoro16/ci-steps/*` and the actions it calls: `actions/*`, `github/codeql-action`, `docker/*`, `aws-actions/configure-aws-credentials`, `azure/login`, `google-github-actions/*`, `gittools/actions`, `sigstore/cosign-installer`, `goreleaser/goreleaser-action`, `ruby/setup-ruby`, `rubygems/configure-rubygems-credentials`, `rust-lang/crates-io-auth-action`, `Swatinem/rust-cache` and `NuGet/login`. Each is pinned by SHA, so "require SHA pinning" policies pass.
+- **An organization that limits actions** must allow `zoro16/ci-steps/*` and the actions listed in [`.github/allowed-actions.txt`](.github/allowed-actions.txt): `actions/*`, `github/codeql-action`, `docker/build-push-action` and `ruby/setup-ruby` (and on Forgejo, Forgejo's artifact actions). Each is pinned by SHA, so "require SHA pinning" policies pass.
 - **OIDC is trusted on the other side**: the AWS role's trust policy, the GCP Workload Identity pool, the Entra ID federated credential, the Vault `jwt` role, and the package registry's trusted publisher. Each names the caller's repository, and usually its branch or environment.
 - **Approvals before a job runs** (required reviewers on an environment) exist in private repositories only with GitHub Enterprise; on Free, Pro and Team they work in public repositories. Without them, approval is the pull request review that branch protection requires, which `terraform-stacks.yml` checks again before it applies.
 - **Pull requests from forks** get a read-only token, no OIDC token and no secrets, whatever the caller asks. The stage jobs run without them; release and deploy jobs must not run on fork pull requests (the examples run them only on pushes to `main`, `production` or a tag).
@@ -517,6 +517,9 @@ The composite actions run on **Forgejo Actions** (and Gitea's), tested so far ag
 - **No `${{ }}` inside `run:`.** Values reach scripts through `env:`, which prevents script injection.
 - **Standard pipelines call this repo's actions as `zoro16/ci-steps/<path>@v1`.** The conventions check verifies that the path exists, that only declared inputs are passed and that required ones are set.
 - **Everything is pinned.** Third-party actions use full commit SHAs and container images use digests. Downloaded binaries are checksum-verified on every run.
+- **Few third-party actions.** [`.github/allowed-actions.txt`](.github/allowed-actions.txt) lists every action ci-steps may call, with its owner and the reason it stays: GitHub's own, and the vendor's where a script can't do the job. `test/allowed-actions.sh` fails CI on any other `uses:`, and on a listed action nothing uses any more. Logins are ci-steps' own scripts on `lib/auth.sh`: each exchanges the job's OIDC token with the provider (AWS STS, Google STS and IAM, GKE, Entra ID through `az`, nuget.org, RubyGems, crates.io), retries throttling and outages, and on a refusal says which of the token's claims (`sub`, `aud`, `environment`) the trust policy saw.
+- **One way to download a tool.** [`lib/tools.txt`](lib/tools.txt) holds each tool's default version, URL and SHA-256 for each platform (linux and darwin, amd64 and arm64, and musl where the vendor builds for it): jq, kubectl, Terraform, Infracost, container-structure-test, rustup-init, cosign, GitVersion, GoReleaser, Buildx, bundletool and the Android command-line tools. `tool_fetch`/`tool_install` (`lib/common.sh`) download into the cache once and check the sum on every run. A version input that isn't pinned is checked against the checksums the vendor publishes (or GitHub's digest of the release asset), with a notice; a range (`7.x`, `~> v2`, `latest`) takes the newest pinned version. `test/tools.sh` checks every pin against the vendor's published checksums, and `test/tools.sh print NAME VERSION` writes the lines for a new version.
+- **Portable bash.** Scripts need bash 3.2, not 4 or 5, and only the POSIX options of the tools they call, so they run on macOS and on BusyBox (Alpine) as on Ubuntu. `lib/common.sh` has the helpers in their place: `read_lines` (for `mapfile`), `rewrite` (for `sed -i`), `version_sort` (for `sort -V`), `sha256_of`. `test/portable.sh` fails CI on bash 4 features and GNU-only flags in scripts and `run:` steps; a line that only runs on Ubuntu says so with a `# portable:` comment.
 
 ## Notes
 
@@ -543,10 +546,12 @@ ACT=/path/to/act test/act.sh   # if act is not on PATH
 
 The standard pipelines' `zoro16/ci-steps/...@v1` actions are served from a snapshot of your working tree (tagged `v1` in a throwaway repo under `~/.cache/ci-steps`). Fixture files that a release step rewrites are restored after each job, and files you had already changed are left alone.
 
-Everything is downloaded once and reused: action repos (act offline mode), the Trivy DB, tool binaries and the .NET SDK (in `~/.cache/ci-steps`), Node and GitVersion (act's `act-toolcache` volume), and the npm and buildx caches (act's cache server). Logs go to `~/.cache/ci-steps/logs/`. Under act, OIDC, CodeQL and SARIF upload don't exist; the workflow skips those checks there.
+Everything is downloaded once and reused: action repos (act offline mode), the Trivy DB, the tools of `lib/tools.txt` and the .NET SDK (in `~/.cache/ci-steps`), Node (act's `act-toolcache` volume), and the npm and buildx caches (act's cache server). Logs go to `~/.cache/ci-steps/logs/`. Under act, OIDC, CodeQL and SARIF upload don't exist; the workflow skips those checks there.
 
 CI (`.github/workflows/self-test.yml`) runs:
 - `lint/workflows` on this repository (actionlint and zizmor, and a workflow with an injection that must fail), shellcheck, the conventions check, the pin check, the compatibility check against the last release and the release-tag check;
+- the action allowlist (`test/allowed-actions.sh`), every pin in `lib/tools.txt` against the vendor's checksums and an install of each tool (`test/tools.sh`), the logins against a stub of AWS STS, Google STS, IAM and GKE, Entra ID (a fake `az`), nuget.org, RubyGems and crates.io (`test/logins.sh`: retries, refusals, and that no token reaches the log), and the portability check (`test/portable.sh`);
+- the script tests again on bash 3.2 in Alpine (BusyBox) and on macOS;
 - the auth tests against OpenBao **and** Vault;
 - `auth/ldap` against OpenLDAP (LDAPS, StartTLS, and the refusals for a wrong password, cleartext and an untrusted CA), `auth/kerberos` against an MIT KDC, and `auth/oidc-exchange` against Keycloak (client credentials, then a real RFC 8693 exchange);
 - `auth/kubernetes` and `deploy/kubernetes` against k3s (kubeconfig and service-account token logins, a rollout, RBAC scoping, cleanup);
