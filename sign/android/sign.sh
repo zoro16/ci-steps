@@ -53,8 +53,9 @@ sign_one() {
       "$apksigner" sign --ks "$ks" --ks-pass env:CI_STEPS_STOREPASS --key-pass env:CI_STEPS_KEYPASS --ks-key-alias "$KEY_ALIAS" \
         --out "$out" "$dir/aligned.apk" || die "apksigner failed"
       v=$("$apksigner" verify --print-certs "$out" 2>&1) || die "the signed APK does not verify: $(tail -3 <<<"$v")"
-      # "Signer #1 certificate SHA-256 digest: <hex>"; newer apksigner names a signer by its SDK range instead of a number.
-      signers=$(sed -nE 's/^Signer[^:]* certificate SHA-256 digest: ([0-9a-fA-F]+)[[:space:]]*$/\1/p' <<<"$v" | tr '[:lower:]' '[:upper:]' | sed 's/../&:/g; s/:$//' | sort -u)
+      # "Signer #1 certificate SHA-256 digest: <hex>" (build-tools 36 and older); 37 names the scheme instead
+      # ("V3.0 Signer: certificate ..."), and a signer can be named by its SDK range ("Signer (minSdkVersion=…)").
+      signers=$(sed -nE 's/^([A-Za-z0-9.]+ )?Signer[^:]*:? certificate SHA-256 digest: ([0-9a-fA-F]+)[[:space:]]*$/\2/p' <<<"$v" | tr '[:lower:]' '[:upper:]' | sed 's/../&:/g; s/:$//' | sort -u)
       [[ -n $signers ]] || die "found no signer in the output of $apksigner verify --print-certs: $(grep -iE 'signer|digest' <<<"$v" | head -5)"
       rm -f "$out.idsig"
       ;;
