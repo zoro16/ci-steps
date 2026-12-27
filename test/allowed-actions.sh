@@ -2,6 +2,7 @@
 # Every action a workflow or composite action here calls is this repository's own (./… or zoro16/ci-steps/…), a
 # container (docker://…), or a repository listed in .github/allowed-actions.txt. Each listed one must still be used,
 # and must say who maintains it. Usage: test/allowed-actions.sh [ROOT] [LIST] (default: this repository and its list).
+# Generated fixtures (.ci-steps-fixtures, with workflows that call made-up actions on purpose) aren't checked.
 set -euo pipefail
 root=${1:-$(cd "$(dirname "$0")/.." && pwd)}
 list=${2:-$root/.github/allowed-actions.txt}
@@ -45,7 +46,7 @@ while IFS= read -r hit; do
     echo "${file#"$root"/}:$lineno: $key is not in $shown: replace it with a script, or add it there with who maintains it"
     fail=1
   fi
-done < <(find "$root" \( -name .git -o -name .claude \) -prune -o -type f \( -name '*.yml' -o -name '*.yaml' \) \
+done < <(find "$root" \( -name .git -o -name .claude -o -name .ci-steps-fixtures -o -name node_modules \) -prune -o -type f \( -name '*.yml' -o -name '*.yaml' \) \
   -exec grep -nE '^[[:space:]]*(-[[:space:]]*)?uses:[[:space:]]*[^[:space:]]' /dev/null {} + | sort)
 
 while IFS= read -r key; do

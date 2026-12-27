@@ -116,5 +116,13 @@ done < <(jq -r '(map(select(.doc.jobs != null and ([.doc.jobs[] | .uses // empty
   | (.doc.jobs // {}) | to_entries[] | select(.value.uses != null) | (.value.uses | ltrimstr("./")) as $p | select($nested | index($p))
   | [$f, .key, $p] | join("\u001f")' <<<"$wfjson")
 
+# Actions run their scripts as commands ("$GITHUB_ACTION_PATH/login.sh"): a shell script must be executable in git.
+shell_re='^#!.*(/|env +)(ba)?sh( |$)'
+while IFS= read -r f; do
+  if [[ -f $f ]] && IFS= read -r first <"$f" && [[ $first =~ $shell_re ]]; then
+    bad "$f" "a shell script that isn't executable in git (git update-index --chmod=+x $f)"
+  fi
+done < <(git ls-files -s | awk '$1 == "100644" { print $4 }')
+
 echo "${#files[@]} actions and $calls workflow calls checked, $n violation(s)"
 (( n == 0 ))

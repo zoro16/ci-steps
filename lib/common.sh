@@ -8,11 +8,19 @@ die() { echo "::error::$*" >&2; exit 1; }
 # (for lib/test-summary.sh). Fails closed: the command's own status, and an error if the log can't be written.
 run_logged() {
   if [[ -n ${TEST_LOG:-} ]]; then
-    touch "$TEST_LOG.start" || die "can't write $TEST_LOG.start"
+    mark_start "$TEST_LOG.start" || die "can't write $TEST_LOG.start"
     "$@" 2>&1 | tee "$TEST_LOG"
     exit  # with the pipeline's status (errexit already exits on a failure; this never turns one into success)
   fi
   exec "$@"
+}
+
+# mark_start FILE: FILE, dated 2 seconds ago. "find -newer FILE" and "[[ X -nt FILE ]]" compare whole seconds on
+# BusyBox and bash 3.2, so a report written in the same second as a mark made now would not count as newer.
+mark_start() {
+  local stamp
+  stamp=$(jq -rn 'now - 2 | floor | strftime("%Y%m%d%H%M.%S")') || return 1  # UTC
+  TZ=UTC0 touch -t "$stamp" "$1"
 }
 
 # Mask every line of a value in the job log.

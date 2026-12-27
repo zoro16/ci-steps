@@ -5,8 +5,9 @@ cd "$(dirname "$0")/.."
 t=$(mktemp -d) && trap 'rm -rf "$t"' EXIT
 fails=0
 check() {  # language, log, expected, [coverage file name, its content]
-  rm -rf "$t/w" && mkdir -p "$t/w" && touch "$t/log.start" && printf '%s\n' "$2" >"$t/log"
-  [[ -z ${4:-} ]] || { sleep 0.01; mkdir -p "$t/w/$(dirname "$4")" && printf '%s\n' "$5" >"$t/w/$4"; }
+  # lib/common.sh's mark, as run_logged makes it: a report written in the same second must count.
+  rm -rf "$t/w" && mkdir -p "$t/w" && (source lib/common.sh && mark_start "$t/log.start") && printf '%s\n' "$2" >"$t/log"
+  [[ -z ${4:-} ]] || { mkdir -p "$t/w/$(dirname "$4")" && printf '%s\n' "$5" >"$t/w/$4"; }
   got=$(LANGUAGE=$1 TEST_LOG=$t/log WORKING_DIRECTORY=$t/w RUNNER_TEMP=$t GITHUB_STEP_SUMMARY=/dev/null lib/test-summary.sh)
   [[ $got == "$3" ]] || { echo "✗ $1: got '$got', want '$3'"; fails=$((fails + 1)); }
 }
