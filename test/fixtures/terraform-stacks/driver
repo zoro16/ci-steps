@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Stub driver for test/terraform-stacks.sh: the commands of README "Terraform stacks", answered from files in the
+# repository it is pointed at (TF_REPO): stub/targets.json ({"plan": [...], "validate": [...], ...}), stub/plan
+# ("<changed> <plan id>") and stub/check-fails. Every call goes to $CALLS, with this copy's VERSION.
+set -euo pipefail
+VERSION=base
+repo=${TF_REPO:?}
+echo "$VERSION $*" >>"${CALLS:?}"
+cmd=$1; shift
+targets() { jq -c --arg j "$1" '.[$j] // []' "$repo/stub/targets.json"; }
+case $cmd in
+  check)
+    if [[ -f $repo/stub/check-fails ]]; then echo "layout problems" >&2; exit 1; fi
+    echo "layout is fine" ;;
+  changed|list)
+    [[ $cmd == list ]] || shift 2
+    json=false job=
+    while (($#)); do case $1 in --json) json=true ;; --for) job=$2; shift ;; esac; shift; done
+    if $json; then targets "$job"; else targets "$job" | jq -r '.[].target'; fi ;;
+  settings)
+    jq -nc --arg t "$1" '{target: $t, runner: "[\"self-hosted\",\"runner-b\"]", region: "eu-west-1", kubectl: ""}' ;;
+  validate) echo "validated $*" ;;
+  plan|apply)
+    t=$1; shift; report='' want=''
+    while (($#)) && [[ $1 != -- ]]; do case $1 in --report) report=$2; shift ;; --plan-id) want=$2; shift ;; esac; shift; done
+    read -r changed id <"$repo/stub/plan"
+    if [[ $changed == error ]]; then echo "terraform plan failed" >&2; exit 3; fi
+    echo "env TF_VAR_secret=${TF_VAR_secret:-} args $*" >>"$CALLS"
+    if [[ $changed == true ]]; then summary="1 to add, 0 to change, 0 to destroy"; else summary="no changes"; fi
+    # shellcheck disable=SC2016 # backticks for Markdown
+    printf '<!-- terraform %s -->\n**%s**: %s\n\nPlan `%s`\n' "$t" "$t" "$summary" "$id" >"$report"
+    { echo "changed=$changed"; echo "summary=$summary"; echo "plan_id=$id"; } >>"$GITHUB_OUTPUT"
+    if [[ $cmd == apply && $changed == true && $want != "$id" ]]; then
+      echo "error: the plan is not the reviewed one ($want), nothing was applied" >&2; exit 1
+    fi ;;
+  *) echo "unknown command $cmd" >&2; exit 2 ;;
+esac

@@ -37,6 +37,8 @@ Reusable GitHub Actions **composite actions**, one per CI step (they run on Forg
 | `cost/terraform` | Infracost on a pull request: monthly cost of base vs head from the HCL (no cloud credentials), one updated PR comment, optional `fail-above` |
 | `deploy/manifests` | GitOps: set an image (tag + digest) in a Kustomize overlay or Helm values file of a manifests repo, then push or open a PR |
 | `deploy/argocd-wait` | Wait until Argo CD has synced that commit and the app is Healthy on the digest (REST API, a get-only token); fails early on Degraded |
+| `deploy/terraform-targets` | What a run of a Terraform stacks repository does, from the event (plan, apply, drift) and for which targets, through the repository's driver script; refuses the same role for plan and apply |
+| `deploy/terraform` | Plan, drift-check or apply one target: plans with a read-only plan role, applies with a different apply role and only the reviewed plan, checks that a pull request can't get the apply role, one plan comment per target ([Terraform stacks](#terraform-stacks)) |
 | `metrics/dora` | DORA metrics from the repository's GitHub deployments: deployment frequency, lead time, change failure rate, time to restore, per environment (`metrics.yml` runs it on a schedule) |
 | `notify/webhook` | Post a run's outcome to **Slack** (and Mattermost), **Microsoft Teams**, **Google Chat**, **Discord** or any URL as JSON, via incoming webhooks; a failed post only warns |
 | `static-analysis/codeql` | CodeQL for any language (ruby, rust, csharp, java-kotlin, python, …) |
@@ -172,7 +174,7 @@ Use the server's `ldap` auth method (`method: ldap`, `username`, `password`). Or
 
 ## Standard pipelines
 
-For the usual order, call one reusable workflow per project instead of listing steps:
+For the usual order, call one reusable workflow per project instead of listing steps (for Terraform root modules applied per environment, see [Terraform stacks](#terraform-stacks)):
 
 ```yaml
 jobs:
@@ -182,7 +184,7 @@ jobs:
     with:
       working-directory: packages/api
       release: ${{ github.ref == 'refs/heads/main' }}
-      environment: release            # optional: required reviewers before publishing
+      environment: release            # optional; required reviewers on it need Enterprise in private repos
     secrets:
       npm-token: ${{ secrets.NPM_TOKEN }}   # omit for trusted publishing
 ```
@@ -216,11 +218,13 @@ GitHub checks the `permissions:` of every job in a called workflow against what 
 | `mobile-release.yml` | `{contents: write, actions: read}` |
 | `metrics.yml` | `{contents: read, deployments: read}` |
 | `terraform-cost.yml` | `{contents: read, pull-requests: write}` |
+| `terraform-stacks.yml` | `{contents: read, id-token: write, pull-requests: write, actions: read, security-events: write}` |
 
 What each permission is for:
 - `contents: write`: the git tag and GitHub release.
 - `id-token: write`: OIDC, for the cloud logins, Vault `jwt`, trusted publishing (npm, crates.io, RubyGems, NuGet) and cosign keyless signing.
 - `packages: write`: pushing to ghcr.io.
+- `pull-requests: write`: the Infracost and Terraform plan comments, and reading reviews before an apply.
 - `security-events: write`: SARIF upload to code scanning.
 - `actions: read`: CodeQL and SARIF upload on private repositories, and `mobile-release.yml` downloading the signed Android build from the CD run.
 
@@ -228,6 +232,7 @@ Granting more than a workflow needs is harmless, because the jobs ask for less. 
 - **A private ci-steps repository** has to be shared: in its *Settings → Actions → General → Access*, allow repositories of the same owner. GitHub can't share a private repository's actions outside its owner or enterprise.
 - **An organization that limits actions** must allow `zoro16/ci-steps/*` and the actions it calls: `actions/*`, `github/codeql-action`, `docker/*`, `aws-actions/configure-aws-credentials`, `azure/login`, `google-github-actions/*`, `gittools/actions`, `sigstore/cosign-installer`, `goreleaser/goreleaser-action`, `ruby/setup-ruby`, `rubygems/configure-rubygems-credentials`, `rust-lang/crates-io-auth-action`, `Swatinem/rust-cache` and `NuGet/login`. Each is pinned by SHA, so "require SHA pinning" policies pass.
 - **OIDC is trusted on the other side**: the AWS role's trust policy, the GCP Workload Identity pool, the Entra ID federated credential, the Vault `jwt` role, and the package registry's trusted publisher. Each names the caller's repository, and usually its branch or environment.
+- **Approvals before a job runs** (required reviewers on an environment) exist in private repositories only with GitHub Enterprise; on Free, Pro and Team they work in public repositories. Without them, approval is the pull request review that branch protection requires, which `terraform-stacks.yml` checks again before it applies.
 - **Pull requests from forks** get a read-only token, no OIDC token and no secrets, whatever the caller asks. The stage jobs run without them; release and deploy jobs must not run on fork pull requests (the examples run them only on pushes to `main`, `production` or a tag).
 - **On Forgejo** `permissions:` is ignored: see [Forgejo](#forgejo).
 
@@ -394,7 +399,7 @@ Releases follow GitHub Flow (trunk-based). Everything merges to `main`, CD deplo
 
   The tag must be the X.Y.Z that CD built.
 
-Secrets reach only the job that uses them. The keystore goes to a signing job that checks out no code and builds nothing, and each store's key goes to its upload job; put them in the `stores` environment with required reviewers. iOS can't work that way, because Xcode signs while it builds. So on CD the iOS build job gets the certificate and profiles, while on pull requests it gets nothing and builds for the simulator. Expo apps build on the runner after `expo prebuild`, with no EAS account. Versions set in `app.json` or `build.gradle` are overridden by CI's values, and no project file is changed.
+Secrets reach only the job that uses them. The keystore goes to a signing job that checks out no code and builds nothing, and each store's key goes to its upload job; put them in the `stores` environment, with required reviewers where your plan has them. iOS can't work that way, because Xcode signs while it builds. So on CD the iOS build job gets the certificate and profiles, while on pull requests it gets nothing and builds for the simulator. Expo apps build on the runner after `expo prebuild`, with no EAS account. Versions set in `app.json` or `build.gradle` are overridden by CI's values, and no project file is changed.
 
 What each store needs:
 - **Google Play:** a service account with release permissions in Play Console, and its JSON key. The API can't create an app, so upload the first build by hand.
@@ -402,6 +407,66 @@ What each store needs:
 - **App Store:** an App Store Connect API key (key ID, issuer ID, `.p8`). For manual signing, also a distribution certificate (`.p12`) and the provisioning profiles. iOS jobs need a macOS runner; `runs-on-macos` picks it.
 
 Status: the Android actions ran locally on a fixture app (AGP 9 and 8). The store uploads ran against stubs of the three APIs. `build/ios`, `unit-test/ios` and the emulator haven't run yet, so expect fixes on an app's first iOS build.
+
+### Terraform stacks
+
+`terraform-stacks.yml` is for a repository of Terraform root modules ("stacks"), each applied in several environments, where a script in the repository (the *driver*, `scripts/tf` by default) knows the targets, where their state is and how CI treats them. ci-steps runs the pipeline around the driver, and the driver stays the repository's, so a laptop and CI run the same commands. For a module, use `terraform.yml`. Caller: [examples/terraform-stacks/terraform.yml](examples/terraform-stacks/terraform.yml).
+
+| Event | What runs |
+|---|---|
+| pull request | fmt, the driver's `check`, `validate` for the stacks that aren't planned, `lint/workflows`, a Trivy misconfiguration scan, and a plan of each affected target with `plan-role`, as one comment per target |
+| push to `branch` (`main`) | an apply of each affected target that the driver allows after a merge, with `apply-role` and only the plan reviewed in the merged pull request. The other targets are listed as waiting for a manual apply |
+| workflow_dispatch | a plan of one target; then, started from `branch`, its apply with the plan id that the plan run printed. Or a drift check |
+| schedule | a drift check, which fails for every target whose plan isn't empty. Messages only for failures |
+
+**Two roles, and ci-steps makes sure they differ.** A plan runs the pull request's code: Terraform providers and `external` data sources execute during a plan, with the plan's credentials.
+- `plan-role` and `apply-role` must be different roles, or the run fails before anything else. The same account and role name count as the same role, whatever the letter case or path.
+- Plans and drift checks sign in with `plan-role`. Only the apply job uses `apply-role`, only on `branch`, never for a pull request, and only with a plan id.
+- Every run that can't apply (pull requests, other branches) first asks AWS STS for `apply-role` with its own OIDC token. If STS hands it out, the run fails, because the apply role's trust policy would let a pull request change infrastructure.
+
+That last check exists because the workflow isn't the boundary: on a pull request, GitHub runs the workflow files of the pull request, which can be edited to call STS directly. Only the trust policies stop that, so they must say:
+
+```jsonc
+// plan role: pull requests and every branch (plans, drift checks)
+"Condition": {
+  "StringEquals": {"token.actions.githubusercontent.com:aud": "sts.amazonaws.com"},
+  "StringLike": {"token.actions.githubusercontent.com:sub": ["repo:acme/infra:pull_request", "repo:acme/infra:ref:refs/heads/*"]}
+}
+// apply role: main only
+"Condition": {
+  "StringEquals": {"token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+                   "token.actions.githubusercontent.com:sub": "repo:acme/infra:ref:refs/heads/main"}
+}
+```
+
+Different role names aren't enough on their own; what counts is what each role can reach:
+- **The plan role is read-only all the way down.** Plans don't take the state lock (`-lock=false`; the apply plans again under the lock), so the plan role needs to read the state (`s3:GetObject`, `kms:Decrypt`) but not write the lock table. If the stacks' providers assume a role in each account, a plan must assume a read-only one there. A plan role that may assume the role the providers apply with has the apply role's power under another name. The driver chooses the providers' role, for example from the command it was given.
+- **Read-only still reads secrets.** The state and the plan hold every secret the stacks manage, in plain text, so a pull request can read them through the plan role.
+- **The apply role** may assume the roles that change things, and nothing but `branch` can assume it.
+
+**Only the reviewed plan is applied.** The plan comment records the pull request's last commit and the plan id. After a merge, a target is applied only when all of these hold:
+- the pushed commit is the merge of a pull request;
+- someone other than its author, with write access, approved its last commit, and no reviewer's latest review asks for changes;
+- this workflow's comment for the target has a plan of that commit (comments by people are ignored);
+- the plan on `branch`, made again under the state lock, has the same id (`apply --plan-id`).
+
+Otherwise nothing is applied, and the run says to plan and apply by hand. This works on every GitHub plan. Require the `result` check and an approval in the branch protection of `branch`, and add CODEOWNERS for production settings. When two merged pull requests change the same target before it is applied, the later plan contains both changes. It is refused, and the target is applied by hand.
+
+**The driver** runs from the repository root, with `TF_REPO` set to it. On a pull request it is the base branch's copy (`driver-from-pr: true` runs the pull request's own), so the pull request can't change the script that lists the targets, computes the plan ids and writes the comments:
+
+| Command | Must |
+|---|---|
+| `check` | fail on a broken layout, with no cloud access |
+| `changed BASE HEAD --json --for plan\|merge` | print a JSON array of the affected targets for that job: `{"target", "runner" (labels as JSON), "region", "kubectl"}`, of which only `target` is required |
+| `changed BASE HEAD --for validate\|manual` | print target names, one per line |
+| `list --json --for drift`, `settings TARGET` | the drift targets, and one target's entry |
+| `validate NAME…` | validate those targets, with no cloud access |
+| `plan TARGET --report FILE -- ARGS` | plan; write a Markdown report to FILE, and `changed=true\|false`, `summary=…` and `plan_id=…` to `GITHUB_OUTPUT` |
+| `apply TARGET --plan-id ID --report FILE -- ARGS` | plan again, and apply only if the plan's id is still ID; the same outputs |
+
+A plan id is a fingerprint of the plan's changes, so the same changes give the same id. No plan file is kept between the plan and the apply: it holds secrets in plain text, and the apply plans again anyway. `tf-vars` (`TF_VAR_<name>=<value>` lines) reaches only the driver. For production, pin the workflow by commit (`terraform-stacks.yml@<sha> # v1.5.0`); the actions it calls follow `@v1`, as in every standard pipeline. GitHub only: the plan comments and reviews have no Forgejo version yet.
+
+Status: tested against a stub driver and stubs of the GitHub API, OIDC and STS, and locally against a real driver with a stub `terraform`. It hasn't signed in to AWS yet.
 
 ### Scanner results without GitHub Code Security
 
@@ -487,6 +552,7 @@ CI (`.github/workflows/self-test.yml`) runs:
 - `auth/kubernetes` and `deploy/kubernetes` against k3s (kubeconfig and service-account token logins, a rollout, RBAC scoping, cleanup);
 - GitVersion, and vuln-scan against generated bad fixtures (the gates must fail);
 - `release/github` against a stub `gh` and a stub of Forgejo's API (`test/forgejo.sh`, which also covers the jq download);
+- the Terraform stacks actions against a stub driver and stubs of the GitHub API, OIDC and STS (`test/terraform-stacks.sh`): the same role for plan and apply refused, an apply role that trusts pull requests caught, the targets of each event, the base branch's driver on pull requests, and the reviewed-plan checks (author's approval, approval of an older commit, comments written by people, an older plan);
 - mobile, on a fixture Android app: `setup/android`, `build/android` (versionCode and versionName checked in the AAB and APK), `sign/android` (with a wrong key that must fail), `lint/android` and `unit-test/android` (with a failing test that must fail), and the three store actions against stubs of the Play, AppGallery and App Store Connect APIs (`test/stores.sh`, which also runs the iOS-side scripts on macOS's bash 3.2). Under act, `mobile.yml` end to end;
 - the full stage set for every language on a fixture project. Publishing runs as a dry run, except NuGet (a real push to a folder feed) and Docker (a real push to a throwaway registry, then a digest check on every tag);
 - every standard pipeline end to end, with the release job as a dry run (Docker: stage jobs only, since its release is covered above). The subdirectory secret-history scan must find a leak that was committed and later deleted;

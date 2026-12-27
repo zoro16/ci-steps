@@ -26,7 +26,7 @@ Composite actions are the core building block. Optional "standard pipeline" reus
 
 ## 2. Repo layout
 
-As built (2026-12-23); `auth/ssh`, `auth/oci` and `deploy/{container,terraform}` from the original layout are not built.
+As built (2026-12-27); `auth/ssh`, `auth/oci` and `deploy/container` from the original layout are not built.
 
 ```
 ci-steps/
@@ -41,11 +41,11 @@ ci-steps/
 ├── build/{docker,android,ios}/
 ├── sign/android/
 ├── release/{github,npm,crate,gem,nuget,goreleaser,docker,docker-promote,google-play,appgallery,app-store}/
-├── deploy/{kubernetes,manifests,argocd-wait,gce}/
+├── deploy/{kubernetes,manifests,argocd-wait,gce,terraform,terraform-targets}/
 ├── cost/terraform/  metrics/dora/  notify/webhook/
 ├── lib/                        # shared scripts: common.sh, run.sh, test-summary.sh, sarif-report.sh, mobile.sh, store.sh, …
 ├── examples/                   # copyable callers per language, image, monorepo, gce-vm, mobile, forgejo
-├── test/                       # conventions, pins, compat, release-tag, stores, forgejo, act harness; fixtures/
+├── test/                       # conventions, pins, compat, release-tag, stores, forgejo, terraform-stacks, act harness; fixtures/
 └── .github/workflows/          # standard pipelines (ci, cd, release, <language>, docker, mobile, …), self-test, self-release
 ```
 
@@ -175,7 +175,7 @@ Deploy targets vary too much to cover every case. Ship only these and add others
 
 - `deploy/container`: update an image tag on a target (ECS / Cloud Run / Container Apps), selected with an input.
 - `deploy/kubernetes`: `kubectl apply` / `helm upgrade --install` / kustomize, using `auth/kubernetes`.
-- `deploy/terraform`: `plan` (posted as a PR comment), then `apply` behind an environment gate. This is for root modules; reusable modules don't deploy.
+- `deploy/terraform`: `plan` (posted as a PR comment), then `apply` of only the reviewed plan, with a different role. This is for root modules; reusable modules don't deploy. Built 2026-12-27 around the repository's own driver script, see below.
 - `deploy/react-native`: Fastlane beta lanes (TestFlight / Play internal).
 
 `release/github` creates the tag and GitHub release from GitVersion output, with generated notes. The registry-specific release actions (gem, npm, nuget, crate, goreleaser, app-store, docker) run after it.
@@ -446,7 +446,7 @@ Two follow-ups from the security review: a registry image is scanned on every pl
 - **Portability:** `release/crate` and `release/gem` still use GNU-only `sed -i`.
 - **Self-test lint:** 13 old SC2336/SC2337 warnings in `self-test.yml`.
 - **Missing must-fail tests:** the rust, ruby, dotnet and terraform lint gates, hadolint and dockle.
-- **Not built:** `auth/ssh`, `auth/oci`, `deploy/container`, the Vault certificate method, and the reaper for Terraform sandboxes.
+- **Not built:** `auth/ssh`, `auth/oci`, `deploy/container`, the Vault certificate method, and the reaper for Terraform sandboxes. (`deploy/terraform`: built 2026-12-27.)
 - **Undecided:** Opengrep (§13, question 7).
 
 **Decisions applied (2026-12-23):**
@@ -459,3 +459,14 @@ Two follow-ups from the security review: a registry image is scanned on every pl
   - The standard pipelines keep the `sarif-*` artifact on every run.
   - `test/forgejo.sh` covers public, never-uploaded, private-without-Code-Security, unasked, Forgejo and unreachable.
 - **tpos is a tablet POS app in React Native,** not Expo. Expo support stays, but bare React Native is the path that matters.
+
+**Terraform stacks (2026-12-27):** for a repository of root modules applied per environment, whose own driver script (`scripts/tf`) knows the targets, their state and their CI settings. Such a driver already finds the affected targets (through local modules too) and fingerprints each plan, so ci-steps runs the pipeline around it instead of replacing it. Two constraints shaped it: a pull request's plan runs the pull request's code, so it must not get the role that applies; and private repositories have no approval before a job without GitHub Enterprise.
+- **`deploy/terraform-targets`:** the command and targets of a run from the event. Pull request: fmt, `check`, `validate`, the targets to plan. Push to `main`: the targets the driver allows after a merge, plus a list of those waiting for a manual apply. workflow_dispatch: one target to plan or apply, or drift. Schedule: drift. It fills in a runner and region for every target, and refuses `pull_request_target`.
+- **`deploy/terraform`:** one target. Plans and drift checks run with `-lock=false` and `plan-role`; apply runs under the lock with `apply-role`, and only with a plan id: the given one, or `reviewed`.
+- **Two roles, made sure of three ways.** `plan-role` and `apply-role` must be different roles: the same account and name, ignoring case and path, counts as the same role. apply runs only on `apply-ref`, never for a pull request. Every run that can't apply asks STS for the apply role with its own OIDC token (AssumeRoleWithWebIdentity needs no credentials), and fails if it gets it. The workflow can't be the boundary, since a pull request runs its own copy of the workflow files; the trust policies are, and that check tests them on every pull request.
+- **`reviewed`:** the pushed commit is a pull request's merge; someone other than the author, with write access, approved its last commit; nobody's latest review asks for changes; and this bot's plan comment for the target is of that commit. The comment's first line records the commit and the plan id. The driver then plans again and applies only if the id matches.
+- **The base branch's driver on pull requests,** so a pull request can't change the script that writes the plan ids and comments (`driver-from-pr: true` opts out). `tf-vars` accepts only `TF_VAR_*` names and reaches only the driver. The AWS credentials are blanked after each target.
+- **`terraform-stacks.yml`:** check → lint, vuln-scan (pull requests) and plan or apply per target on the runner the driver names → result (the one required check) → notify (applies per `notify-on`, failed drift checks).
+- **Shared:** `install_kubectl` moved from `auth/kubernetes` into `lib/common.sh`, and now validates the version.
+- **Tested:** `test/terraform-stacks.sh` runs 57 checks against a stub driver and stubs of the GitHub API, OIDC and STS. Removing any of the checks above makes at least one test fail (mutation check, run locally). Locally only, against a real `scripts/tf` driver with a stub `terraform`: targets from a real change, the plan id flow, the right id applied, another id refused with no `terraform apply`. Not run: a real AWS sign-in, and the workflow on GitHub.
+- **Open, per caller:** where the providers assume one role per account and the backend one state role, a plan role with a different name still reaches the roles that apply. The driver has to pick read-only roles for plans, and AWS needs the plan role, read-only roles for it to assume, and trust policies (README "Terraform stacks").

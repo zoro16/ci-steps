@@ -3,18 +3,7 @@
 # shellcheck source=lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../lib/common.sh"
 
-if ! command -v kubectl >/dev/null; then
-  case $(arch) in
-    amd64) sum=1926169e7cc6b4db41157ea544fb523ef2bf610602d2685839e5628fea9c6cdd ;;
-    arm64) sum=221b7e17e75568a6b65f8c73e8c2db5392784c0083328b83e9c80e603817eee0 ;;
-  esac
-  [[ $KUBECTL_VERSION == v1.38.0 ]] || sum=$(curl -fsSL "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/$(arch)/kubectl.sha256")
-  bin="$(cache_dir bin)/kubectl-$KUBECTL_VERSION"
-  fetch "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/$(arch)/kubectl" "$sum" "$bin"
-  bindir="$(state_dir)/bin"
-  chmod +x "$bin" && mkdir -p "$bindir" && ln -sf "$bin" "$bindir/kubectl"
-  export PATH="$bindir:$PATH" && echo "$bindir" >>"$GITHUB_PATH"
-fi
+command -v kubectl >/dev/null || install_kubectl "$KUBECTL_VERSION"
 
 kc="$(state_dir)/kubeconfig"
 umask 077

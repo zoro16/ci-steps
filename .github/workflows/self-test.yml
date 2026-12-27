@@ -49,6 +49,8 @@ jobs:
         run: test/release-tag.sh
       - name: Forgejo paths and code scanning detection (release API, lib/forge.sh, jq download)
         run: test/forgejo.sh
+      - name: Terraform stacks (separate plan and apply roles, reviewed plans, targets per event)
+        run: test/terraform-stacks.sh
       - name: unit-test summary parser
         run: test/test-summary.sh
       - name: shellcheck
