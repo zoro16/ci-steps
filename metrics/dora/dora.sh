@@ -13,7 +13,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/../../lib/common.sh"
 [[ $(forge) == github ]] || die "metrics/dora reads GitHub deployments, which Forgejo doesn't have"
 [[ ${DAYS:-} =~ ^[1-9][0-9]*$ ]] || die "days must be a positive whole number, got '${DAYS:-}'"
 API=${API_URL:-${GITHUB_API_URL:-https://api.github.com}}
-since=$(date -u -d "-$DAYS days" +%Y-%m-%dT%H:%M:%SZ)
+since=$(jq -rn --argjson d "$DAYS" 'now - $d * 86400 | floor | todate')
 get() { curl -fsSL --retry 3 -H "Authorization: Bearer $TOKEN" -H 'Accept: application/vnd.github+json' "$API/repos/$REPO/$1"; }
 
 all='[]'

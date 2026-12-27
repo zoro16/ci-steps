@@ -12,16 +12,8 @@ for d in "$sdk"/cmdline-tools/latest "$sdk"/cmdline-tools/*; do
   if [[ -x $d/bin/sdkmanager ]]; then sdkmanager=$d/bin/sdkmanager; break; fi
 done
 if [[ -z $sdkmanager ]]; then
-  build=17093898  # cmdline-tools 24.0
-  case $(uname -s)/$(arch) in
-    Linux/*) os=linux sum=c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3 ;;
-    Darwin/arm64) os=mac_arm64 sum=ad8b5eb52d4c3138caa7cc23533d6ac2fb2768276c4c2ccf903965e89a39bb9a ;;
-    Darwin/amd64) os=mac_x86_64 sum=68fff08b9029a454da85def3ecba2063853e59ec68895734ab64bee222d83bda ;;
-    *) die "no Android command-line tools for $(uname -s)" ;;
-  esac
-  zip=$(cache_dir downloads)/commandlinetools-$os-${build}_latest.zip
-  fetch "https://dl.google.com/android/repository/commandlinetools-$os-${build}_latest.zip" "$sum" "$zip"
-  tmp=$(mktemp -d) && unzip -q "$zip" -d "$tmp"
+  tool_download android-cmdline-tools  # command-line tools 24.0, checksum-verified (lib/tools.txt)
+  tmp=$(mktemp -d) && unzip -q "$TOOL_FILE" -d "$tmp"
   mkdir -p "$sdk/cmdline-tools" && rm -rf "$sdk/cmdline-tools/latest" && mv "$tmp/cmdline-tools" "$sdk/cmdline-tools/latest" && rm -rf "$tmp"
   sdkmanager=$sdk/cmdline-tools/latest/bin/sdkmanager
   echo "installed Android command-line tools 24.0 in $sdk"

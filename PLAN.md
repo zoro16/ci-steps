@@ -89,9 +89,9 @@ Usage looks like `uses: zoro16/ci-steps/lint/go@v1`. Each language gets its own 
 
 | Action | Mechanism | Built on | Outputs / effect |
 |---|---|---|---|
-| `auth/aws` | OIDC → `AssumeRoleWithWebIdentity` | `aws-actions/configure-aws-credentials` | AWS env creds; optional role chaining |
-| `auth/azure` | OIDC federated credential (Entra ID) | `azure/login` | az CLI session and ARM env vars for Terraform |
-| `auth/gcp` | Workload Identity Federation | `google-github-actions/auth` | ADC file plus `gcloud` setup |
+| `auth/aws` | OIDC → `AssumeRoleWithWebIdentity` | `lib/auth.sh` (curl to STS) | AWS env creds, account id and ARN outputs |
+| `auth/azure` | OIDC federated credential (Entra ID) | `lib/auth.sh` (`az login --federated-token`) | az CLI session in a job-private config dir, ARM env vars for Terraform |
+| `auth/gcp` | Workload Identity Federation | `lib/auth.sh` (curl to Google STS and IAM) | external_account ADC file plus `gcloud` project env |
 | `auth/oci` | API key from Vault, or OIDC where available | oci CLI config | `~/.oci/config` |
 | `auth/vault` | Vault **and OpenBao** (API-compatible). Methods: `jwt` (GitHub OIDC, the default), `approle`, `kubernetes`, `ldap`, `userpass`, `token` (`cert` later) | `curl` + `jq` against the HTTP API that both share (no third-party action) | Secrets mapped to masked env vars; token saved for cleanup |
 | `auth/oidc-token` | Fetch the GitHub OIDC JWT with a custom `audience` | `actions/github-script` / `ACTIONS_ID_TOKEN_REQUEST_URL` | `token` output for any custom STS |
@@ -122,7 +122,7 @@ CI jobs have no browser, so interactive SSO (a SAML or OIDC login page) cannot r
 
 ## 5. Version (GitVersion, all languages)
 
-- Uses `gittools/actions/gitversion/setup` and `gitversion/execute`.
+- Runs the GitVersion release binary from `lib/tools.txt` (`version/gitversion.sh`), as `gittools/actions` ran it: same arguments, outputs and env vars.
 - Needs the full history (`fetch-depth: 0`). The action fails with a clear message when the clone is shallow.
 - Outputs: `semver`, `major-minor-patch`, `full-semver`, `major`, `prerelease-label`, `informational-version`, `sha`, … (GitVersion's values, kebab-case names)
 - `apply: true` lands in phase 2, together with the language actions it writes into.
@@ -158,7 +158,7 @@ All languages also get `vuln-scan/common` (Trivy fs + gitleaks).
 
 ### Docker details
 
-- `setup/docker`: `docker/setup-qemu-action` and `docker/setup-buildx-action`, with GHA layer cache (`cache-from/to: type=gha`).
+- `setup/docker`: QEMU from a pinned `tonistiigi/binfmt`, and a docker-container builder of the job's own on a pinned `moby/buildkit` (Buildx from `lib/tools.txt` if the runner lacks it). GHA layer cache (`cache-from/to: type=gha`) through `docker/build-push-action`.
 - Build once, then test and scan **that** image: load it locally for tests, push after scanning passes. Never rebuild between scan and push.
 - `release/docker`:
   - pushes by digest,
@@ -277,7 +277,7 @@ jobs:
 | 2 ✅ | Full stage set for the **two most-used languages** (Node.js + Docker), plus `auth/registry` and the cloud auth (aws/azure/gcp) you actually use | Two real repos migrated |
 | 3 ✅ | Fix the input conventions from phase 2 pain points | Conventions written down and checked in CI |
 | 4 ✅ | Remaining languages (mostly copy-and-adapt), Docker, `auth/kerberos`, `auth/ldap`, `auth/oidc-exchange`, `auth/kubernetes` | All matrix cells that apply are filled (mobile native builds: added 2026-12-23) |
-| → v1 ✅ | Push; GitHub CI green; one real repo per language family migrated; tag `v1` | Tagged (`v1.0.0` to `v1.5.0`). Met: self-test on GitHub, the sandbox image path (OIDC, cosign). Not met: CodeQL / SARIF upload (private repo, see §13), one real repo per language family |
+| → v1 ✅ | Push; GitHub CI green; one real repo per language family migrated; tag `v1` | Tagged (`v1.0.0` to `v1.6.0`). Met: self-test on GitHub, the sandbox image path (OIDC, cosign). Not met: CodeQL / SARIF upload (private repo, see §13), one real repo per language family |
 | 5 ✅ | Optional standard pipelines (reusable workflows) per language | Each tested end to end under act (release as a dry run) |
 
 Not every cell of the 8 languages × 9 stages matrix applies (e.g. deploy for a Terraform module or library crate). Build only the cells someone needs.
@@ -443,7 +443,7 @@ Two follow-ups from the security review: a registry image is scanned on every pl
 **Still open (2026-12-23):**
 - **Never run:** the iOS build and tests and the emulator. Add a GitHub-only emulator job to the self-test, and an Xcode fixture app, once they have passed on a real app; until then they would only add flaky failures that block `self-release`.
 - **Not verified against real services:** the store APIs, CodeQL and SARIF upload on GitHub, the cloud logins, trusted publishing, the GitHub App token and chat webhooks.
-- **Portability:** `release/crate` and `release/gem` still use GNU-only `sed -i`.
+- **Portability:** `release/crate` and `release/gem` still use GNU-only `sed -i`. (Fixed 2026-12-27.)
 - **Self-test lint:** 13 old SC2336/SC2337 warnings in `self-test.yml`.
 - **Missing must-fail tests:** the rust, ruby, dotnet and terraform lint gates, hadolint and dockle.
 - **Not built:** `auth/ssh`, `auth/oci`, `deploy/container`, the Vault certificate method, and the reaper for Terraform sandboxes. (`deploy/terraform`: built 2026-12-27.)
@@ -470,3 +470,26 @@ Two follow-ups from the security review: a registry image is scanned on every pl
 - **Shared:** `install_kubectl` moved from `auth/kubernetes` into `lib/common.sh`, and now validates the version.
 - **Tested:** `test/terraform-stacks.sh` runs 57 checks against a stub driver and stubs of the GitHub API, OIDC and STS. Removing any of the checks above makes at least one test fail (mutation check, run locally). Locally only, against a real `scripts/tf` driver with a stub `terraform`: targets from a real change, the plan id flow, the right id applied, another id refused with no `terraform apply`. Not run: a real AWS sign-in, and the workflow on GitHub.
 - **Open, per caller:** where the providers assume one role per account and the backend one state role, a plan role with a different name still reaches the roles that apply. The driver has to pick read-only roles for plans, and AWS needs the plan role, read-only roles for it to assume, and trust policies (README "Terraform stacks").
+
+**Own actions (2026-12-27):** ci-steps calls third-party actions only where a script can't do their job. Dependabot keeps pins fresh but doesn't make an action's code trustworthy, and an action runs with the job's token and OIDC.
+- **Allowlist:** `.github/allowed-actions.txt` (14 actions: GitHub's own, Forgejo's artifact actions, `docker/build-push-action`, `ruby/setup-ruby`) and `test/allowed-actions.sh`, which fails on anything else and on stale entries.
+  - `build-push-action` stays because the gha cache needs `ACTIONS_RUNTIME_TOKEN`, which the runner gives JavaScript actions only.
+  - `setup-ruby` stays for its prebuilt Rubies, tied to each runner image.
+- **Logins on `lib/auth.sh`**, replacing configure-aws-credentials, azure/login, google-github-actions/auth and get-gke-credentials, NuGet/login, configure-rubygems-credentials and crates-io-auth-action.
+  - One request helper: https only, retries on 000/429/5xx, and errors that name the token's claims.
+  - The provider-specific exchanges are small functions; `deploy/terraform`'s canary uses the same `aws_assume_role`.
+  - `test/logins.sh` (25 checks) runs every login against `test/fixtures/auth/stub.py`.
+- **One tool installer:** `lib/tools.txt` (12 tools, 47 sums) and `tool_download`/`tool_fetch`/`tool_install`. They replace cosign-installer, gittools, goreleaser-action, setup-buildx's download and the ad-hoc fetches of Terraform, kubectl, Infracost, container-structure-test, rustup-init, bundletool and the Android command-line tools.
+  - `test/tools.sh` checks each pin against the vendor's published checksums.
+  - Ranges (`7.x`, `~> v2`, `latest`) still work: they take the newest pinned version.
+- **Rust cache:** `setup/rust/cache-key.sh` and `actions/cache`, in place of Swatinem/rust-cache. The key is the toolchain, `CARGO*`/`RUST*` env, `Cargo.lock` and the month. There's no post-step pruning, so the cache restarts monthly.
+- **Portable bash:** scripts need bash 3.2 and POSIX tool options. `test/portable.sh` checks it, and the self-test runs the script tests on bash 3.2 in Alpine and on macOS. The GNU `sed -i` in `release/crate` and `release/gem` is gone (`rewrite`).
+- **Behaviour changes:**
+  - `version` no longer installs .NET as a side effect.
+  - A GitVersion or GoReleaser range resolves to the pinned version, not upstream's newest.
+  - `setup/docker` sets `BUILDX_BUILDER`. Because composite actions have no post step, it doesn't remove its builder at job end; a later run removes ci-steps builders more than a day old.
+- **Limits:**
+  - rustup has no musl build, so `setup/rust` needs glibc.
+  - GitVersion on Alpine needs `libstdc++` (ICU is optional: invariant mode is set when it's missing).
+  - Terraform's sums are HashiCorp's SHA256SUMS over HTTPS, without its GPG signature.
+  - The logins are tested against stubs, not the real providers.

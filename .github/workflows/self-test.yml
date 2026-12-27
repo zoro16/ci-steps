@@ -41,6 +41,18 @@ jobs:
         run: '[[ $OUTCOME == failure ]] || { echo "::error::lint/workflows passed a workflow with script injection"; exit 1; }'
       - name: conventions
         run: test/conventions.sh
+      - name: scripts portable to bash 3.2, BSD and BusyBox tools
+        run: test/portable.sh
+      - name: third-party actions are on .github/allowed-actions.txt
+        run: test/allowed-actions.sh
+      - name: every pinned tool checksum is what its vendor publishes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test/tools.sh
+      - name: every tool downloads and unpacks for this platform
+        run: test/tools.sh install
+      - name: the logins against a stub of each service
+        run: test/logins.sh
       - name: pinned SHAs match their tags
         run: test/pins.sh
       - name: no breaking change since the last release
@@ -112,8 +124,8 @@ jobs:
         run: |
           r=.ci-steps-fixtures/gv-production && rm -rf "$r" && mkdir -p "$r" && cp examples/GitVersion.yml "$r/"
           g() { git -C "$r" -c user.name=t -c user.email=t@example.test "$@"; }
-          gv=("$RUNNER_TOOL_CACHE"/GitVersion.Tool/*/linux-x64/dotnet-gitversion)
-          v() { env -u GITHUB_ACTIONS "${gv[0]}" --roll-forward Major "$r" --output json --show-variable FullSemVer | tail -1; }
+          source lib/common.sh && tool_fetch gitversion && gv=$TOOL_BIN
+          v() { env -u GITHUB_ACTIONS "$gv" "$r" --output json --show-variable FullSemVer | tail -1; }
           want() { [[ $1 == "$2" ]] || { echo "::error::$3: $1, expected $2"; exit 1; }; }
           g init -q -b main && g add -A && g commit -qm init
           want "$(v)" 0.0.1-1 main
@@ -550,8 +562,6 @@ jobs:
           [[ $(digest 1.3.0-rc.1) == "$PRE" ]] || { echo "pre-release tag wrong"; exit 1; }
           ! grep -q ':latest$' <<<"$PRE_TAGS" || { echo "pre-release must not move latest"; exit 1; }
       # Both pushes above came from this checkout's tree, so tree-<tree> is the last one (1.3.0-rc.1).
-      - name: envsubst for sigstore/cosign-installer (GitHub runners have it; act's image doesn't)
-        run: command -v envsubst >/dev/null || { apt-get update -qq && apt-get install -y -qq gettext-base >/dev/null; }
       # The test images are unsigned (no keyless signing here), so promotion with verify must refuse them.
       - id: promote-unsigned
         continue-on-error: true
@@ -901,7 +911,7 @@ jobs:
           want=$(( $(git rev-list --count HEAD) + 100 ))
           [[ $CODE == "$want" && $NAME == 1.4.0 && $ID == dev.cisteps.fixture ]] || { echo "code=$CODE (want $want) name=$NAME id=$ID"; exit 1; }
           [[ -f $AAB && -f $APK ]] || { echo "aab=$AAB apk=$APK"; exit 1; }
-          aapt2=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -1)
+          aapt2=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -1)  # portable: an ubuntu-latest step
           grep -q "versionCode='$want' versionName='1.4.0'" <<<"$("$aapt2" dump badging "$APK")"
       - id: keystore
         run: |
@@ -910,7 +920,7 @@ jobs:
             keytool -genkeypair -keystore "$d/$k.p12" -storetype PKCS12 -storepass self-test -alias upload -keyalg RSA -keysize 2048 \
               -validity 2 -dname "CN=ci-steps-$k" >/dev/null 2>&1
           done
-          echo "keystore=$(base64 -w0 "$d/upload.p12")" >>"$GITHUB_OUTPUT"
+          echo "keystore=$(base64 -w0 "$d/upload.p12")" >>"$GITHUB_OUTPUT"  # portable: an ubuntu-latest step
           echo "other-sha256=$(keytool -list -v -keystore "$d/other.p12" -storepass self-test -alias upload | sed -nE 's/^[[:space:]]*SHA256: //p')" >>"$GITHUB_OUTPUT"
       - id: sign
         uses: ./sign/android
@@ -936,7 +946,7 @@ jobs:
           [[ $WRONG == failure ]] || { echo "wrong-key: $WRONG"; exit 1; }
           [[ $(grep -c . <<<"$FILES") == 2 ]] || { echo "files: $FILES"; exit 1; }
           apk=$(grep '\.apk$' <<<"$FILES") aab=$(grep '\.aab$' <<<"$FILES")
-          apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)  # portable: an ubuntu-latest step
           certs=$("$apksigner" verify --print-certs "$apk")
           # One signer, ours: "Signer #1 certificate DN: …" up to build-tools 36, "V3.0 Signer: certificate DN: …" in 37.
           dns=$(sed -nE 's/^([A-Za-z0-9.]+ )?Signer[^:]*:? certificate DN: (.+)$/\2/p' <<<"$certs" | sort -u)
@@ -1026,6 +1036,37 @@ jobs:
       - if: always()
         run: pkill -f 'stores/stub.py 18094' || true
 
+  # The scripts and their tests on bash 3.2 with BusyBox tools (Alpine), as on a minimal self-hosted runner. ios-scripts
+  # runs the same tests on macOS (bash 3.2, BSD tools).
+  portable:
+    if: github.actor != 'nektos/act'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: no bash 4 features or GNU-only options in the scripts
+        run: test/portable.sh
+      - name: the tests on bash 3.2 with BusyBox tools
+        run: |
+          docker run --rm -v "$PWD:/w" -w /w -e YQ_BIN=yq \
+            bash:3.2@sha256:cf0cad9724a4ef6abc3a94e83bb3b7622770ed3063f4a4827339c0ab62d2b643 sh -c '
+              apk add --no-cache jq curl git python3 openssl yq-go libstdc++ >/dev/null && git config --global --add safe.directory /w || exit 1
+              rc=0
+              for t in portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins; do
+                echo "::group::test/$t.sh"
+                bash "test/$t.sh" || { rc=1; echo "::error::test/$t.sh failed on bash 3.2 with BusyBox"; }
+                echo "::endgroup::"
+              done
+              bash test/tools.sh install jq gitversion || rc=1
+              # GitVersion has a musl build: tool_fetch must pick it here, and it runs with libstdc++ and no ICU.
+              RUNNER_TEMP=/tmp DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 \
+                bash -c "source lib/common.sh && tool_fetch gitversion && \"\$TOOL_BIN\" --version" \
+                || { rc=1; echo "::error::the musl build of GitVersion does not run on Alpine"; }
+              exit $rc'
+
   # The iOS and App Store scripts on GitHub's macOS image (bash 3.2, BSD tools). No app is built: there is no iOS
   # fixture yet, and act can't run macOS.
   ios-scripts:
@@ -1045,6 +1086,19 @@ jobs:
         run: |
           [[ -n $XCODE ]] || { echo "no Xcode version"; exit 1; }
           for f in build/ios/*.sh unit-test/ios/*.sh setup/ios/*.sh release/app-store/*.sh lib/ios.sh lib/mobile.sh lib/store.sh; do /bin/bash -n "$f"; done
+      - name: the tests on bash 3.2 with BSD tools
+        env:
+          YQ_BIN: yq
+        run: |
+          # The scripts start with "#!/usr/bin/env bash": put /bin/bash ahead of Homebrew's bash 5.
+          mkdir -p "$RUNNER_TEMP/bash-3.2" && ln -sf /bin/bash "$RUNNER_TEMP/bash-3.2/bash" && export PATH="$RUNNER_TEMP/bash-3.2:$PATH"
+          rc=0
+          for t in portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins; do
+            echo "::group::test/$t.sh"
+            /bin/bash "test/$t.sh" || { rc=1; echo "::error::test/$t.sh failed on macOS bash 3.2"; }
+            echo "::endgroup::"
+          done
+          exit $rc
 
   kubernetes:
     runs-on: ubuntu-latest
@@ -1138,7 +1192,7 @@ jobs:
           cd - >/dev/null
           docker build -q -t ci-steps/kdc:test test/fixtures/kdc >/dev/null
           docker run -d --name ci-steps-kdc -p 127.0.0.1:18088:8088 ci-steps/kdc:test >/dev/null
-          keytab=$(docker exec ci-steps-kdc base64 -w0 /keytab/ci.keytab)
+          keytab=$(docker exec ci-steps-kdc base64 -w0 /keytab/ci.keytab)  # portable: GNU base64 in the KDC container
           echo "::add-mask::$keytab" && echo "KEYTAB=$keytab" >>"$GITHUB_ENV"
           docker create --name ci-steps-keycloak -p 127.0.0.1:18080:8080 \
             quay.io/keycloak/keycloak:26.8.3@sha256:d4b6ba7b426d96b94d4b47d631d6eaa435c86a4857785491522aec92c51bc222 \

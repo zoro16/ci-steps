@@ -25,7 +25,7 @@ else
   repo=${IMAGE%@*}
   [[ ${repo##*/} != *:* ]] || repo=${repo%:*}  # drop the tag, not a registry port
   raw=$(docker buildx imagetools inspect --raw "$IMAGE") || die "can't read $IMAGE from the registry"
-  mapfile -t targets < <(jq -r --arg r "$repo" --arg i "$IMAGE" '
+  targets=(); while IFS= read -r l; do targets+=("$l"); done < <(jq -r --arg r "$repo" --arg i "$IMAGE" '
     if .manifests then .manifests[] | select((.platform.os // "unknown") != "unknown") | "\($r)@\(.digest)" else $i end' <<<"$raw")
   [[ ${#targets[@]} -gt 0 ]] || die "$IMAGE lists no platform images to scan"
   for p in "${targets[@]}"; do docker pull -q "$p" >/dev/null || die "can't pull $p"; done
@@ -35,11 +35,11 @@ fi
 t() { docker run --rm "${mounts[@]}" "$TRIVY_IMAGE" "${args[@]}" "$@"; }
 rc=0
 # ponytail: SARIF for the first platform only (one code-scanning category); the gate covers them all.
-t --scanners vuln "${iu[@]}" --format sarif --quiet "${targets[0]}" >"$out/trivy-image.sarif" || rc=1
+t --scanners vuln ${iu[@]+"${iu[@]}"} --format sarif --quiet "${targets[0]}" >"$out/trivy-image.sarif" || rc=1
 for target in "${targets[@]}"; do
   [[ ${#targets[@]} == 1 ]] || echo "::group::$target"
   # --show-suppressed: what .trivyignore hides is listed too, so an ignore never goes unnoticed.
-  t --scanners vuln "${iu[@]}" --format table --show-suppressed --exit-code 1 "$target" || { rc=1; echo "::error::$target: vulnerabilities at $SEVERITY"; }
+  t --scanners vuln ${iu[@]+"${iu[@]}"} --format table --show-suppressed --exit-code 1 "$target" || { rc=1; echo "::error::$target: vulnerabilities at $SEVERITY"; }
   if [[ $IGNORE_UNFIXED == true ]]; then
     t --scanners vuln --format json --quiet "$target" >"$out/trivy-image-all.json" || true
     trivy_unfixed "$out/trivy-image-all.json" "$target" "$SEVERITY"

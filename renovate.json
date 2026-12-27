@@ -9,6 +9,14 @@
       "managerFilePatterns": ["/(^|/)[^/]+\\.sh$/", "/^\\.github/workflows/[^/]+\\.ya?ml$/", "/(^|/)action\\.yml$/"],
       "matchStrings": ["(?<depName>[a-z0-9][a-z0-9./_-]*/[a-z0-9./_-]+|alpine|registry):(?<currentValue>v?[0-9][0-9A-Za-z._-]*)@(?<currentDigest>sha256:[a-f0-9]{64})"],
       "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "binfmt tags its QEMU builds qemu-vX.Y.Z (setup/docker's BINFMT_IMAGE in lib/common.sh).",
+      "managerFilePatterns": ["/(^|/)[^/]+\\.sh$/"],
+      "matchStrings": ["(?<depName>tonistiigi/binfmt):(?<currentValue>qemu-v[0-9][0-9.]*)@(?<currentDigest>sha256:[a-f0-9]{64})"],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "regex:^qemu-v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
     }
   ],
   "packageRules": [

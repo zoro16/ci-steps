@@ -1,7 +1,7 @@
 name: ci-steps/setup/rust
 description: >
   Install the Rust toolchain from rust-toolchain(.toml), else the given one, with clippy and rustfmt; installs rustup
-  first if the runner lacks it. Caches the cargo registry and target dir (Swatinem/rust-cache).
+  first if the runner lacks it. Caches the cargo registry and target dir (actions/cache), with CARGO_INCREMENTAL=0.
 inputs:
   toolchain:
     description: Toolchain when there is no rust-toolchain(.toml) file, e.g. stable, 1.92.0, nightly.
@@ -12,7 +12,7 @@ inputs:
     required: false
     default: .
   cache:
-    description: Cache the cargo registry and target dir.
+    description: Cache the cargo registry and target dir. Turn it off in a job whose cache a later, privileged job reads.
     required: false
     default: 'true'
 outputs:
@@ -37,13 +37,8 @@ runs:
           fi
           cargo_bin=${CARGO_HOME:-$HOME/.cargo}/bin
           if [[ ! -x $cargo_bin/rustup ]]; then
-            case $(arch) in
-              amd64) triple=x86_64-unknown-linux-gnu sum=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55 ;;
-              arm64) triple=aarch64-unknown-linux-gnu sum=9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282 ;;
-            esac
-            init="$RUNNER_TEMP/rustup-init"
-            fetch "https://static.rust-lang.org/rustup/archive/1.29.3/$triple/rustup-init" "$sum" "$init"
-            chmod +x "$init" && "$init" -y -q --no-modify-path --profile minimal --default-toolchain none
+            tool_fetch rustup-init  # checksum-verified, cached (lib/tools.txt)
+            "$TOOL_BIN" -y -q --no-modify-path --profile minimal --default-toolchain none
           fi
           export PATH="$cargo_bin:$PATH" && echo "$cargo_bin" >>"$GITHUB_PATH"
         fi
@@ -54,7 +49,16 @@ runs:
         fi
         rustup component add clippy rustfmt
         echo "rustc-version=$(rustc --version)" >>"$GITHUB_OUTPUT"
-    - if: inputs.cache == 'true'
-      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+    # The key and paths come from cache-key.sh (in place of Swatinem/rust-cache); actions/cache saves at the end of
+    # a successful job, unless the key was an exact hit.
+    - id: cache
+      if: inputs.cache == 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: '"$GITHUB_ACTION_PATH/cache-key.sh"'
+    - if: steps.cache.outputs.key != ''
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        workspaces: ${{ inputs.working-directory }}
+        path: ${{ steps.cache.outputs.paths }}
+        key: ${{ steps.cache.outputs.key }}
+        restore-keys: ${{ steps.cache.outputs.restore-key }}

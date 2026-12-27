@@ -15,7 +15,7 @@ yq_json() {
 }
 bad() { echo "✗ $1: $2"; n=$((n + 1)); }
 
-mapfile -t files < <(find . -name action.yml -not -path './.git/*' -not -path './test/*' -not -path './.ci-steps-fixtures/*' | sed 's|^\./||' | sort)
+files=(); while IFS= read -r f; do files+=("$f"); done < <(find . -name action.yml -not -path './.git/*' -not -path './test/*' -not -path './.ci-steps-fixtures/*' | sed 's|^\./||' | sort)
 # One yq run converts every action.yml to JSON: [{"file": ..., "doc": ...}, ...]
 json=$(yq_json "${files[@]}")
 
@@ -54,7 +54,7 @@ self_ref='^zoro16/ci-steps/(.+)@v1$'
 # Forgejo workflows may name an action by URL (actions that exist only on a Forgejo instance), pinned the same way.
 url_sha_ref='^https://[A-Za-z0-9.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}$'
 # This repo's workflows, the act-only ones under test/workflows and the callers under examples/.
-mapfile -t workflows < <(ls .github/workflows/*.yml test/workflows/*.yml; find examples -name '*.yml' -not -name GitVersion.yml -not -name infracost.yml | sort)
+workflows=(); while IFS= read -r f; do workflows+=("$f"); done < <(ls .github/workflows/*.yml test/workflows/*.yml; find examples -name '*.yml' -not -name GitVersion.yml -not -name infracost.yml | sort)
 while IFS= read -r line; do
   ref=$(sed -E 's/.*uses:[[:space:]]*([^[:space:]#]+).*/\1/' <<<"$line")
   if [[ $ref =~ $self_ref ]]; then
@@ -115,6 +115,14 @@ done < <(jq -r '(map(select(.doc.jobs != null and ([.doc.jobs[] | .uses // empty
   | .[] | select(.file | startswith(".github/workflows/")) | select((.doc.on | type == "object" and has("workflow_call")) | not) | .file as $f
   | (.doc.jobs // {}) | to_entries[] | select(.value.uses != null) | (.value.uses | ltrimstr("./")) as $p | select($nested | index($p))
   | [$f, .key, $p] | join("\u001f")' <<<"$wfjson")
+
+# Actions run their scripts as commands ("$GITHUB_ACTION_PATH/login.sh"): a shell script must be executable in git.
+shell_re='^#!.*(/|env +)(ba)?sh( |$)'
+while IFS= read -r f; do
+  if [[ -f $f ]] && IFS= read -r first <"$f" && [[ $first =~ $shell_re ]]; then
+    bad "$f" "a shell script that isn't executable in git (git update-index --chmod=+x $f)"
+  fi
+done < <(git ls-files -s | awk '$1 == "100644" { print $4 }')
 
 echo "${#files[@]} actions and $calls workflow calls checked, $n violation(s)"
 (( n == 0 ))

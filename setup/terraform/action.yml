@@ -1,6 +1,6 @@
 name: ci-steps/setup/terraform
 description: >
-  Install Terraform (.terraform-version unless given; checksum-verified, kept in the tool cache) and run terraform init
+  Install Terraform (.terraform-version unless given; checksum-verified and cached, lib/tools.txt) and run terraform init
   with no backend, sharing a provider plugin cache.
 inputs:
   terraform-version:
@@ -23,26 +23,16 @@ runs:
       working-directory: ${{ inputs.working-directory }}
       env:
         VERSION: ${{ inputs.terraform-version }}
-      run: | # zizmor: ignore[github-env] writes only the tool cache path (version validated) and fixed values
+      run: | # zizmor: ignore[github-env] writes only the cache path and fixed values
         source "$GITHUB_ACTION_PATH/../../lib/common.sh"
         v=$VERSION
         [[ -z $v && -f .terraform-version ]] && v=$(tr -d '[:space:]' <.terraform-version)
-        v=${v:-1.17.3}
+        v=${v:-$(tool_version terraform)}
         [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || die "need an exact Terraform version, got '$v'"
-        a=$(arch)
-        dir="${RUNNER_TOOL_CACHE:-$(cache_dir tools)}/terraform/$v/$a"
-        if [[ ! -x $dir/terraform ]]; then
-          base="https://releases.hashicorp.com/terraform/$v"
-          zip="terraform_${v}_linux_$a.zip"
-          # ponytail: SHA256SUMS comes from the same host over HTTPS; verify its GPG signature if that host is not trusted.
-          sum=$(curl -fsSL --retry 3 "$base/terraform_${v}_SHA256SUMS" | awk -v z="$zip" '$2 == z {print $1}')
-          [[ -n $sum ]] || die "no checksum for $zip"
-          mkdir -p "$dir" && fetch "$base/$zip" "$sum" "$RUNNER_TEMP/$zip"
-          unzip -oq "$RUNNER_TEMP/$zip" terraform -d "$dir" && rm -f "$RUNNER_TEMP/$zip"
-        fi
-        echo "$dir" >>"$GITHUB_PATH"
+        # The default version is pinned in lib/tools.txt; another is checked against HashiCorp's SHA256SUMS.
+        tool_install terraform "$v"
         plugins=$(cache_dir terraform-plugins)
         echo "TF_PLUGIN_CACHE_DIR=$plugins" >>"$GITHUB_ENV"
         echo "TF_IN_AUTOMATION=1" >>"$GITHUB_ENV"
         echo "terraform-version=$v" >>"$GITHUB_OUTPUT"
-        TF_PLUGIN_CACHE_DIR=$plugins "$dir/terraform" init -backend=false -input=false
+        TF_PLUGIN_CACHE_DIR=$plugins terraform init -backend=false -input=false

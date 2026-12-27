@@ -8,7 +8,7 @@ inputs:
     required: false
     default: .
   goreleaser-version:
-    description: GoReleaser version.
+    description: GoReleaser version, or a range (~> v2, latest) for the newest that ci-steps pins.
     required: false
     default: v2.20.6
   args:
@@ -33,12 +33,12 @@ outputs:
 runs:
   using: composite
   steps:
+    # GoReleaser's release build (lib/tools.txt), in place of goreleaser/goreleaser-action.
     - id: gr
-      uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
-      with:
-        distribution: goreleaser
-        version: ${{ inputs.goreleaser-version }}
-        args: ${{ inputs.snapshot == 'true' && 'release --snapshot --clean' || inputs.args }}
-        workdir: ${{ inputs.working-directory }}
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
       env:
+        GORELEASER_VERSION: ${{ inputs.goreleaser-version }}
+        ARGS: ${{ inputs.snapshot == 'true' && 'release --snapshot --clean' || inputs.args }}
         GITHUB_TOKEN: ${{ inputs.token }}
+      run: '"$GITHUB_ACTION_PATH/goreleaser.sh"'

@@ -13,8 +13,8 @@ YQ=mikefarah/yq:4.55.1@sha256:fa87b3ad7c976c0bed64906caf15d7038da29b47d70259a613
 
 # surface DIR: one JSON object {file: surface} for the actions and reusable workflows under DIR.
 surface() {
-  local dir=$1 files
-  mapfile -t files < <(cd "$dir" && { find . -name action.yml -not -path './.git/*' -not -path './test/*' \
+  local dir=$1 files=() f
+  while IFS= read -r f; do files+=("$f"); done < <(cd "$dir" && { find . -name action.yml -not -path './.git/*' -not -path './test/*' \
     -not -path './examples/*' -not -path './.ci-steps-fixtures/*'; ls .github/workflows/*.yml 2>/dev/null; } | sed 's|^\./||' | sort)
   local q='[{"file": filename, "doc": .}]'
   { if [[ -n ${YQ_BIN:-} ]]; then (cd "$dir" && "$YQ_BIN" ea -o=json -I0 "$q" "${files[@]}")
@@ -63,9 +63,9 @@ found=$(jq -rn --argjson a "$before" --argjson b "$after" '
         | "\($f): new secret \($k) is required" ),
       ( $o.outputs[] as $k | select($n.outputs | index($k) | not) | "\($f): output \($k) removed" )
     end')
-problems=(); [[ -z $found ]] || mapfile -t problems <<<"$found"
+problems=(); [[ -z $found ]] || while IFS= read -r p; do problems+=("$p"); done <<<"$found"
 
-for p in "${problems[@]}"; do echo "✗ $p"; done
+for p in ${problems[@]+"${problems[@]}"}; do echo "✗ $p"; done
 echo "$(jq 'length' <<<"$before") actions and workflows of $base checked, ${#problems[@]} breaking change(s)"
 if (( ${#problems[@]} > 0 )); then
   echo "Callers of v${base#v} would break. Keep the old name (deprecate it in its description) or, for a new major version, say \"+semver: major\" in a commit message."

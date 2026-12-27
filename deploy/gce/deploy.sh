@@ -34,7 +34,7 @@ fi
 
 # Unique per image reference (registry, path and digest), so an earlier report never counts for a different image;
 # the same image again is a no-op.
-ref=$(printf '%s' "$IMAGE" | sha256sum)
+ref=$(printf '%s' "$IMAGE" | if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi)  # older macOS: shasum
 id="${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}-$SERVICE-${ref:0:12}"
 echo "deploy-id=$id" >>"$GITHUB_OUTPUT"
 value=$(mktemp)
@@ -59,7 +59,7 @@ while (( ${#pending[@]} )); do
       *) left+=("$vm") ;;
     esac
   done
-  pending=("${left[@]}")
+  pending=(${left[@]+"${left[@]}"})
   (( ${#pending[@]} )) || break
   if (( SECONDS >= deadline )); then
     die "no report after ${TIMEOUT}s from: ${pending[*]} (is the ci-steps agent running there, with guest attributes enabled?)"

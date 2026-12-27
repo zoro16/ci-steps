@@ -112,12 +112,10 @@ gradle_run() {
   (cd "$dir" && "$g" --init-script "$init" --no-daemon --console=plain "$@")
 }
 
-# bundletool ARGS...: Google's bundletool 1.18.3 (checksum-verified, cached). Needs java.
+# bundletool ARGS...: Google's bundletool (lib/tools.txt: checksum-verified, cached). Needs java.
 bundletool() {
-  local jar; jar=$(cache_dir downloads)/bundletool-all-1.18.3.jar
-  [[ -f $jar ]] || fetch https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar \
-    a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29 "$jar"
-  java -jar "$jar" "$@"
+  if [[ -z ${BUNDLETOOL_JAR:-} ]]; then tool_fetch bundletool >&2 && BUNDLETOOL_JAR=$TOOL_BIN; fi
+  java -jar "$BUNDLETOOL_JAR" "$@"
 }
 
 # build_tool NAME: the newest build-tools copy of NAME (aapt2, zipalign, apksigner) in ANDROID_HOME.
@@ -125,8 +123,8 @@ build_tool() {
   local sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}} t=''
   [[ -n $sdk ]] || die "ANDROID_HOME is not set: run setup/android first"
   # The newest stable build-tools; a preview (36.1.0-rc1) only when there is nothing else.
-  t=$(find "$sdk/build-tools" -mindepth 2 -maxdepth 2 -name "$1" 2>/dev/null | sort -V | grep -vE '/[0-9.]+-[a-z]+[0-9]*/[^/]+$' | tail -1)
-  [[ -n $t ]] || t=$(find "$sdk/build-tools" -mindepth 2 -maxdepth 2 -name "$1" 2>/dev/null | sort -V | tail -1)
+  t=$(find "$sdk/build-tools" -mindepth 2 -maxdepth 2 -name "$1" 2>/dev/null | version_sort | grep -vE '/[0-9.]+-[a-z]+[0-9]*/[^/]+$' | tail -1)
+  [[ -n $t ]] || t=$(find "$sdk/build-tools" -mindepth 2 -maxdepth 2 -name "$1" 2>/dev/null | version_sort | tail -1)
   [[ -n $t ]] || die "no $1 in $sdk/build-tools: add build-tools;<version> to setup/android's packages"
   echo "$t"
 }

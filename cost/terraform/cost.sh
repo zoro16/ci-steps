@@ -12,20 +12,9 @@ mask "$INFRACOST_API_KEY"
 [[ -n ${PR:-} && -n ${BASE_REF:-} ]] || die "cost/terraform runs on pull_request events"
 [[ -z $FAIL_ABOVE || $FAIL_ABOVE =~ ^[0-9]+([.][0-9]+)?$ ]] || die "fail-above must be a number of USD, not '$FAIL_ABOVE'"
 
-# Infracost binary, checksum-pinned and cached.
-declare -A sums=(
-  [v0.10.54-amd64]=5345f721ec2df7b1ab851a3417906542b2379d01e6fd0f532a4f6d5361be529b
-  [v0.10.54-arm64]=4bb5decfb7a188549dedae3f2d4dc835925635aff49158b775ac0485f2d9d50c
-)
-a=$(arch)
-sum=${sums[$VERSION-$a]:-}
-[[ -n $sum ]] || die "no pinned checksum for infracost $VERSION ($a)"
-dir=$(cache_dir "infracost/$VERSION")
-bin=$dir/infracost-linux-$a
-if [[ ! -x $bin ]]; then
-  fetch "https://github.com/infracost/infracost/releases/download/$VERSION/infracost-linux-$a.tar.gz" "$sum" "$dir/infracost.tar.gz"
-  tar -xzf "$dir/infracost.tar.gz" -C "$dir"
-fi
+# Infracost, checksum-verified and cached (lib/tools.txt).
+tool_fetch infracost "$VERSION"
+bin=$TOOL_BIN
 export INFRACOST_SKIP_UPDATE_CHECK=true INFRACOST_NO_COLOR=true
 
 # What to price: an infracost.yml, or a directory plus its tfvars.
@@ -44,7 +33,7 @@ fi
 out=$(mktemp -d "${RUNNER_TEMP:?}/infracost.XXXXXX")
 base=$out/base
 url="${GITHUB_SERVER_URL:?}/${GITHUB_REPOSITORY:?}"
-basic=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+basic=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
 mask "$basic"
 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$url/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic" \
   git fetch -q --no-tags --depth 1 origin "+refs/heads/$BASE_REF:refs/ci-steps/cost-base" || die "could not fetch $BASE_REF"

@@ -41,7 +41,7 @@ if [[ $HISTORY == true ]]; then
   top=$(git -C "$src" rev-parse --show-toplevel 2>/dev/null) || die "history: true needs a git checkout at $src (or set history: false)"
   [[ $(git -C "$top" rev-parse --is-shallow-repository) == true ]] \
     && echo "::warning::shallow clone: gitleaks only sees fetched commits; use fetch-depth 0 for full history"
-  rel=$(realpath --relative-to="$top" "$src")
+  rel=${src#"$top"}; rel=${rel#/}; rel=${rel:-.}  # src is in top, and both are real paths
   # --log-opts replaces gitleaks' defaults, so keep them (--full-history --all): every branch, no merge simplification.
   if [[ $rel != . ]]; then
     [[ $rel != *[[:space:]]* ]] || die "history scan: path '$rel' contains whitespace, which --log-opts can't express; set history: false or scan the repo root"

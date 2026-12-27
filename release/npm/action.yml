@@ -79,7 +79,7 @@ runs:
           export NPM_CONFIG_USERCONFIG=$npmrc NODE_AUTH_TOKEN=$TOKEN
         elif [[ $DRY_RUN != true ]]; then
           # Trusted publishing needs npm >= 11.5.1.
-          [[ $(printf '%s\n' 11.5.1 "$(npm -v)" | sort -V | head -1) == 11.5.1 ]] || npm install -g --silent npm@^11.5.1
+          [[ $(printf '%s\n' 11.5.1 "$(npm -v)" | sort -t. -k1,1n -k2,2n -k3,3n | head -1) == 11.5.1 ]] || npm install -g --silent npm@^11.5.1
         fi
         [[ $DRY_RUN != true && -n ${ACTIONS_ID_TOKEN_REQUEST_URL:-} ]] && args+=(--provenance)
         echo "+ npm ${args[*]}"

@@ -54,12 +54,6 @@ outputs:
 runs:
   using: composite
   steps:
-    - if: inputs.method == 'gke'
-      uses: google-github-actions/get-gke-credentials@3da1e46a907576cefaa90c484278bb5b259dd395 # v3.0.0
-      with:
-        cluster_name: ${{ inputs.cluster }}
-        location: ${{ inputs.region }}
-        project_id: ${{ inputs.project }}
     - id: k
       shell: bash
       env:
@@ -71,6 +65,7 @@ runs:
         CLUSTER: ${{ inputs.cluster }}
         REGION: ${{ inputs.region }}
         RESOURCE_GROUP: ${{ inputs.resource-group }}
+        PROJECT: ${{ inputs.project }}
         NAMESPACE: ${{ inputs.namespace }}
         KUBECTL_VERSION: ${{ inputs.kubectl-version }}
       run: '"$GITHUB_ACTION_PATH/kubernetes.sh"'

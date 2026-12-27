@@ -14,7 +14,11 @@ mask "$SUBJECT_TOKEN"
 # Form fields go to curl through a 0600 file, so no secret appears in the process list.
 form="$(state_dir)/oauth-form"
 (umask 077; : >"$form")
-field() { if [[ -n $2 ]]; then printf '%s=%s&' "$1" "$(jq -rn --arg v "$2" '$v|@uri')" >>"$form"; fi; }
+field() {
+  local sep=''
+  [[ ! -s $form ]] || sep='&'
+  if [[ -n $2 ]]; then printf '%s%s=%s' "$sep" "$1" "$(jq -rn --arg v "$2" '$v|@uri')" >>"$form"; fi
+}
 
 case $GRANT_TYPE in
   token-exchange)
@@ -37,7 +41,7 @@ case $CLIENT_AUTH in
     [[ -n $CLIENT_SECRET ]] || die "client-auth secret-basic needs client-secret"
     # RFC 6749 2.3.1: form-encode id and secret before base64. Passed as a header file, not argv.
     printf 'Authorization: Basic %s\n' "$(printf '%s:%s' "$(jq -rn --arg v "$CLIENT_ID" '$v|@uri')" \
-      "$(jq -rn --arg v "$CLIENT_SECRET" '$v|@uri')" | base64 -w0)" >"$form.hdr"
+      "$(jq -rn --arg v "$CLIENT_SECRET" '$v|@uri')" | base64 | tr -d '\n')" >"$form.hdr"
     auth=(-H "@$form.hdr")
     ;;
   secret-post)
@@ -52,8 +56,7 @@ case $CLIENT_AUTH in
   *) die "client-auth must be secret-basic, secret-post, github-assertion or none" ;;
 esac
 
-truncate -s -1 "$form"  # trailing '&'
-resp=$(curl -sS --proto '=https,http' --max-redirs 0 --retry 3 -w '\n%{http_code}' "${auth[@]}" -H 'Accept: application/json' \
+resp=$(curl -sS --proto '=https,http' --max-redirs 0 --retry 3 -w '\n%{http_code}' ${auth[@]+"${auth[@]}"} -H 'Accept: application/json' \
   --data "@$form" "$TOKEN_URL") || { rm -f "$form" "$form.hdr"; die "token request to $TOKEN_URL failed"; }
 rm -f "$form" "$form.hdr"
 code=${resp##*$'\n'} body=${resp%$'\n'*}

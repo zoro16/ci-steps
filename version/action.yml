@@ -2,7 +2,9 @@ name: ci-steps/version
 description: Compute the version with GitVersion. Needs actions/checkout with fetch-depth 0.
 inputs:
   gitversion-version:
-    description: GitVersion version. Exact by default (reproducible, and served from the tool cache without a NuGet lookup).
+    description: >-
+      GitVersion version. The default is checksum-pinned in lib/tools.txt; another is checked against the digest of
+      its GitHub release asset. A range (7.x, latest) takes the newest version that lib/tools.txt pins.
     required: false
     default: 7.0.2
   config-file:
@@ -53,37 +55,15 @@ outputs:
 runs:
   using: composite
   steps:
-    # GitVersion 7 runs on the .NET 10+ SDK; hosted runners have it, self-hosted/minimal ones may not.
-    - id: dotnet
-      shell: bash
-      run: |
-        if dotnet --list-sdks 2>/dev/null | awk -F. '$1 >= 10 { found = 1 } END { exit !found }'; then
-          echo "present=true" >>"$GITHUB_OUTPUT"
-        fi
-    - if: steps.dotnet.outputs.present != 'true'
-      uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-      with:
-        dotnet-version: 10.0.x
-    - id: norm
+    # GitVersion's self-contained build (lib/tools.txt), in place of gittools/actions: no .NET SDK needed.
+    - id: gv
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
+        GITVERSION_VERSION: ${{ inputs.gitversion-version }}
+        CONFIG: ${{ inputs.config-file }}
         DISABLE: ${{ inputs.disable-normalization }}
-      run: |
-        if [[ $DISABLE == auto ]]; then
-          if [[ -n $(git remote) ]]; then DISABLE=false; else DISABLE=true; echo "::notice::no git remote: GitVersion normalization disabled"; fi
-        fi
-        [[ $DISABLE =~ ^(true|false)$ ]] || { echo "::error::disable-normalization must be auto, true or false"; exit 1; }
-        echo "disable=$DISABLE" >>"$GITHUB_OUTPUT"
-    - uses: gittools/actions/gitversion/setup@389fe43e6b0189b98c40c43553070ac029304635 # v5.0.0
-      with:
-        versionSpec: ${{ inputs.gitversion-version }}
-    - id: gv
-      uses: gittools/actions/gitversion/execute@389fe43e6b0189b98c40c43553070ac029304635 # v5.0.0
-      with:
-        targetPath: ${{ inputs.working-directory }}
-        configFilePath: ${{ inputs.config-file }}
-        disableNormalization: ${{ steps.norm.outputs.disable }}
+      run: '"$GITHUB_ACTION_PATH/gitversion.sh"'
     - shell: bash
       env:
         V: ${{ steps.gv.outputs.semVer }}

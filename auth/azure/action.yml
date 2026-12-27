@@ -1,7 +1,8 @@
 name: ci-steps/auth/azure
 description: >
-  Log in to Azure (Entra ID) with a GitHub OIDC federated credential (no stored secret). Needs id-token write.
-  Also exports ARM_* for Terraform's azurerm provider. auth/cleanup runs az logout.
+  Log in to Azure (Entra ID) with a GitHub OIDC federated credential (no stored secret). Needs id-token write and the
+  Azure CLI. The session is kept in a private AZURE_CONFIG_DIR; also exports ARM_* for Terraform's azurerm provider.
+  auth/cleanup runs az logout.
 inputs:
   client-id:
     description: App registration / managed identity client ID with a federated credential for this repo.
@@ -20,25 +21,11 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
-      with:
-        client-id: ${{ inputs.client-id }}
-        tenant-id: ${{ inputs.tenant-id }}
-        subscription-id: ${{ inputs.subscription-id }}
-        allow-no-subscriptions: ${{ inputs.allow-no-subscriptions }}
+    # az login with a federated credential, by lib/auth.sh (no third-party action).
     - shell: bash
       env:
         CLIENT_ID: ${{ inputs.client-id }}
         TENANT_ID: ${{ inputs.tenant-id }}
         SUBSCRIPTION_ID: ${{ inputs.subscription-id }}
-      run: |
-        source "$GITHUB_ACTION_PATH/../../lib/common.sh"
-        guid='^[0-9A-Fa-f]{8}-([0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}$'
-        for v in CLIENT_ID TENANT_ID SUBSCRIPTION_ID; do
-          [[ -z ${!v} || ${!v} =~ $guid ]] || die "$v must be a GUID, got '${!v}'"
-        done
-        export_var ARM_CLIENT_ID "$CLIENT_ID"
-        export_var ARM_TENANT_ID "$TENANT_ID"
-        export_var ARM_SUBSCRIPTION_ID "$SUBSCRIPTION_ID"
-        export_var ARM_USE_OIDC true
-        touch "$(state_dir)/azure"
+        ALLOW_NO_SUBSCRIPTIONS: ${{ inputs.allow-no-subscriptions }}
+      run: '"$GITHUB_ACTION_PATH/login.sh"'

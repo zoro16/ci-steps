@@ -2,6 +2,8 @@
 # Write a private kubeconfig for METHOD, export KUBECONFIG, check the connection.
 # shellcheck source=lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../lib/common.sh"
+# shellcheck source=lib/auth.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../lib/auth.sh"
 
 command -v kubectl >/dev/null || install_kubectl "$KUBECTL_VERSION"
 
@@ -41,9 +43,19 @@ case $METHOD in
     if command -v kubelogin >/dev/null; then KUBECONFIG=$kc kubelogin convert-kubeconfig -l azurecli; fi
     ;;
   gke)
-    # get-gke-credentials wrote it into the workspace; move it out so nothing can commit or upload it.
-    [[ -f ${KUBECONFIG:-} ]] || die "get-gke-credentials produced no kubeconfig"
-    mv "$KUBECONFIG" "$kc"
+    # The cluster's endpoint and CA from the GKE API, and an access token from auth/gcp's credentials (lib/auth.sh).
+    [[ -n $CLUSTER && -n $REGION ]] || die "method gke needs cluster and region"
+    project=${PROJECT:-${CLOUDSDK_CORE_PROJECT:-${GCLOUD_PROJECT:-}}}
+    [[ -n $project ]] || die "method gke needs project, or auth/gcp with project-id"
+    gcp_access_token "${GOOGLE_APPLICATION_CREDENTIALS:-}"
+    gke_cluster "$project" "$REGION" "$CLUSTER"
+    name="gke_${project}_${REGION}_${CLUSTER}"
+    # The token comes in on stdin, so it is never on a command line. It lasts about an hour.
+    printf '%s' "$GCP_ACCESS_TOKEN" | jq -sR --arg name "$name" --arg server "https://$GKE_ENDPOINT" --arg ca "$GKE_CA" '{
+      apiVersion: "v1", kind: "Config", "current-context": $name,
+      clusters: [{name: $name, cluster: ({server: $server} + (if $ca == "" then {} else {"certificate-authority-data": $ca} end))}],
+      users: [{name: $name, user: {token: .}}],
+      contexts: [{name: $name, context: {cluster: $name, user: $name}}]}' >"$kc"
     ;;
   *) die "method must be kubeconfig, token, eks, aks or gke" ;;
 esac

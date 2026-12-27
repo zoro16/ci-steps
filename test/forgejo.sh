@@ -53,9 +53,10 @@ elif grep -q 'HTTP 401' "$work/r4.log"; then pass "release/github on Forgejo: a 
 
 # jq: a PATH without it gets the pinned download.
 mkdir -p "$work/bin"
-for t in bash curl uname mkdir chmod mv sha256sum shasum cat grep sed rm printf dirname; do p=$(command -v "$t" || true); [[ -n $p ]] && ln -sf "$p" "$work/bin/$t"; done
+for t in bash curl uname mkdir chmod mv sha256sum shasum cat grep sed rm printf dirname awk cp ln mktemp; do p=$(command -v "$t" || true); [[ -n $p ]] && ln -sf "$p" "$work/bin/$t"; done
 if got=$(env -i PATH="$work/bin" RUNNER_TEMP="$RUNNER_TEMP" GITHUB_PATH="$work/path" HOME="$work" "$work/bin/bash" -c \
-  "source '$root/lib/common.sh'; jq -nr '\"jq \\(1 + 1)\"'") && [[ $got == 'jq 2' ]] && grep -q jq-1.8.2 "$work/path"; then
+  "source '$root/lib/common.sh'; jq -nr '\"jq \\(1 + 1)\"'") && [[ $got == 'jq 2' ]] && grep -qx "$RUNNER_TEMP/ci-steps/bin" "$work/path" \
+  && [[ $(readlink "$RUNNER_TEMP/ci-steps/bin/jq") == "$RUNNER_TEMP/ci-steps/tools/jq-1.8.2/"* ]]; then
   pass "jq fetched where it is missing"; else fail "jq download: $got"; fi
 
 if (( fails > 0 )); then echo "$fails Forgejo check(s) failed"; cat "$work/stub.out"; exit 1; fi

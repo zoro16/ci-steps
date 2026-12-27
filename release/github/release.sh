@@ -11,16 +11,13 @@ if [[ ${PRERELEASE:-auto} == true || (${PRERELEASE:-auto} == auto && $VERSION ==
 # The FILES globs, expanded only when a release is made (a re-run that finds the release doesn't need them).
 assets=()
 collect_assets() {
-  shopt -s nullglob globstar
-  local pattern matched
+  local pattern
   while IFS= read -r pattern; do
     [[ -z $pattern ]] && continue
-    # shellcheck disable=SC2206 # glob expansion intended
-    matched=($pattern)
-    (( ${#matched[@]} )) || die "no files match '$pattern'"
-    assets+=("${matched[@]}")
+    glob_paths "$pattern"
+    (( ${#GLOB_PATHS[@]} )) || die "no files match '$pattern'"
+    assets+=("${GLOB_PATHS[@]}")
   done <<<"${FILES:-}"
-  shopt -u nullglob globstar
 }
 
 if [[ ${DRY_RUN:-false} == true ]]; then

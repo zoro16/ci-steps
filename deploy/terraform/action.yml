@@ -114,13 +114,14 @@ runs:
         REGION: ${{ inputs.aws-region }}
         AUDIENCE: ${{ inputs.audience }}
       run: '"$GITHUB_ACTION_PATH/canary.sh"'
-    - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
-      with:
-        role-to-assume: ${{ steps.roles.outputs.role }}
-        aws-region: ${{ inputs.aws-region }}
-        role-session-name: ${{ steps.roles.outputs.session }}
-        role-duration-seconds: ${{ inputs.role-duration-seconds }}
-        audience: ${{ inputs.audience }}
+    - shell: bash
+      env:
+        ROLE: ${{ steps.roles.outputs.role }}
+        REGION: ${{ inputs.aws-region }}
+        SESSION: ${{ steps.roles.outputs.session }}
+        DURATION: ${{ inputs.role-duration-seconds }}
+        AUDIENCE: ${{ inputs.audience }}
+      run: '"$GITHUB_ACTION_PATH/../../auth/aws/login.sh"'
     - id: run
       shell: bash
       env:
