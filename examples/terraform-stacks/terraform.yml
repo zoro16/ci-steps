@@ -1,0 +1,44 @@
+# Copy to .github/workflows/terraform.yml in a repository of Terraform root modules applied per environment, with a
+# driver script (README "Terraform stacks"; scripts/tf below). One file for every event:
+#   pull request       checks, and a plan per affected target as a comment, with the read-only plan role
+#   merge to main      apply what the driver allows after a merge, only the plan reviewed in the pull request
+#   by hand            plan a target, then run again with command apply and the plan id the plan run printed
+#   every night        drift check, messages only for targets that differ
+# Require the check "terraform / result" in the branch protection of main, with an approval.
+name: terraform
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('{0} {1}', inputs.command, inputs.target) || '' }}
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 2 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Target, e.g. apps/web/service/production (empty with drift = all)
+        type: string
+      command:
+        type: choice
+        options: [plan, apply, drift]
+        default: plan
+      plan-id:
+        description: For apply, the plan id the plan run printed
+        type: string
+jobs:
+  terraform:
+    uses: zoro16/ci-steps/.github/workflows/terraform-stacks.yml@v1
+    permissions: {contents: read, id-token: write, pull-requests: write, actions: read, security-events: write}
+    with:
+      # Two roles, and they must differ: the run fails if they are the same role.
+      plan-role: arn:aws:iam::123456789012:role/github-terraform-plan     # read-only, trusted for pull requests
+      apply-role: arn:aws:iam::123456789012:role/github-terraform-apply   # trusted for refs/heads/main only
+      aws-region: eu-central-1     # for targets the driver gives no region
+      target: ${{ inputs.target }}
+      command: ${{ inputs.command || 'plan' }}
+      plan-id: ${{ inputs.plan-id }}
+    secrets:
+      tf-vars: |
+        TF_VAR_alerts_webhook_url=${{ secrets.ALERTS_WEBHOOK }}
+      notify-webhooks: ${{ secrets.ALERTS_WEBHOOK }}

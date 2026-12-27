@@ -1,0 +1,78 @@
+name: ci-steps/deploy/terraform-targets
+description: >-
+  Decide what a run of a repository of Terraform root modules does, from the event, through its driver script (such
+  as scripts/tf): on a pull request, fmt, the driver's check, validate and the targets to plan; on a push to
+  apply-ref, the targets to apply with their reviewed plans (and a list of those that wait for a manual apply); on
+  workflow_dispatch, one target to plan or apply, or drift; on schedule, the drift check. Fails when plan-role and
+  apply-role are the same role. Needs terraform on PATH (setup/terraform) and a checkout with history (fetch-depth 0).
+inputs:
+  plan-role:
+    description: IAM role ARN for plans and drift checks.
+    required: true
+  apply-role:
+    description: IAM role ARN for applies; must be a different role from plan-role.
+    required: true
+  apply-ref:
+    description: The only ref that may apply.
+    required: false
+    default: refs/heads/main
+  driver:
+    description: Path of the driver script in the repository.
+    required: false
+    default: scripts/tf
+  driver-from-pr:
+    description: On pull requests, run the pull request's own driver instead of the base branch's copy.
+    required: false
+    default: 'false'
+  runner:
+    description: Runner labels as JSON, for targets the driver gives none.
+    required: false
+    default: '["ubuntu-latest"]'
+  aws-region:
+    description: AWS region for targets the driver gives none.
+    required: false
+    default: ''
+  fmt:
+    description: On pull requests, fail when terraform fmt -check -recursive finds unformatted files.
+    required: false
+    default: 'true'
+  target:
+    description: workflow_dispatch only, the target to plan or apply (empty with drift = every drift target).
+    required: false
+    default: ''
+  command:
+    description: workflow_dispatch only, plan, apply or drift.
+    required: false
+    default: plan
+  plan-id:
+    description: workflow_dispatch apply only, the plan id that the plan run printed.
+    required: false
+    default: ''
+outputs:
+  command:
+    description: plan, apply or drift.
+    value: ${{ steps.t.outputs.command }}
+  targets:
+    description: JSON array for a matrix, one entry per target with target, runner (JSON string), region and kubectl.
+    value: ${{ steps.t.outputs.targets }}
+  plan-id:
+    description: For apply, reviewed (push) or the given plan id (workflow_dispatch).
+    value: ${{ steps.t.outputs.plan-id }}
+runs:
+  using: composite
+  steps:
+    - id: t
+      shell: bash
+      env:
+        PLAN_ROLE: ${{ inputs.plan-role }}
+        APPLY_ROLE: ${{ inputs.apply-role }}
+        APPLY_REF: ${{ inputs.apply-ref }}
+        DRIVER: ${{ inputs.driver }}
+        DRIVER_FROM_PR: ${{ inputs.driver-from-pr }}
+        DEFAULT_RUNNER: ${{ inputs.runner }}
+        DEFAULT_REGION: ${{ inputs.aws-region }}
+        FMT: ${{ inputs.fmt }}
+        INPUT_TARGET: ${{ inputs.target }}
+        INPUT_COMMAND: ${{ inputs.command }}
+        INPUT_PLAN_ID: ${{ inputs.plan-id }}
+      run: '"$GITHUB_ACTION_PATH/targets.sh"'

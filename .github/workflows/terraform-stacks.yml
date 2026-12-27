@@ -1,0 +1,314 @@
+name: terraform-stacks
+# Standard pipeline for a repository of Terraform root modules ("stacks", each applied in several environments),
+# driven by the repository's own script, such as scripts/tf (README "Terraform stacks" says what it must do). One
+# caller handles every event:
+#   pull_request       fmt, the driver's check, validate, workflow lint, misconfiguration scan; a plan per affected
+#                      target with plan-role, as one comment per target
+#   push to branch     apply, with apply-role, the affected targets the driver allows after a merge, each only if its
+#                      plan is still the one reviewed in the merged pull request
+#   workflow_dispatch  plan one target, then apply it on branch with the plan id the plan run printed; or drift
+#   schedule           drift check: fails for every target whose plan isn't empty
+# plan-role and apply-role must be different roles; every run that can't apply checks that AWS refuses it apply-role.
+#   on:
+#     pull_request: {branches: [main]}
+#     push: {branches: [main]}
+#     schedule: [{cron: '0 0 * * 1-5'}]
+#     workflow_dispatch:
+#       inputs:
+#         target: {type: string}
+#         command: {type: choice, options: [plan, apply, drift], default: plan}
+#         plan-id: {type: string}
+#   jobs:
+#     terraform:
+#       uses: zoro16/ci-steps/.github/workflows/terraform-stacks.yml@v1
+#       permissions: {contents: read, id-token: write, pull-requests: write, actions: read, security-events: write}
+#       with:
+#         plan-role: arn:aws:iam::123456789012:role/github-terraform-plan
+#         apply-role: arn:aws:iam::123456789012:role/github-terraform-apply
+#         target: ${{ inputs.target }}
+#         command: ${{ inputs.command || 'plan' }}
+#         plan-id: ${{ inputs.plan-id }}
+#       secrets:
+#         tf-vars: TF_VAR_alerts_webhook=${{ secrets.ALERTS_WEBHOOK }}
+on:
+  workflow_call:
+    inputs:
+      plan-role:
+        description: >-
+          IAM role ARN for plans and drift checks, trusted for pull requests: read-only, the state included (plans
+          don't take the state lock), and unable to assume the roles that apply.
+        type: string
+        required: true
+      apply-role:
+        description: >-
+          IAM role ARN for applies, a different role from plan-role, trusted only for branch
+          (token.actions.githubusercontent.com:sub = repo:<owner>/<repo>:ref:refs/heads/<branch>).
+        type: string
+        required: true
+      aws-region:
+        description: AWS region for the sign-in, for targets the driver gives none.
+        type: string
+        default: ''
+      branch:
+        description: The branch that applies (pushes to it, and workflow_dispatch runs started from it).
+        type: string
+        default: main
+      driver:
+        description: Path of the driver script in the repository.
+        type: string
+        default: scripts/tf
+      driver-from-pr:
+        description: >-
+          On pull requests, run the pull request's own driver instead of the base branch's copy (which keeps a pull
+          request from changing the script that computes plan ids and writes the plan comments).
+        type: boolean
+        default: false
+      runner:
+        description: Runner labels as JSON, for targets the driver gives none.
+        type: string
+        default: '["ubuntu-latest"]'
+      target:
+        description: workflow_dispatch, the target to plan or apply (empty with drift = every drift target).
+        type: string
+        default: ''
+      command:
+        description: workflow_dispatch, plan, apply or drift.
+        type: string
+        default: plan
+      plan-id:
+        description: workflow_dispatch apply, the plan id that the plan run printed.
+        type: string
+        default: ''
+      terraform-args:
+        description: Extra arguments for terraform plan, space-separated.
+        type: string
+        default: ''
+      fmt:
+        description: On pull requests, fail when terraform fmt -check -recursive finds unformatted files.
+        type: boolean
+        default: true
+      max-parallel:
+        description: Targets planned or applied at the same time.
+        type: number
+        default: 10
+      timeout-minutes:
+        description: Limit for one target's plan or apply.
+        type: number
+        default: 60
+      skip:
+        description: Pull request checks to skip, comma-separated, lint (workflows) and vuln-scan.
+        type: string
+        default: ''
+      codeql:
+        description: Upload the lint and scan SARIF to code scanning. Skipped with a warning where the repository has no code scanning (private without GitHub Code Security); the checks still gate, and the SARIF is kept as an artifact.
+        type: boolean
+        default: true
+      vuln-scanners:
+        description: Trivy scanners for the pull request scan (misconfig, vuln, license).
+        type: string
+        default: misconfig
+      notify-on:
+        description: When to post to secret notify-webhooks about applies, always, failure or never. Drift checks post only failures.
+        type: string
+        default: always
+    secrets:
+      tf-vars:
+        description: Values for Terraform variables, TF_VAR_<name>=<value> per line; only the driver sees them.
+        required: false
+      notify-webhooks:
+        description: Webhook URLs for Slack, Teams, Google Chat, Discord or JSON, one per line (see notify/webhook). Empty = no messages.
+        required: false
+
+# check decides the command and the targets (no cloud access, no secrets). plan and apply run one job per target on
+# the runner the driver names; apply waits for check only, so a pull request's lint and scan don't hold up a merge.
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      command: ${{ steps.t.outputs.command }}
+      targets: ${{ steps.t.outputs.targets }}
+      plan-id: ${{ steps.t.outputs.plan-id }}
+    steps:
+      - name: check skip
+        env:
+          SKIP: ${{ inputs.skip }}
+        run: |
+          for s in ${SKIP//,/ }; do
+            case $s in lint|vuln-scan) echo "skipping $s" ;;
+              *) echo "::error::skip: unknown check '$s' (lint, vuln-scan)"; exit 1 ;;
+            esac
+          done
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: zoro16/ci-steps/setup/terraform@v1
+      - id: t
+        uses: zoro16/ci-steps/deploy/terraform-targets@v1
+        with:
+          plan-role: ${{ inputs.plan-role }}
+          apply-role: ${{ inputs.apply-role }}
+          apply-ref: refs/heads/${{ inputs.branch }}
+          driver: ${{ inputs.driver }}
+          driver-from-pr: ${{ inputs.driver-from-pr }}
+          runner: ${{ inputs.runner }}
+          aws-region: ${{ inputs.aws-region }}
+          fmt: ${{ inputs.fmt }}
+          target: ${{ inputs.target }}
+          command: ${{ inputs.command }}
+          plan-id: ${{ inputs.plan-id }}
+
+  lint:
+    needs: check
+    if: github.event_name == 'pull_request' && !contains(inputs.skip, 'lint')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: zoro16/ci-steps/lint/workflows@v1
+        with:
+          upload-sarif: ${{ inputs.codeql }}
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sarif-workflows
+          path: ${{ runner.temp }}/ci-steps-*/*.sarif
+          if-no-files-found: ignore
+
+  vuln-scan:
+    needs: check
+    if: github.event_name == 'pull_request' && !contains(inputs.skip, 'vuln-scan')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: zoro16/ci-steps/vuln-scan/common@v1
+        with:
+          scanners: ${{ inputs.vuln-scanners }}
+          upload-sarif: ${{ inputs.codeql }}
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sarif-terraform
+          path: ${{ runner.temp }}/ci-steps-*/*.sarif
+          if-no-files-found: ignore
+
+  # Plans and drift checks: plan-role only.
+  plan:
+    needs: check
+    if: needs.check.outputs.command != 'apply' && needs.check.outputs.targets != '[]'
+    name: ${{ needs.check.outputs.command }} ${{ matrix.target }}
+    runs-on: ${{ fromJSON(matrix.runner) }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ inputs.max-parallel }}
+      matrix:
+        include: ${{ fromJSON(needs.check.outputs.targets) }}
+    concurrency:
+      group: ci-steps-terraform-plan-${{ matrix.target }}-${{ github.ref }}
+      cancel-in-progress: false # stopping Terraform halfway can leave a lock behind
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # a pull request's merge commit and its parents: the driver comes from the base
+          persist-credentials: false
+      - uses: zoro16/ci-steps/setup/terraform@v1
+      - uses: zoro16/ci-steps/deploy/terraform@v1
+        with:
+          target: ${{ matrix.target }}
+          command: ${{ needs.check.outputs.command }}
+          plan-role: ${{ inputs.plan-role }}
+          apply-role: ${{ inputs.apply-role }}
+          aws-region: ${{ matrix.region }}
+          apply-ref: refs/heads/${{ inputs.branch }}
+          driver: ${{ inputs.driver }}
+          driver-from-pr: ${{ inputs.driver-from-pr }}
+          terraform-args: ${{ inputs.terraform-args }}
+          kubectl-version: ${{ matrix.kubectl }}
+          tf-vars: ${{ secrets.tf-vars }}
+
+  # Applies: apply-role, on branch only, and only the reviewed plan.
+  apply:
+    needs: check
+    if: needs.check.outputs.command == 'apply' && needs.check.outputs.targets != '[]'
+    name: apply ${{ matrix.target }}
+    runs-on: ${{ fromJSON(matrix.runner) }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ inputs.max-parallel }}
+      matrix:
+        include: ${{ fromJSON(needs.check.outputs.targets) }}
+    concurrency:
+      group: ci-steps-terraform-apply-${{ matrix.target }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: zoro16/ci-steps/setup/terraform@v1
+      - uses: zoro16/ci-steps/deploy/terraform@v1
+        with:
+          target: ${{ matrix.target }}
+          command: apply
+          plan-id: ${{ needs.check.outputs.plan-id }}
+          plan-role: ${{ inputs.plan-role }}
+          apply-role: ${{ inputs.apply-role }}
+          aws-region: ${{ matrix.region }}
+          apply-ref: refs/heads/${{ inputs.branch }}
+          driver: ${{ inputs.driver }}
+          terraform-args: ${{ inputs.terraform-args }}
+          kubectl-version: ${{ matrix.kubectl }}
+          tf-vars: ${{ secrets.tf-vars }}
+
+  # The one check to require in the branch protection of branch.
+  result:
+    needs: [check, lint, vuln-scan, plan, apply]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          if grep -qE 'failure|cancelled' <<<"$RESULTS"; then exit 1; fi
+
+  # Applies (per notify-on), failed drift checks, and runs that couldn't decide what to do outside pull requests.
+  notify:
+    needs: [check, plan, apply]
+    if: >-
+      ${{ always() && inputs.notify-on != 'never' && github.event_name != 'pull_request' && (
+        (needs.check.outputs.command == 'apply' && needs.apply.result != 'skipped' && (inputs.notify-on == 'always' || contains(needs.*.result, 'failure')))
+        || (needs.check.outputs.command == 'drift' && contains(needs.*.result, 'failure'))
+        || needs.check.result == 'failure') }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - uses: zoro16/ci-steps/notify/webhook@v1
+        with:
+          webhooks: ${{ secrets.notify-webhooks }}
+          jobs: ${{ toJSON(needs) }}
+          title: ${{ github.repository }} terraform ${{ needs.check.outputs.command || 'run' }}

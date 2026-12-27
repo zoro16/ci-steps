@@ -103,6 +103,23 @@ sha256_check() {
   if command -v sha256sum >/dev/null; then sha256sum -c --status -; else shasum -a 256 -c --status -; fi
 }
 
+# install_kubectl VERSION: put kubectl VERSION (vX.Y.Z, checksum-verified, cached) first on PATH, for this step and
+# later ones. v1.38.0's checksums are pinned here; other versions use the .sha256 file published beside the binary.
+install_kubectl() {
+  local v=$1 sum bin bindir
+  [[ $v =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "kubectl version must be vX.Y.Z, got '$v'"
+  case $(arch) in
+    amd64) sum=1926169e7cc6b4db41157ea544fb523ef2bf610602d2685839e5628fea9c6cdd ;;
+    arm64) sum=221b7e17e75568a6b65f8c73e8c2db5392784c0083328b83e9c80e603817eee0 ;;
+  esac
+  [[ $v == v1.38.0 ]] || sum=$(curl -fsSL --retry 3 "https://dl.k8s.io/release/$v/bin/linux/$(arch)/kubectl.sha256")
+  bin="$(cache_dir bin)/kubectl-$v"
+  fetch "https://dl.k8s.io/release/$v/bin/linux/$(arch)/kubectl" "$sum" "$bin"
+  bindir="$(state_dir)/bin"
+  chmod +x "$bin" && mkdir -p "$bindir" && ln -sf "$bin" "$bindir/kubectl"
+  export PATH="$bindir:$PATH" && echo "$bindir" >>"${GITHUB_PATH:?}"
+}
+
 # arch: amd64 | arm64
 arch() {
   case $(uname -m) in

@@ -1,0 +1,152 @@
+name: ci-steps/deploy/terraform
+description: >-
+  Plan, drift-check or apply one target of a repository of Terraform root modules, through the repository's driver
+  script (such as scripts/tf; see README "Terraform stacks" for what it must do). Plans and drift checks sign in to AWS
+  with plan-role, applies with apply-role, and the two must be different roles. apply runs only on apply-ref, never for
+  a pull request, and only the reviewed plan: plan-id, or reviewed (the plan in the comment of the pull request this
+  commit merged, approved by someone else on its last commit). Every run that can't apply first checks that AWS
+  refuses it apply-role. On pull requests the driver is the base branch's copy and each target keeps one plan comment.
+  Needs id-token write, contents read and pull-requests write. The comments and reviewed plans are GitHub only.
+inputs:
+  target:
+    description: Target, as the driver names it (e.g. apps/web/service/production).
+    required: true
+  command:
+    description: plan, drift (a plan that fails on any change) or apply.
+    required: false
+    default: plan
+  plan-role:
+    description: >-
+      IAM role ARN for plans and drift checks. Make it read-only (state included: plans don't take the lock) and trust
+      it for pull requests. Required for apply too, to check that apply-role is another role.
+    required: true
+  apply-role:
+    description: >-
+      IAM role ARN for apply, trusted only for apply-ref (token.actions.githubusercontent.com:sub
+      repo:<owner>/<repo>:ref:refs/heads/main). Must be a different role from plan-role. Required for apply; given for
+      a plan, the run checks that AWS refuses it.
+    required: false
+    default: ''
+  aws-region:
+    description: AWS region for the sign-in.
+    required: true
+  plan-id:
+    description: For apply, the id of the reviewed plan, or reviewed for the one in the merged pull request's plan comment.
+    required: false
+    default: ''
+  apply-ref:
+    description: The only ref that may apply.
+    required: false
+    default: refs/heads/main
+  driver:
+    description: Path of the driver script in the repository.
+    required: false
+    default: scripts/tf
+  driver-from-pr:
+    description: On pull requests, run the pull request's own driver instead of the base branch's copy.
+    required: false
+    default: 'false'
+  terraform-args:
+    description: Extra arguments for terraform plan, space-separated.
+    required: false
+    default: ''
+  tf-vars:
+    description: Values for Terraform variables, TF_VAR_<name>=<value> per line (e.g. from a secret); only the driver sees them.
+    required: false
+    default: ''
+  kubectl-version:
+    description: kubectl to put on PATH first (vX.Y.Z), for stacks that run it. Empty = none.
+    required: false
+    default: ''
+  role-duration-seconds:
+    description: Lifetime of the AWS credentials; longer than the longest plan or apply.
+    required: false
+    default: '3600'
+  audience:
+    description: OIDC audience the IAM identity provider expects.
+    required: false
+    default: sts.amazonaws.com
+  token:
+    description: Token for the pull request API (comments, reviews).
+    required: false
+    default: ${{ github.token }}
+outputs:
+  changed:
+    description: true when the plan changes something, false when not; empty when the driver failed.
+    value: ${{ steps.run.outputs.changed }}
+  summary:
+    description: The driver's one-line summary of the plan.
+    value: ${{ steps.run.outputs.summary }}
+  plan-id:
+    description: Id of the plan (of the plan that was applied, for apply).
+    value: ${{ steps.run.outputs.plan-id }}
+runs:
+  using: composite
+  steps:
+    - id: roles
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        COMMAND: ${{ inputs.command }}
+        PLAN_ROLE: ${{ inputs.plan-role }}
+        APPLY_ROLE: ${{ inputs.apply-role }}
+        APPLY_REF: ${{ inputs.apply-ref }}
+        PLAN_ID: ${{ inputs.plan-id }}
+      run: '"$GITHUB_ACTION_PATH/roles.sh"'
+    - if: inputs.kubectl-version != ''
+      shell: bash
+      env:
+        VERSION: ${{ inputs.kubectl-version }}
+      run: |
+        source "$GITHUB_ACTION_PATH/../../lib/common.sh"
+        install_kubectl "$VERSION"
+    - id: reviewed
+      if: inputs.command == 'apply' && inputs.plan-id == 'reviewed'
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: '"$GITHUB_ACTION_PATH/reviewed.sh"'
+    - if: steps.roles.outputs.canary == 'true'
+      shell: bash
+      env:
+        APPLY_ROLE: ${{ inputs.apply-role }}
+        REGION: ${{ inputs.aws-region }}
+        AUDIENCE: ${{ inputs.audience }}
+      run: '"$GITHUB_ACTION_PATH/canary.sh"'
+    - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+      with:
+        role-to-assume: ${{ steps.roles.outputs.role }}
+        aws-region: ${{ inputs.aws-region }}
+        role-session-name: ${{ steps.roles.outputs.session }}
+        role-duration-seconds: ${{ inputs.role-duration-seconds }}
+        audience: ${{ inputs.audience }}
+    - id: run
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        COMMAND: ${{ inputs.command }}
+        PLAN_ID: ${{ steps.reviewed.outputs.plan-id || inputs.plan-id }}
+        REPORT: ${{ steps.roles.outputs.report }}
+        DRIVER: ${{ inputs.driver }}
+        DRIVER_FROM_PR: ${{ inputs.driver-from-pr }}
+        TERRAFORM_ARGS: ${{ inputs.terraform-args }}
+        TF_VARS: ${{ inputs.tf-vars }}
+      run: '"$GITHUB_ACTION_PATH/run.sh"'
+    - if: always() && steps.roles.outcome == 'success'
+      shell: bash
+      env:
+        MODE: ${{ inputs.command == 'apply' && 'apply' || 'plan' }}
+        TARGET: ${{ inputs.target }}
+        REPORT: ${{ steps.roles.outputs.report }}
+        PR_NUMBER: ${{ github.event.pull_request.number || steps.reviewed.outputs.pr-number }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        PLAN_ID: ${{ steps.run.outputs.plan-id }}
+        CHANGED: ${{ steps.run.outputs.changed }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: '"$GITHUB_ACTION_PATH/comment.sh"'
+    # The AWS credentials end with the target: later steps of the job don't get the plan or apply role.
+    - if: always()
+      shell: bash
+      run: | # zizmor: ignore[github-env] blanks fixed variable names
+        for v in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN; do echo "$v=" >>"$GITHUB_ENV"; done
