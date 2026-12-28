@@ -1,0 +1,53 @@
+name: ci-steps/deploy/flux-wait
+description: >-
+  Wait until Flux has applied what deploy/manifests wrote and the workloads have rolled out, reading Flux's own
+  objects with kubectl (the job's kubeconfig, e.g. from auth/kubernetes). Done when the Kustomization has applied this
+  commit (or a later one, after the wait began) and is Ready, a HelmRelease it applies (if given) is Ready on it, and
+  the Deployments, StatefulSets and DaemonSets they applied have rolled out, one of them on the digest. Fails early
+  when Flux fails to build or apply this commit, when the HelmRelease stalls or rolls back, or when a workload passes
+  its progress deadline. Get on the Flux objects and the workloads is enough; reconcile also needs patch.
+inputs:
+  kustomization:
+    description: Flux Kustomization that applies the manifests, as namespace/name (a bare name is in flux-system).
+    required: true
+  helm-release:
+    description: >-
+      Flux HelmRelease the Kustomization applies, as namespace/name (a bare name is in flux-system), for a Helm
+      chart whose values deploy/manifests edits. Empty = none.
+    required: false
+    default: ''
+  digest:
+    description: Image digest (sha256:…) a rolled-out workload must run. Empty = don't check images.
+    required: false
+    default: ''
+  revision:
+    description: Manifests commit deploy/manifests wrote (its commit output). Recommended; without it, only the digest tells this deploy apart.
+    required: false
+    default: ''
+  reconcile:
+    description: >-
+      Ask Flux to fetch the source and reconcile now (the reconcile.fluxcd.io/requestedAt annotation), instead of
+      waiting for its interval. Needs patch on the source, the Kustomization and the HelmRelease.
+    required: false
+    default: 'false'
+  timeout:
+    description: Seconds to wait.
+    required: false
+    default: '300'
+outputs:
+  revision:
+    description: Commit the Kustomization has applied.
+    value: ${{ steps.wait.outputs.revision }}
+runs:
+  using: composite
+  steps:
+    - id: wait
+      shell: bash
+      env:
+        KUSTOMIZATION: ${{ inputs.kustomization }}
+        HELM_RELEASE: ${{ inputs.helm-release }}
+        DIGEST: ${{ inputs.digest }}
+        REVISION: ${{ inputs.revision }}
+        RECONCILE: ${{ inputs.reconcile }}
+        TIMEOUT: ${{ inputs.timeout }}
+      run: '"$GITHUB_ACTION_PATH/wait.sh"'

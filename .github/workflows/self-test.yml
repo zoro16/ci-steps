@@ -53,6 +53,8 @@ jobs:
         run: test/tools.sh install
       - name: the logins against a stub of each service
         run: test/logins.sh
+      - name: deploy/flux-wait against a fake kubectl
+        run: test/flux-wait.sh
       - name: pinned SHAs match their tags
         run: test/pins.sh
       - name: no breaking change since the last release
@@ -1055,7 +1057,7 @@ jobs:
             bash:3.2@sha256:cf0cad9724a4ef6abc3a94e83bb3b7622770ed3063f4a4827339c0ab62d2b643 sh -c '
               apk add --no-cache jq curl git python3 openssl yq-go libstdc++ >/dev/null && git config --global --add safe.directory /w || exit 1
               rc=0
-              for t in portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins; do
+              for t in portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins flux-wait; do
                 echo "::group::test/$t.sh"
                 bash "test/$t.sh" || { rc=1; echo "::error::test/$t.sh failed on bash 3.2 with BusyBox"; }
                 echo "::endgroup::"
@@ -1093,7 +1095,7 @@ jobs:
           # The scripts start with "#!/usr/bin/env bash": put /bin/bash ahead of Homebrew's bash 5.
           mkdir -p "$RUNNER_TEMP/bash-3.2" && ln -sf /bin/bash "$RUNNER_TEMP/bash-3.2/bash" && export PATH="$RUNNER_TEMP/bash-3.2:$PATH"
           rc=0
-          for t in portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins; do
+          for t in portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins flux-wait; do
             echo "::group::test/$t.sh"
             /bin/bash "test/$t.sh" || { rc=1; echo "::error::test/$t.sh failed on macOS bash 3.2"; }
             echo "::endgroup::"
@@ -1619,6 +1621,140 @@ jobs:
           sudo dmesg 2>/dev/null | tail -40 || true
       - if: always()
         run: docker rm -f ci-steps-argocd ci-steps-argocd-git >/dev/null 2>&1 || true
+
+  # deploy/flux-wait against a real Flux (k3s, a git server): ok once the Kustomization has applied this commit and the
+  # Deployment rolled out on the digest; a missing image fails on the progress deadline, a commit Flux can't build fails
+  # as soon as Flux says so, an identity with no access fails at once, and a later commit applied first also counts.
+  flux-wait:
+    runs-on: ubuntu-latest
+    env:
+      GOOD: sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d  # busybox:1.37-musl
+      BAD: sha256:0000000000000000000000000000000000000000000000000000000000000001     # no such image
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: k3s, git server, Flux
+        run: test/fixtures/flux/setup.sh
+      - id: good
+        uses: ./deploy/manifests
+        with:
+          repository: o/manifests
+          url: ${{ env.MANIFESTS_URL }}
+          overlay: app
+          name: busybox
+          new-name: docker.io/library/busybox
+          tag: 1.37-musl
+          digest: ${{ env.GOOD }}
+      - id: wait-good
+        uses: ./deploy/flux-wait
+        with:
+          kustomization: demo
+          digest: ${{ env.GOOD }}
+          revision: ${{ steps.good.outputs.commit }}
+          reconcile: 'true'
+          timeout: '240'
+      # A missing image: the Deployment passes its 20 s progress deadline, which must fail the wait well before 240 s.
+      - id: bad
+        uses: ./deploy/manifests
+        with:
+          repository: o/manifests
+          url: ${{ env.MANIFESTS_URL }}
+          overlay: app
+          name: busybox
+          tag: 1.37-musl
+          digest: ${{ env.BAD }}
+      - run: echo "BAD_T0=$(date +%s)" >>"$GITHUB_ENV"
+      - id: wait-bad
+        continue-on-error: true
+        uses: ./deploy/flux-wait
+        with:
+          kustomization: demo
+          digest: ${{ env.BAD }}
+          revision: ${{ steps.bad.outputs.commit }}
+          reconcile: 'true'
+          timeout: '240'
+      - run: echo "BAD_T1=$(date +%s)" >>"$GITHUB_ENV"
+      # Back to a good image, with a second commit right behind it, and no reconcile: the source's 30 s poll brings
+      # them, and Flux may apply the second straight away.
+      - id: first
+        uses: ./deploy/manifests
+        with:
+          repository: o/manifests
+          url: ${{ env.MANIFESTS_URL }}
+          overlay: app
+          name: busybox
+          tag: 1.37-musl-a
+          digest: ${{ env.GOOD }}
+      - id: second
+        uses: ./deploy/manifests
+        with:
+          repository: o/manifests
+          url: ${{ env.MANIFESTS_URL }}
+          overlay: app
+          name: busybox
+          tag: 1.37-musl-b
+          digest: ${{ env.GOOD }}
+      - id: wait-first
+        uses: ./deploy/flux-wait
+        with:
+          kustomization: flux-system/demo
+          digest: ${{ env.GOOD }}
+          revision: ${{ steps.first.outputs.commit }}
+          timeout: '240'
+      - id: wait-forbidden
+        continue-on-error: true
+        env:
+          KUBECONFIG: ${{ env.NOBODY_KUBECONFIG }}
+        uses: ./deploy/flux-wait
+        with:
+          kustomization: demo
+          digest: ${{ env.GOOD }}
+          timeout: '120'
+      # A commit Flux can't build (a missing resource): the wait must fail as soon as Flux reports it.
+      - id: broken
+        run: |
+          d=$(mktemp -d) && git clone -q "$MANIFESTS_URL" "$d"
+          printf '%s\n' 'namespace: demo' 'resources:' '  - deployment.yaml' '  - missing.yaml' >"$d/app/kustomization.yaml"
+          git -C "$d" -c user.name=t -c user.email=t@example.test commit -qam broken && git -C "$d" push -q origin HEAD:main
+          echo "commit=$(git -C "$d" rev-parse HEAD)" >>"$GITHUB_OUTPUT"
+          echo "BROKEN_T0=$(date +%s)" >>"$GITHUB_ENV"
+      - id: wait-broken
+        continue-on-error: true
+        uses: ./deploy/flux-wait
+        with:
+          kustomization: demo
+          revision: ${{ steps.broken.outputs.commit }}
+          reconcile: 'true'
+          timeout: '240'
+      - run: echo "BROKEN_T1=$(date +%s)" >>"$GITHUB_ENV"
+      - name: check
+        env:
+          BAD_OUTCOME: ${{ steps.wait-bad.outcome }}
+          FORBIDDEN_OUTCOME: ${{ steps.wait-forbidden.outcome }}
+          BROKEN_OUTCOME: ${{ steps.wait-broken.outcome }}
+          GOOD_REV: ${{ steps.wait-good.outputs.revision }}
+          GOOD_COMMIT: ${{ steps.good.outputs.commit }}
+          FIRST_REV: ${{ steps.wait-first.outputs.revision }}
+          FIRST_COMMIT: ${{ steps.first.outputs.commit }}
+          SECOND_COMMIT: ${{ steps.second.outputs.commit }}
+        run: |
+          [[ $GOOD_REV == "$GOOD_COMMIT" ]] || { echo "::error::revision output $GOOD_REV, expected $GOOD_COMMIT"; exit 1; }
+          [[ $FIRST_REV == "$FIRST_COMMIT" || $FIRST_REV == "$SECOND_COMMIT" ]] || { echo "::error::wait-first ended on $FIRST_REV"; exit 1; }
+          [[ $BAD_OUTCOME == failure ]] || { echo "::error::a missing image must fail the wait"; exit 1; }
+          (( BAD_T1 - BAD_T0 < 150 )) || { echo "::error::the missing image took $((BAD_T1 - BAD_T0)) s to fail: it must fail on the progress deadline"; exit 1; }
+          [[ $FORBIDDEN_OUTCOME == failure ]] || { echo "::error::an identity without access must fail the wait"; exit 1; }
+          [[ $BROKEN_OUTCOME == failure ]] || { echo "::error::a commit Flux can't build must fail the wait"; exit 1; }
+          (( BROKEN_T1 - BROKEN_T0 < 150 )) || { echo "::error::the broken commit took $((BROKEN_T1 - BROKEN_T0)) s to fail: it must fail when Flux reports it"; exit 1; }
+      - name: Flux and k3s logs, on failure
+        if: failure()
+        run: |
+          docker exec ci-steps-flux kubectl get gitrepositories,kustomizations -A 2>&1 || true
+          for d in source-controller kustomize-controller; do docker exec ci-steps-flux kubectl -n flux-system logs "deploy/$d" --tail 40 2>&1 || true; done
+          docker logs --tail 40 ci-steps-flux 2>&1 || true
+          docker logs --tail 20 ci-steps-flux-git 2>&1 || true
+      - if: always()
+        run: docker rm -f ci-steps-flux ci-steps-flux-git >/dev/null 2>&1 || true
 
   dora:
     runs-on: ubuntu-latest

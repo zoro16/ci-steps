@@ -1,7 +1,8 @@
 name: deploy
 # GitOps deploy of one environment: point a Kustomize overlay in the manifests repository at an image (pinned by
 # digest), then apply that overlay to EKS from here (apply: true) or leave it to Argo CD / Flux (apply: false), and
-# optionally wait until Argo CD has it Synced and Healthy (argocd-application).
+# optionally wait until Argo CD has it Synced and Healthy (argocd-application), or until Flux has applied it and the
+# workloads have rolled out on the digest (flux-kustomization: reads the cluster with aws-role, which needs only get).
 # Call it once per environment, chained with needs:
 #   on: push (main)
 #   jobs:
@@ -63,15 +64,15 @@ on:
         type: boolean
         default: false
       aws-role:
-        description: IAM role to assume with OIDC, for apply.
+        description: IAM role to assume with OIDC, for apply or flux-kustomization.
         type: string
         default: ''
       aws-region:
-        description: AWS region of the cluster, for apply.
+        description: AWS region of the cluster, for apply or flux-kustomization.
         type: string
         default: ''
       cluster:
-        description: EKS cluster name, for apply.
+        description: EKS cluster name, for apply or flux-kustomization.
         type: string
         default: ''
       namespace:
@@ -102,6 +103,25 @@ on:
         description: Seconds to wait for Argo CD.
         type: number
         default: 300
+      flux-kustomization:
+        description: >-
+          Flux Kustomization (namespace/name; a bare name is in flux-system) to wait for after the push: applied this
+          commit, and its workloads rolled out on the digest. Reads the cluster with aws-role, aws-region and cluster.
+          Empty = don't wait. Not with mode pr or apply.
+        type: string
+        default: ''
+      flux-helm-release:
+        description: Flux HelmRelease (namespace/name) the Kustomization applies, when the overlay is a Helm values file. Empty = none.
+        type: string
+        default: ''
+      flux-reconcile:
+        description: Ask Flux to fetch and apply the commit now rather than at its next interval (needs patch on the Flux objects; see deploy/flux-wait).
+        type: boolean
+        default: false
+      flux-timeout:
+        description: Seconds to wait for Flux.
+        type: number
+        default: 300
     secrets:
       app-private-key:
         description: Private key of the GitHub App (app-id).
@@ -126,7 +146,7 @@ jobs:
     environment: ${{ inputs.environment }}
     permissions:
       contents: read
-      id-token: write # AWS role for apply
+      id-token: write # AWS role for apply or the Flux wait
     outputs:
       commit: ${{ steps.manifests.outputs.commit }}
       pull-request-url: ${{ steps.manifests.outputs.pull-request-url }}
@@ -143,10 +163,17 @@ jobs:
           OVERLAY: ${{ inputs.overlay }}
           ARGOCD_APP: ${{ inputs.argocd-application }}
           ARGOCD_SERVER: ${{ inputs.argocd-server }}
+          FLUX_KS: ${{ inputs.flux-kustomization }}
         run: |
           if [[ -n $ARGOCD_APP ]]; then
             [[ $MODE != pr ]] || { echo "::error::argocd-application needs mode push: a pull request is deployed only once merged"; exit 1; }
             [[ -n $ARGOCD_SERVER ]] || { echo "::error::argocd-application needs argocd-server"; exit 1; }
+          fi
+          if [[ -n $FLUX_KS ]]; then
+            [[ $MODE != pr ]] || { echo "::error::flux-kustomization needs mode push: a pull request is deployed only once merged"; exit 1; }
+            [[ $APPLY != true ]] || { echo "::error::flux-kustomization with apply: either Flux applies the overlay or this job does"; exit 1; }
+            [[ -z $ARGOCD_APP ]] || { echo "::error::flux-kustomization with argocd-application: wait for the one that deploys this cluster"; exit 1; }
+            [[ -n $ROLE && -n $REGION && -n $CLUSTER ]] || { echo "::error::flux-kustomization needs aws-role, aws-region and cluster, to read the cluster"; exit 1; }
           fi
           if [[ $APPLY == true ]]; then
             [[ ! $OVERLAY =~ \.ya?ml$ ]] || { echo "::error::apply needs a kustomize overlay directory; Argo CD / Flux renders a Helm values file"; exit 1; }
@@ -189,12 +216,12 @@ jobs:
           digest: ${{ inputs.digest }}
           revision: ${{ steps.manifests.outputs.commit }}
           timeout: ${{ inputs.argocd-timeout }}
-      - if: inputs.apply
+      - if: inputs.apply || inputs.flux-kustomization != ''
         uses: zoro16/ci-steps/auth/aws@v1
         with:
           role-to-assume: ${{ inputs.aws-role }}
           region: ${{ inputs.aws-region }}
-      - if: inputs.apply
+      - if: inputs.apply || inputs.flux-kustomization != ''
         uses: zoro16/ci-steps/auth/kubernetes@v1
         with:
           method: eks
@@ -207,5 +234,14 @@ jobs:
           manifests: ${{ steps.manifests.outputs.path }}/${{ inputs.overlay }}
           namespace: ${{ inputs.namespace }}
           timeout: ${{ inputs.timeout }}
-      - if: always() && inputs.apply
+      - if: inputs.flux-kustomization != ''
+        uses: zoro16/ci-steps/deploy/flux-wait@v1
+        with:
+          kustomization: ${{ inputs.flux-kustomization }}
+          helm-release: ${{ inputs.flux-helm-release }}
+          digest: ${{ inputs.digest }}
+          revision: ${{ steps.manifests.outputs.commit }}
+          reconcile: ${{ inputs.flux-reconcile }}
+          timeout: ${{ inputs.flux-timeout }}
+      - if: always() && (inputs.apply || inputs.flux-kustomization != '')
         uses: zoro16/ci-steps/auth/cleanup@v1

@@ -493,3 +493,16 @@ Two follow-ups from the security review: a registry image is scanned on every pl
   - GitVersion on Alpine needs `libstdc++` (ICU is optional: invariant mode is set when it's missing).
   - Terraform's sums are HashiCorp's SHA256SUMS over HTTPS, without its GPG signature.
   - The logins are tested against stubs, not the real providers.
+
+**Flux wait (2026-12-28):** new `deploy/flux-wait`, the Flux counterpart of `deploy/argocd-wait`. Flux has no API server, so it reads the Kustomization, an optional HelmRelease and the workloads they applied with kubectl and the job's kubeconfig; `deploy.yml` gets one from the environment's AWS role (`auth/aws` → `auth/kubernetes`, as for `apply`).
+- **Done** when the Kustomization has applied this commit and is Ready on its current generation, the HelmRelease (if given) is Ready on its current generation and on this deploy, and every Deployment, StatefulSet and DaemonSet in their inventories has rolled out, one of them on the digest.
+  - "This commit" includes a later one applied after the wait began (Flux can skip ahead, as Argo CD can).
+  - A HelmRelease is on this deploy when its chart version carries the commit (`reconcileStrategy: Revision`), or it was deployed after the wait began, or the digest decides.
+  - A HelmRelease without an inventory (older Flux) is matched by helm-controller's labels.
+- **Fails early** when Flux fails to build or apply this commit (`BuildFailed`, `ReconciliationFailed`, `HealthCheckFailed`, `PruneFailed` on `lastAttemptedRevision`), the Kustomization or HelmRelease stalls, the HelmRelease rolls back or uninstalls, a workload of this deploy passes its progress deadline, or kubectl says forbidden, not found, unauthorized or no Flux CRDs. A failure of an older commit waits. Connection errors are retried.
+- **`reconcile: true`** sets `reconcile.fluxcd.io/requestedAt` on the source, the Kustomization and the HelmRelease, which needs patch; without it, get is enough.
+- **Wired** into `deploy.yml` (`flux-kustomization`, `flux-helm-release`, `flux-reconcile`, `flux-timeout`; refused with `mode: pr`, with `apply` and with `argocd-application`), `cd.yml` (dev and staging) and `release.yml` (production, push mode).
+- **Tests:**
+  - `test/flux-wait.sh` (26 checks, bash 3.2) runs it against a fake kubectl replaying Flux and workload JSON.
+  - Self-test job `flux-wait`: k3s, a git server (git:// for pushes, smart HTTP for Flux, which takes no git://), pinned Flux v2.10.2 and a get-and-patch service account (`test/fixtures/flux/setup.sh`). It covers a good deploy, a missing image (progress deadline), skip-ahead without reconcile, an identity with no access and a commit Flux can't build.
+- **Not covered:** OCIRepository and Bucket sources outside the stubs, HelmReleases against a real helm-controller, and non-EKS clusters through `deploy.yml` (the action itself takes any kubeconfig).

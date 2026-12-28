@@ -107,16 +107,32 @@ on:
         description: Seconds to wait for Argo CD.
         type: number
         default: 300
+      production-flux-kustomization:
+        description: Flux Kustomization (namespace/name) of production to wait for (needs production-mode push), read with production-aws-role and production-cluster. Empty = don't wait.
+        type: string
+        default: ''
+      production-flux-helm-release:
+        description: Flux HelmRelease (namespace/name) that production-flux-kustomization applies, for a Helm values overlay. Empty = none.
+        type: string
+        default: ''
+      flux-reconcile:
+        description: Ask Flux to apply the deploy now rather than at its next interval (needs patch; see deploy/flux-wait).
+        type: boolean
+        default: false
+      flux-timeout:
+        description: Seconds to wait for Flux.
+        type: number
+        default: 300
       apply:
         description: With production-mode push, apply the overlay to EKS from here. A pull request is applied once merged (Argo CD / Flux).
         type: boolean
         default: false
       production-aws-role:
-        description: IAM role for the production cluster, for apply.
+        description: IAM role for the production cluster, for apply or production-flux-kustomization.
         type: string
         default: ''
       production-cluster:
-        description: Production EKS cluster name, for apply.
+        description: Production EKS cluster name, for apply or production-flux-kustomization.
         type: string
         default: ''
       namespace:
@@ -219,6 +235,10 @@ jobs:
       argocd-server: ${{ inputs.argocd-server }}
       argocd-application: ${{ inputs.production-argocd-application }}
       argocd-timeout: ${{ inputs.argocd-timeout }}
+      flux-kustomization: ${{ inputs.production-flux-kustomization }}
+      flux-helm-release: ${{ inputs.production-flux-helm-release }}
+      flux-reconcile: ${{ inputs.flux-reconcile }}
+      flux-timeout: ${{ inputs.flux-timeout }}
     secrets:
       app-private-key: ${{ secrets.app-private-key }}
       manifests-token: ${{ secrets.manifests-token }}
