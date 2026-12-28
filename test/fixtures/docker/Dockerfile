@@ -1,4 +1,4 @@
-FROM busybox:1.37-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d
+FROM busybox:1.38-musl@sha256:d08c8fa1bd2ff48a2e28bab531d5076edf66eed42730a526557206210ebe529c
 RUN adduser -D -H -u 10001 app
 COPY --chown=app index.html /www/index.html
 USER 10001
