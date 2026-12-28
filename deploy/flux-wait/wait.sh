@@ -39,7 +39,7 @@ k() { kubectl --request-timeout=20s "$@" 2>"$err"; }
 # kube_check WHAT: after a failed kubectl, dies on answers that won't fix themselves; otherwise sets why (the start of
 # the error) for a retry. Call it in this shell, never inside $(...), where die would only end the subshell.
 kube_check() {
-  why=$(head -c 300 "$err" | tr '\n' ' ')
+  why=$(head -c 300 "$err" | tr '\n' ' ' | sed 's/ *$//')
   case $why in
     *'(Forbidden)'* | *forbidden*) die "$1: forbidden ($why): the kubeconfig's identity needs get on it (see deploy/flux-wait in the README)" ;;
     *'(NotFound)'*) die "$1: not found ($why)" ;;
