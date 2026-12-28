@@ -26,7 +26,7 @@ $HTTP["url"] =~ "^/git" {
 EOF
 docker run -d --name ci-steps-flux-git -v "$f/git:/srv/git" -v "$f/lighttpd.conf:/etc/lighttpd/flux.conf:ro" \
   alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e \
-  sh -c 'apk add --no-cache -q git-daemon lighttpd && git config --system --add safe.directory "*" &&
+  sh -c 'apk add --no-cache -q git-daemon lighttpd && git config --system --add safe.directory "*" || exit 1
          git daemon --reuseaddr --base-path=/srv/git --export-all --enable=receive-pack /srv/git &
          exec lighttpd -D -f /etc/lighttpd/flux.conf' >/dev/null
 docker run -d --name ci-steps-flux --privileged -p 127.0.0.1:16443:6443 \
@@ -36,7 +36,8 @@ docker run -d --name ci-steps-flux --privileged -p 127.0.0.1:16443:6443 \
 curl -fsSL -o "$f/install.yaml" "https://github.com/fluxcd/flux2/releases/download/$VERSION/install.yaml"
 echo "$SHA256  $f/install.yaml" | sha256sum -c - >/dev/null
 for _ in $(seq 120); do k get --raw /readyz >/dev/null 2>&1 && break; sleep 1; done
-ip=$(docker inspect ci-steps-flux-git | jq -r '.[0].NetworkSettings.Networks[].IPAddress' | head -1)
+ip=$(docker inspect ci-steps-flux-git | jq -r '.[0] | select(.State.Running) | .NetworkSettings.Networks[].IPAddress' | head -1)
+[[ -n $ip ]] || { echo "::error::the git server container exited"; false; }
 url=git://$ip/manifests.git http_url=http://$ip:8080/git/manifests.git
 for _ in $(seq 60); do git ls-remote "$url" >/dev/null 2>&1 && git ls-remote "$http_url" >/dev/null 2>&1 && break; sleep 1; done
 git ls-remote "$http_url" >/dev/null
