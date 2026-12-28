@@ -121,11 +121,11 @@ on:
         type: string
         required: true
       dev-aws-role:
-        description: IAM role for the dev cluster, for apply.
+        description: IAM role for the dev cluster, for apply or dev-flux-kustomization.
         type: string
         default: ''
       dev-cluster:
-        description: Dev EKS cluster name, for apply.
+        description: Dev EKS cluster name, for apply or dev-flux-kustomization.
         type: string
         default: ''
       staging-environment:
@@ -137,11 +137,11 @@ on:
         type: string
         default: ''
       staging-aws-role:
-        description: IAM role for the staging cluster, for apply.
+        description: IAM role for the staging cluster, for apply or staging-flux-kustomization.
         type: string
         default: ''
       staging-cluster:
-        description: Staging EKS cluster name, for apply.
+        description: Staging EKS cluster name, for apply or staging-flux-kustomization.
         type: string
         default: ''
       argocd-server:
@@ -158,6 +158,30 @@ on:
         default: ''
       argocd-timeout:
         description: Seconds to wait for Argo CD per environment.
+        type: number
+        default: 300
+      dev-flux-kustomization:
+        description: Flux Kustomization (namespace/name) of dev to wait for before staging starts, read with dev-aws-role and dev-cluster. Empty = don't wait.
+        type: string
+        default: ''
+      dev-flux-helm-release:
+        description: Flux HelmRelease (namespace/name) that dev-flux-kustomization applies, for a Helm values overlay. Empty = none.
+        type: string
+        default: ''
+      staging-flux-kustomization:
+        description: Flux Kustomization (namespace/name) of staging to wait for, read with staging-aws-role and staging-cluster. Empty = don't wait.
+        type: string
+        default: ''
+      staging-flux-helm-release:
+        description: Flux HelmRelease (namespace/name) that staging-flux-kustomization applies, for a Helm values overlay. Empty = none.
+        type: string
+        default: ''
+      flux-reconcile:
+        description: Ask Flux to apply each deploy now rather than at its next interval (needs patch; see deploy/flux-wait).
+        type: boolean
+        default: false
+      flux-timeout:
+        description: Seconds to wait for Flux per environment.
         type: number
         default: 300
       notify-on:
@@ -248,6 +272,10 @@ jobs:
       argocd-server: ${{ inputs.argocd-server }}
       argocd-application: ${{ inputs.dev-argocd-application }}
       argocd-timeout: ${{ inputs.argocd-timeout }}
+      flux-kustomization: ${{ inputs.dev-flux-kustomization }}
+      flux-helm-release: ${{ inputs.dev-flux-helm-release }}
+      flux-reconcile: ${{ inputs.flux-reconcile }}
+      flux-timeout: ${{ inputs.flux-timeout }}
     secrets:
       app-private-key: ${{ secrets.app-private-key }}
       manifests-token: ${{ secrets.manifests-token }}
@@ -277,6 +305,10 @@ jobs:
       argocd-server: ${{ inputs.argocd-server }}
       argocd-application: ${{ inputs.staging-argocd-application }}
       argocd-timeout: ${{ inputs.argocd-timeout }}
+      flux-kustomization: ${{ inputs.staging-flux-kustomization }}
+      flux-helm-release: ${{ inputs.staging-flux-helm-release }}
+      flux-reconcile: ${{ inputs.flux-reconcile }}
+      flux-timeout: ${{ inputs.flux-timeout }}
     secrets:
       app-private-key: ${{ secrets.app-private-key }}
       manifests-token: ${{ secrets.manifests-token }}
