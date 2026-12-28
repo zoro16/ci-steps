@@ -1,0 +1,16 @@
+# The chart from this repository, rebuilt from each commit; a failed upgrade (40 s for the rollout) is rolled back.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: web
+  namespace: demo-helm
+spec:
+  interval: 10m
+  timeout: 40s
+  chart:
+    spec:
+      chart: ./chart
+      reconcileStrategy: Revision
+      sourceRef: {kind: GitRepository, name: manifests, namespace: flux-system}
+  upgrade:
+    remediation: {retries: 1, remediateLastFailure: true, strategy: rollback}

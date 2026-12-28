@@ -165,7 +165,7 @@ on:
         type: string
         default: ''
       dev-flux-helm-release:
-        description: Flux HelmRelease (namespace/name) that dev-flux-kustomization applies, for a Helm values overlay. Empty = none.
+        description: Also wait for this Flux HelmRelease (namespace/name) of dev; those dev-flux-kustomization applies are followed anyway. Empty = none.
         type: string
         default: ''
       staging-flux-kustomization:
@@ -173,7 +173,7 @@ on:
         type: string
         default: ''
       staging-flux-helm-release:
-        description: Flux HelmRelease (namespace/name) that staging-flux-kustomization applies, for a Helm values overlay. Empty = none.
+        description: Also wait for this Flux HelmRelease (namespace/name) of staging; those staging-flux-kustomization applies are followed anyway. Empty = none.
         type: string
         default: ''
       flux-reconcile:

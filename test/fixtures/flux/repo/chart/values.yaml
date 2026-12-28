@@ -1,0 +1,4 @@
+image:  # set by deploy/manifests (overlay chart/values.yaml, name image)
+  repository: docker.io/library/busybox
+  tag: 1.37-musl
+  digest: ''

@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Flux for testing deploy/flux-wait: k3s (API on https://127.0.0.1:16443), a git server with the manifests repository
-# (test/fixtures/argocd/app: git:// for deploy/manifests to push to, smart HTTP for Flux, which takes no git://), Flux,
-# and a Kustomization "demo" applying it. Writes MANIFESTS_URL, KUBECONFIG (a service account with what
-# deploy/flux-wait needs, reconcile included) and NOBODY_KUBECONFIG (one with no access at all) to $GITHUB_ENV.
+# (git:// for deploy/manifests to push to, smart HTTP for Flux, which takes no git://), and Flux. In the repository:
+# app/ (test/fixtures/argocd/app), applied by the Kustomization "demo"; and from test/fixtures/flux/repo, clusters/,
+# applied by "apps", which applies the Kustomization "demo-helm" (helm/), which applies the HelmRelease demo-helm/web
+# of chart/. Writes MANIFESTS_URL, KUBECONFIG (a service account with what deploy/flux-wait needs, reconcile
+# included) and NOBODY_KUBECONFIG (one with no access at all) to $GITHUB_ENV.
 set -euo pipefail
 VERSION=v2.10.2 SHA256=428a968ef6b2bcb3c2b9b99ec03add8cf2384374c2df3fedb2e8c32e3c8fc374
 f=$PWD/.ci-steps-fixtures/flux
@@ -11,7 +13,7 @@ k() { docker exec -i ci-steps-flux kubectl "$@"; }
 trap 'docker logs --tail 60 ci-steps-flux 2>&1 | sed "s/^/k3s: /" >&2; docker logs --tail 20 ci-steps-flux-git 2>&1 | sed "s/^/git: /" >&2' ERR
 
 docker rm -f ci-steps-flux ci-steps-flux-git >/dev/null 2>&1 || true
-rm -rf "$f" && mkdir -p "$f/w" && cp -R test/fixtures/argocd/app "$f/w/"
+rm -rf "$f" && mkdir -p "$f/w" && cp -R test/fixtures/argocd/app "$f/w/" && cp -R test/fixtures/flux/repo/. "$f/w/"
 git -C "$f/w" init -q -b main && git -C "$f/w" add -A && git -C "$f/w" -c user.name=t -c user.email=t@example.test commit -qm init
 git clone -q --bare "$f/w" "$f/git/manifests.git" && chmod -R a+rwX "$f/git"
 cat >"$f/lighttpd.conf" <<'EOF'
@@ -43,9 +45,9 @@ for _ in $(seq 60); do git ls-remote "$url" >/dev/null 2>&1 && git ls-remote "$h
 git ls-remote "$http_url" >/dev/null
 
 k apply --server-side -f - <"$f/install.yaml" >/dev/null
-# Only the source and kustomize controllers take part; the image and artifact controllers would only pull images.
+# The image and artifact controllers take no part and would only pull images.
 k -n flux-system delete deployment image-reflector-controller image-automation-controller source-watcher --ignore-not-found >/dev/null
-for d in source-controller kustomize-controller; do k -n flux-system rollout status "deploy/$d" --timeout=300s >/dev/null; done
+for d in source-controller kustomize-controller helm-controller; do k -n flux-system rollout status "deploy/$d" --timeout=300s >/dev/null; done
 k create namespace demo >/dev/null
 # The GitRepository polls every 30 s and the Kustomization every 10 minutes: without reconcile, a deploy reaches the
 # Kustomization when the source fetches it, which is what a wait without reconcile relies on.
@@ -59,8 +61,19 @@ apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata: {name: demo, namespace: flux-system}
 spec: {interval: 10m, sourceRef: {kind: GitRepository, name: manifests}, path: ./app, prune: true, timeout: 2m}
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata: {name: apps, namespace: flux-system}
+spec: {interval: 10m, sourceRef: {kind: GitRepository, name: manifests}, path: ./clusters, prune: true, timeout: 2m}
 EOF
-k -n flux-system wait --for=condition=Ready kustomization/demo --timeout=180s >/dev/null
+k -n flux-system wait --for=condition=Ready kustomization/demo kustomization/apps --timeout=180s >/dev/null
+# apps creates demo-helm, which creates the HelmRelease: wait for each to exist before waiting for it to be Ready.
+for o in "flux-system kustomization/demo-helm" "demo-helm helmrelease/web"; do
+  read -r ns obj <<<"$o"
+  for _ in $(seq 60); do k -n "$ns" get "$obj" >/dev/null 2>&1 && break; sleep 2; done
+  k -n "$ns" wait --for=condition=Ready "$obj" --timeout=240s >/dev/null
+done
 
 # What deploy/flux-wait needs (README), reconcile included, for one service account; nothing for another.
 k apply -f - >/dev/null <<'EOF'
@@ -97,4 +110,4 @@ for sa in flux-wait nobody; do
   chmod 600 "$f/kubeconfig-$sa"
 done
 { echo "MANIFESTS_URL=$url"; echo "KUBECONFIG=$f/kubeconfig-flux-wait"; echo "NOBODY_KUBECONFIG=$f/kubeconfig-nobody"; } >>"$GITHUB_ENV"
-echo "Flux $VERSION, Kustomization flux-system/demo from $http_url (pushes to $url)"
+echo "Flux $VERSION, Kustomizations flux-system/demo and flux-system/apps (> demo-helm > HelmRelease demo-helm/web) from $http_url (pushes to $url)"

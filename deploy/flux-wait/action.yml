@@ -2,18 +2,19 @@ name: ci-steps/deploy/flux-wait
 description: >-
   Wait until Flux has applied what deploy/manifests wrote and the workloads have rolled out, reading Flux's own
   objects with kubectl (the job's kubeconfig, e.g. from auth/kubernetes). Done when the Kustomization has applied this
-  commit (or a later one, after the wait began) and is Ready, a HelmRelease it applies (if given) is Ready on it, and
-  the Deployments, StatefulSets and DaemonSets they applied have rolled out, one of them on the digest. Fails early
-  when Flux fails to build or apply this commit, when the HelmRelease stalls or rolls back, or when a workload passes
-  its progress deadline. Get on the Flux objects and the workloads is enough; reconcile also needs patch.
+  commit (or a later one, after the wait began) and is Ready; the Kustomizations and HelmReleases it applies (and
+  theirs, a few levels down) are Ready on this deploy too; and the Deployments, StatefulSets and DaemonSets they
+  applied have rolled out, one of them on the digest. Fails early when Flux fails to build or apply this commit, when
+  a HelmRelease stalls or rolls back on this deploy, or when a workload passes its progress deadline. Get on the Flux
+  objects and the workloads is enough; reconcile also needs patch.
 inputs:
   kustomization:
     description: Flux Kustomization that applies the manifests, as namespace/name (a bare name is in flux-system).
     required: true
   helm-release:
     description: >-
-      Flux HelmRelease the Kustomization applies, as namespace/name (a bare name is in flux-system), for a Helm
-      chart whose values deploy/manifests edits. Empty = none.
+      A Flux HelmRelease to wait for, as namespace/name (a bare name is in flux-system), and to annotate with reconcile.
+      Those the Kustomization applies are followed anyway; name one here that it doesn't list. Empty = none.
     required: false
     default: ''
   digest:
