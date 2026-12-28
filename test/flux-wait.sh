@@ -97,7 +97,7 @@ frame() { local p=$1 f=$2; shift 2; mkdir -p "$t/c/frames/$p"; if [[ $f == wl.js
 new_case() { rm -rf "$t/c" && mkdir -p "$t/c/frames" "$t/c/rt" && : >"$t/c/calls" && : >"$t/c/out"; }
 # run VAR=VALUE...: deploy/flux-wait with those inputs; output in $t/c/log, outputs in $t/c/out.
 run() {
-  env -i PATH="$t/bin:/usr/bin:/bin" HOME="$t" RUNNER_TEMP="$t/c/rt" GITHUB_OUTPUT="$t/c/out" GITHUB_STEP_SUMMARY=/dev/null \
+  env -i PATH="$t/bin:$PATH" HOME="$t" RUNNER_TEMP="$t/c/rt" GITHUB_OUTPUT="$t/c/out" GITHUB_STEP_SUMMARY=/dev/null \
     CI_STEPS_NO_JQ_FETCH=1 FAKE_DIR="$t/c" KUSTOMIZATION=flux-system/app TIMEOUT=60 "$@" "$BASH" "$root/deploy/flux-wait/wait.sh" >"$t/c/log" 2>&1
 }
 out() { sed -n "s/^$1=//p" "$t/c/out"; }
