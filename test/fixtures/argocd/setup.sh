@@ -24,20 +24,28 @@ docker run -d --name ci-steps-argocd --privileged -p 127.0.0.1:18080:30080 \
   --kubelet-arg=eviction-hard=nodefs.available\<200Mi,imagefs.available\<200Mi >/dev/null
 curl -fsSL -o "$f/install.yaml" "https://raw.githubusercontent.com/argoproj/argo-cd/$VERSION/manifests/install.yaml"
 echo "$SHA256  $f/install.yaml" | sha256sum -c - >/dev/null
+# Argo CD's Redis comes from public.ecr.aws, which keeps refusing GitHub's shared runners ("429 Too Many Requests: Data
+# limit exceeded"). Take the same image from Google's mirror of Docker Hub, by digest (the tag Argo CD names, 8.10.1-alpine,
+# on Docker Hub, the mirror and ECR alike). An Argo CD VERSION that names another Redis fails here until REDIS follows it.
+ecr_redis=public.ecr.aws/docker/library/redis:8.10.1-alpine
+REDIS=mirror.gcr.io/library/redis@sha256:ef216d85ec44f4fdf7c0e6df2d1757a4734ed32fbb278cabd3181b5a27353b79
+grep -q "image: $ecr_redis\$" "$f/install.yaml" || { echo "::error::Argo CD $VERSION does not run $ecr_redis: update REDIS in $0"; exit 1; }
+sed "s|image: $ecr_redis\$|image: $REDIS|" "$f/install.yaml" >"$f/install-mirror.yaml"
+if grep -n 'public\.ecr\.aws' "$f/install-mirror.yaml"; then echo "::error::images from public.ecr.aws left in Argo CD $VERSION"; exit 1; fi
 for _ in $(seq 120); do k get --raw /readyz >/dev/null 2>&1 && break; sleep 1; done
 ip=$(docker inspect ci-steps-argocd-git | jq -r '.[0].NetworkSettings.Networks[].IPAddress' | head -1)
 url=git://$ip/manifests.git
 for _ in $(seq 60); do git ls-remote "$url" >/dev/null 2>&1 && break; sleep 1; done
 
 k create namespace argocd >/dev/null
-k -n argocd apply --server-side -f - <"$f/install.yaml" >/dev/null
+k -n argocd apply --server-side -f - <"$f/install-mirror.yaml" >/dev/null
 k -n argocd patch cm argocd-cmd-params-cm --type merge -p '{"data":{"server.insecure":"true"}}' >/dev/null
 k -n argocd patch cm argocd-cm --type merge -p '{"data":{"accounts.ci":"apiKey"}}' >/dev/null
 k -n argocd patch cm argocd-rbac-cm --type merge \
   -p '{"data":{"policy.csv":"p, role:ci-wait, applications, get, */*, allow\ng, ci, role:ci-wait\n"}}' >/dev/null
 k -n argocd patch svc argocd-server -p '{"spec":{"type":"NodePort","ports":[{"name":"http","port":80,"targetPort":8080,"nodePort":30080}]}}' >/dev/null
 k -n argocd rollout restart deploy/argocd-server >/dev/null
-for d in argocd-server argocd-repo-server; do k -n argocd rollout status "deploy/$d" --timeout=300s >/dev/null; done
+for d in argocd-server argocd-repo-server argocd-redis; do k -n argocd rollout status "deploy/$d" --timeout=300s >/dev/null; done
 k -n argocd rollout status statefulset/argocd-application-controller --timeout=300s >/dev/null
 for _ in $(seq 60); do curl -fsS -o /dev/null http://127.0.0.1:18080/api/version && break; sleep 2; done
 
