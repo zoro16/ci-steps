@@ -39,6 +39,28 @@ state_dir() {
   printf '%s' "$d"
 }
 
+# proc_name PID: the command name of process PID, or nothing when there is none: /proc on Linux (BusyBox ps has no
+# -p), ps elsewhere (macOS prints the whole path).
+proc_name() {
+  [[ $1 =~ ^[0-9]+$ ]] || return 0
+  if [[ -r /proc/$1/comm ]]; then cat "/proc/$1/comm" 2>/dev/null || true
+  elif [[ ! -d /proc/self ]]; then ps -p "$1" -o comm= 2>/dev/null || true
+  fi
+}
+
+# ssh_home: the home directory ssh takes ~/.ssh from (the account's, which a container job's $HOME isn't), or nothing
+# when it is $HOME or can't be found. CI_STEPS_PW_HOME overrides it (tests).
+ssh_home() {
+  local user home=${CI_STEPS_PW_HOME:-}
+  if [[ -z $home ]]; then
+    user=$(id -un 2>/dev/null) || return 0
+    [[ $user =~ ^[A-Za-z0-9._][A-Za-z0-9._-]*$ ]] || return 0
+    eval "home=~$user"
+  fi
+  [[ $home == /* && $home != "$HOME" ]] && printf '%s' "$home"
+  return 0
+}
+
 # export_secret NAME VALUE: mask it, add it to the job env and record the name so auth/cleanup can blank it.
 # read_lines NAME: the lines of stdin into the array NAME, as mapfile -t NAME would (bash 3.2 has no mapfile).
 read_lines() {

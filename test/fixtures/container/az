@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Fake az for test/container.sh: containerapp show, update and revision show, the revision of SCENARIO as the polls go
+# on. Env: FAKE, FAKE_LIB, SCENARIO, SIDECAR, MODE, IMG_OLD, IMG_NEW.
+# shellcheck source=test/fixtures/container/fake-lib.sh
+source "$FAKE_LIB"
+[[ $(arg --resource-group "$@") == rg-shop && $(arg --name "$@") == web ]] || { echo "wrong app: $*" >&2; exit 3; }
+app() { # LATEST_REVISION
+  jq -nc --arg l "$1" --arg s "${SIDECAR:-}" --arg mode "${MODE:-Single}" --arg i "$IMG_OLD" '{name: "web", properties: {latestRevisionName: $l,
+    template: {containers: ([{name: "web", image: $i}] + (if $s == "" then [] else [{name: "dapr-helper", image: "busybox"}] end))},
+    configuration: {activeRevisionsMode: $mode, ingress: {fqdn: "web.happy-sky.westeurope.azurecontainerapps.io",
+      traffic: (if $mode == "Single" then [{latestRevision: true, weight: 100}] else [{revisionName: "web--v1", weight: 100}, {latestRevision: true, weight: 0}] end)}}}}'
+}
+rev() { # PROVISIONING RUNNING HEALTH [DETAILS] [IMAGE]
+  jq -nc --arg p "$1" --arg r "$2" --arg h "$3" --arg d "${4:-}" --arg i "${5:-$IMG_NEW}" '{name: "web--v2", properties: ({provisioningState: $p, healthState: $h,
+    template: {containers: [{name: "web", image: $i}]}} + (if $r == "" then {} else {runningState: $r} end) + (if $d == "" then {} else {runningStateDetails: $d, provisioningError: $d} end))}'
+}
+case "$1 $2" in
+  "containerapp show") app web--v1 ;;
+  "containerapp update")
+    [[ $(arg --image "$@") == "$IMG_NEW" && $(arg --container-name "$@") == web ]] || { echo "bad update: $*" >&2; exit 3; }
+    touch "$FAKE/updated"; app web--v2 ;;
+  "containerapp revision")
+    [[ $3 == show && $(arg --revision "$@") == web--v2 ]] || { echo "bad revision call: $*" >&2; exit 3; }
+    k=$(poll)
+    case $SCENARIO:$k in
+      slow:*) rev Provisioned Running Unhealthy "startup probe failing" ;;
+      *:1) rev Provisioning "" None ;;
+      ok:*|pinned:*) rev Provisioned Running Healthy ;;
+      activation:*) rev Provisioned ActivationFailed None "Volume mount failure: secret not found" ;;
+      degraded:*) rev Provisioned Degraded Unhealthy "1/2 replicas ready" ;;
+      provfail:*) rev Failed "" None "ImagePullBackOff: manifest unknown" ;;
+      raced:*) rev Provisioned Running Healthy "" "${IMG_NEW%2222}9999" ;;
+    esac ;;
+  *) echo "fake az: $*" >&2; exit 2 ;;
+esac

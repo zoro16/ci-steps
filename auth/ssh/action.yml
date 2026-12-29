@@ -1,0 +1,39 @@
+name: ci-steps/auth/ssh
+description: >-
+  Load SSH keys (a deploy key or a user key, for private git dependencies or an ssh deploy) into an ssh-agent for
+  this job, with the servers' host keys pinned: GitHub's, from its API, unless known-hosts is given. A key whose comment
+  names a repository (git@github.com:owner/repo.git) is used for that repository only, so several deploy keys work
+  side by side. Pair with auth/cleanup (if always()) to stop the agent and remove the ssh config.
+inputs:
+  private-key:
+    description: >-
+      One or more private keys, PEM or OpenSSH format, without a passphrase (pass a secret). To tie a deploy key to its
+      repository, give it that comment when you create it: ssh-keygen -t ed25519 -C git@github.com:owner/repo.git.
+    required: true
+  known-hosts:
+    description: >-
+      known_hosts lines for the servers (host names in plain text, not hashed). Empty = GitHub's host keys, read from
+      the API of the server this workflow runs on.
+    required: false
+    default: ''
+  github-token:
+    description: Token for reading GitHub's host keys from its API (meta), to stay clear of anonymous rate limits.
+    required: false
+    default: ${{ github.token }}
+outputs:
+  auth-sock:
+    description: The agent's socket (also exported as SSH_AUTH_SOCK).
+    value: ${{ steps.ssh.outputs.auth-sock }}
+  known-hosts:
+    description: The known_hosts file the job's ssh uses for these servers.
+    value: ${{ steps.ssh.outputs.known-hosts }}
+runs:
+  using: composite
+  steps:
+    - id: ssh
+      shell: bash
+      env:
+        PRIVATE_KEY: ${{ inputs.private-key }}
+        KNOWN_HOSTS: ${{ inputs.known-hosts }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+      run: '"$GITHUB_ACTION_PATH/ssh.sh"'

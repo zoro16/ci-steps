@@ -1,0 +1,73 @@
+name: ci-steps/auth/oci
+description: >-
+  Log in to Oracle Cloud (OCI) for the CLI, the SDKs and Terraform. method oidc (no stored key): the job's GitHub OIDC
+  token is exchanged with an IAM identity domain for a UPST (a session token for a service user, valid for an hour)
+  bound to a key made for this job; needs id-token write. method api-key: an API signing key. Pair with auth/cleanup
+  (if always()) to remove the config and the key.
+inputs:
+  method:
+    description: oidc (GitHub OIDC token exchanged for a UPST) | api-key (an API signing key)
+    required: false
+    default: oidc
+  tenancy:
+    description: Tenancy OCID (ocid1.tenancy.oc1..).
+    required: true
+  region:
+    description: Region identifier, e.g. eu-frankfurt-1.
+    required: true
+  domain-url:
+    description: >-
+      oidc: the identity domain URL (https://idcs-<id>.identity.oraclecloud.com), whose identity propagation trust
+      accepts the GitHub issuer and maps the token to a service user.
+    required: false
+    default: ''
+  client-id:
+    description: 'oidc: client id of the identity domain''s confidential application allowed to exchange tokens.'
+    required: false
+    default: ''
+  client-secret:
+    description: 'oidc: its client secret (pass a secret).'
+    required: false
+    default: ''
+  audience:
+    description: 'oidc: audience of the GitHub token, as the trust expects. Empty = GitHub''s default (https://github.com/<owner>).'
+    required: false
+    default: ''
+  user:
+    description: 'api-key: user OCID (ocid1.user.oc1..).'
+    required: false
+    default: ''
+  fingerprint:
+    description: 'api-key: fingerprint of the key (aa:bb:..). Empty = computed from the key.'
+    required: false
+    default: ''
+  private-key:
+    description: 'api-key: the PEM private key, without a passphrase (pass a secret).'
+    required: false
+    default: ''
+  profile:
+    description: Profile name in the config the action writes.
+    required: false
+    default: DEFAULT
+outputs:
+  config-file:
+    description: The OCI config file (also in OCI_CLI_CONFIG_FILE).
+    value: ${{ steps.login.outputs.config-file }}
+runs:
+  using: composite
+  steps:
+    - id: login
+      shell: bash
+      env:
+        METHOD: ${{ inputs.method }}
+        TENANCY: ${{ inputs.tenancy }}
+        REGION: ${{ inputs.region }}
+        DOMAIN_URL: ${{ inputs.domain-url }}
+        CLIENT_ID: ${{ inputs.client-id }}
+        CLIENT_SECRET: ${{ inputs.client-secret }}
+        AUDIENCE: ${{ inputs.audience }}
+        OCI_USER: ${{ inputs.user }}
+        FINGERPRINT: ${{ inputs.fingerprint }}
+        PRIVATE_KEY: ${{ inputs.private-key }}
+        PROFILE: ${{ inputs.profile }}
+      run: '"$GITHUB_ACTION_PATH/oci.sh"'

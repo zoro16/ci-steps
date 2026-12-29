@@ -26,22 +26,22 @@ Composite actions are the core building block. Optional "standard pipeline" reus
 
 ## 2. Repo layout
 
-As built (2026-12-27); `auth/ssh`, `auth/oci` and `deploy/container` from the original layout are not built.
+As built (2026-12-29): everything in the original layout, and more.
 
 ```
 ci-steps/
-├── auth/{vault,oidc-token,oidc-exchange,command,cleanup,aws,azure,gcp,gcp-ssh,registry,ldap,kerberos,kubernetes}/
+├── auth/{vault,oidc-token,oidc-exchange,command,cleanup,aws,azure,gcp,gcp-ssh,ssh,oci,registry,ldap,kerberos,kubernetes}/
 ├── version/{.,tag,build-number}/  # GitVersion; the version of a release tag; the store build number of a tree
 ├── setup/{node,go,rust,ruby,dotnet,terraform,docker,android,ios}/
 ├── lint/{node,go,rust,ruby,dotnet,terraform,docker,android,workflows}/
 ├── unit-test/{node,go,rust,ruby,dotnet,terraform,docker,android,ios}/
-├── integration-test/{node,go,rust,ruby,dotnet,terraform,docker,android}/
+├── integration-test/{node,go,rust,ruby,dotnet,terraform,docker,android,aws-reaper}/
 ├── static-analysis/{codeql,node,go,docker}/
 ├── vuln-scan/{common,node,go,dotnet,docker}/
 ├── build/{docker,android,ios}/
 ├── sign/android/
 ├── release/{github,npm,crate,gem,nuget,goreleaser,docker,docker-promote,google-play,appgallery,app-store}/
-├── deploy/{kubernetes,manifests,argocd-wait,gce,terraform,terraform-targets}/
+├── deploy/{kubernetes,manifests,argocd-wait,flux-wait,gce,terraform,terraform-targets,container}/
 ├── cost/terraform/  metrics/dora/  notify/webhook/
 ├── lib/                        # shared scripts: common.sh, run.sh, test-summary.sh, sarif-report.sh, mobile.sh, store.sh, …
 ├── examples/                   # copyable callers per language, image, monorepo, gce-vm, mobile, forgejo
@@ -92,15 +92,15 @@ Usage looks like `uses: zoro16/ci-steps/lint/go@v1`. Each language gets its own 
 | `auth/aws` | OIDC → `AssumeRoleWithWebIdentity` | `lib/auth.sh` (curl to STS) | AWS env creds, account id and ARN outputs |
 | `auth/azure` | OIDC federated credential (Entra ID) | `lib/auth.sh` (`az login --federated-token`) | az CLI session in a job-private config dir, ARM env vars for Terraform |
 | `auth/gcp` | Workload Identity Federation | `lib/auth.sh` (curl to Google STS and IAM) | external_account ADC file plus `gcloud` project env |
-| `auth/oci` | API key from Vault, or OIDC where available | oci CLI config | `~/.oci/config` |
-| `auth/vault` | Vault **and OpenBao** (API-compatible). Methods: `jwt` (GitHub OIDC, the default), `approle`, `kubernetes`, `ldap`, `userpass`, `token` (`cert` later) | `curl` + `jq` against the HTTP API that both share (no third-party action) | Secrets mapped to masked env vars; token saved for cleanup |
+| `auth/oci` | GitHub OIDC exchanged at an IAM identity domain for a UPST bound to a fresh key, or an API key | ci-steps' own (`curl`, `openssl`) | OCI config outside the workspace, `OCI_CLI_*` and Terraform's `OCI_*`, `~/.oci/config` linked when absent |
+| `auth/vault` | Vault **and OpenBao** (API-compatible). Methods: `jwt` (GitHub OIDC, the default), `approle`, `kubernetes`, `ldap`, `userpass`, `cert` (TLS client certificate, built 2026-12-28), `token` | `curl` + `jq` against the HTTP API that both share (no third-party action) | Secrets mapped to masked env vars; token saved for cleanup |
 | `auth/oidc-token` | Fetch the GitHub OIDC JWT with a custom `audience` | `actions/github-script` / `ACTIONS_ID_TOKEN_REQUEST_URL` | `token` output for any custom STS |
 | `auth/oidc-exchange` | **SSO IdPs.** RFC 8693 token exchange, or `client_credentials` | `curl` + `jq` | Access token from Okta / Entra ID / Keycloak / Auth0 / Dex / Authentik |
 | `auth/kerberos` | **Active Directory.** `kinit -kt` with a keytab (base64 input), plus generated `krb5.conf` | `krb5-user` | Kerberos ticket for SQL Server, SMB, WinRM, AD-joined APIs |
 | `auth/ldap` | **OpenLDAP / AD.** LDAPS bind to verify the service-account creds, then export them | `ldapsearch` | `LDAP_BIND_DN` / `LDAP_BIND_PASSWORD` env (masked) |
 | `auth/registry` | Container registries: GHCR, ECR, ACR, GAR, Docker Hub, Harbor, Quay. Package registries: npm, NuGet, RubyGems, crates.io, Go private modules (`GOPRIVATE` + netrc) | `docker/login-action`, cloud-specific helpers; **trusted publishing via OIDC** where the registry supports it | Logged-in docker config, `.npmrc`, `nuget.config`, `~/.gem/credentials`, cargo token |
 | `auth/kubernetes` | kubeconfig from cloud (EKS/AKS/GKE), Vault, or a raw input | `azure/k8s-set-context`, cloud CLIs | `KUBECONFIG` |
-| `auth/ssh` | Deploy key or user key for private git deps | `webfactory/ssh-agent` | Loaded agent plus `known_hosts` |
+| `auth/ssh` | Deploy keys or a user key for private git deps; a deploy key named after its repository serves that one only | ci-steps' own (`ssh-agent`, GitHub's host keys from its API) | Loaded agent, pinned `known_hosts`, git URL rewrites |
 | `auth/command` | **Escape hatch.** Runs any user command that prints JSON `{"ENV_NAME": "value", …}` | bash + `jq` | Every value masked, then exported. Covers 1Password CLI, Doppler, Infisical, Bitwarden, AWS SSO helpers, custom scripts |
 | `auth/cleanup` | Revoke and wipe everything above | | |
 
@@ -173,7 +173,7 @@ All languages also get `vuln-scan/common` (Trivy fs + gitleaks).
 
 Deploy targets vary too much to cover every case. Ship only these and add others on demand:
 
-- `deploy/container`: update an image tag on a target (ECS / Cloud Run / Container Apps), selected with an input.
+- `deploy/container`: deploy an image, pinned by digest, to ECS / Cloud Run / Container Apps, selected with `platform`, and wait for the new version with all the traffic. Built 2026-12-29.
 - `deploy/kubernetes`: `kubectl apply` / `helm upgrade --install` / kustomize, using `auth/kubernetes`.
 - `deploy/terraform`: `plan` (posted as a PR comment), then `apply` of only the reviewed plan, with a different role. This is for root modules; reusable modules don't deploy. Built 2026-12-27 around the repository's own driver script, see below.
 - `deploy/react-native`: Fastlane beta lanes (TestFlight / Play internal).
@@ -353,7 +353,7 @@ There are no generated per-action READMEs: each `action.yml` description plus th
 - **iOS** needs macOS runners (about 10× the cost). Opt-in: `mobile.yml` builds iOS only when `platforms` includes it, and on `runs-on-macos`.
 - **Code scanning on private repositories** needs GitHub Code Security (part of GHAS, per active committer), which the team's plan doesn't include. `lib/forge.sh` asks the code scanning API once per action, so CodeQL and uploads are skipped where it's missing. The gates stay, and findings go to the job summary, annotations and a `sarif-*` artifact.
 - **Forgejo** resolves `owner/repo@ref` against its own `DEFAULT_ACTIONS_URL`, ignores `permissions:`, has no code scanning or environments, and refuses `actions/upload-artifact` v4+. Only the composite actions are supported there.
-- **Terraform integration tests** need a sandbox cloud account plus `auth/<cloud>` and must destroy after the run. Add a scheduled reaper job for leaks.
+- **Terraform integration tests** need a sandbox cloud account plus `auth/<cloud>` and must destroy after the run. A cancelled run leaks: `integration-test/aws-reaper` (2026-12-29) sweeps an AWS sandbox on a schedule. GCP and Azure sandboxes have no reaper yet.
 - **Static analysis vs. vuln scan.** Static analysis = code issues (SAST). Vuln scan = dependencies, images, IaC config and secrets. Hold that line or the stages blur.
 - **Private repo access.** If `ci-steps` is private/internal, enable *Settings → Actions → Access* for other repos.
 
@@ -446,7 +446,7 @@ Two follow-ups from the security review: a registry image is scanned on every pl
 - **Portability:** `release/crate` and `release/gem` still use GNU-only `sed -i`. (Fixed 2026-12-27.)
 - **Self-test lint:** 13 old SC2336/SC2337 warnings in `self-test.yml`.
 - **Missing must-fail tests:** the rust, ruby, dotnet and terraform lint gates, hadolint and dockle.
-- **Not built:** `auth/ssh`, `auth/oci`, `deploy/container`, the Vault certificate method, and the reaper for Terraform sandboxes. (`deploy/terraform`: built 2026-12-27.)
+- **Not built:** `auth/ssh`, `auth/oci`, `deploy/container`, the Vault certificate method, and the reaper for Terraform sandboxes. (`deploy/terraform`: built 2026-12-27; the rest built 2026-12-28 and 2026-12-29, see the log entry "The not-built items".)
 - **Decided (2026-12-28):** Opengrep won't be used or supported (§13, question 7).
 
 **Decisions applied (2026-12-23):**
@@ -515,3 +515,31 @@ Two follow-ups from the security review: a registry image is scanned on every pl
   - `test/flux-wait.sh`: 34 checks, with the fake kubectl serving objects by name.
   - The self-test job adds a real HelmRelease, two levels down: the Kustomization `apps` applies `demo-helm`, which applies a HelmRelease of a chart in the manifests repository (`reconcileStrategy: Revision`). It covers a wait on `apps` without `helm-release`, a wait on the HelmRelease without a digest (the chart version must carry the commit), and a missing image that must fail.
   - `test/deploy-checks.sh` (22 checks) runs `deploy.yml`'s check step from the workflow against each combination of the Argo CD, Flux and apply inputs, and checks how the waits are wired in `deploy.yml`, `cd.yml` and `release.yml`.
+
+**The not-built items (2026-12-28 and 2026-12-29):** the gaps left from the original layout, each with must-fail tests.
+- **`auth/ssh`:** loads the keys into an `ssh-agent` of its own (a key with a passphrase is refused) and pins host keys (`known-hosts`, or GitHub's from its API; hashed names are refused).
+  - A key whose comment names a repository is a deploy key for that repository only. It gets a host alias and `insteadOf` rules for the scp, `ssh://` and `https://` URL forms, and the host key must be pinned.
+  - Other keys serve the pinned hosts, with `IdentitiesOnly`.
+  - `auth/cleanup` stops the agent and removes the config include.
+  - Tests: `test/ssh.sh` (29 checks, bash 3.2). Self-test job `auth-ssh`: an sshd in a container, clones in four URL forms, a general key that can't read a deploy key's repository, a wrong host key, GitHub's real host keys, and cleanup.
+- **Vault/OpenBao `cert` method:** TLS client certificate login over https, with an optional role name; an encrypted key is refused. The key files are 0600, and `auth/cleanup` revokes the token with the same certificate (a listener that requires one refuses the revoke without it).
+  - Tests: `test/auth.sh` gets a TLS section. The self-test's `auth` job runs a second server with two TLS listeners, one requiring client certificates, for both Vault and OpenBao.
+- **`auth/oci`:** GitHub OIDC exchanged at an OCI IAM identity domain (RFC 8693, `requested_token_type=urn:oci:token-type:oci-upst`) for a session token bound to a fresh RSA key, or an API key whose fingerprint is computed and checked.
+  - It writes a config outside the workspace, sets `OCI_CLI_*` for the CLI and SDKs and `OCI_*` for the Terraform provider, and links `~/.oci/config` when there is none.
+  - No secret or token goes on a command line.
+  - Tests: `test/oci.sh` (37 checks) against a stub identity domain over TLS. Self-test job `auth-oci`: the stub receives the job's real GitHub token. Locally, Oracle's Python SDK loaded both configs and signed with them.
+  - Not verified against a real identity domain.
+- **`deploy/container`:** an image pinned by digest, deployed to ECS (a new task definition revision, other settings and tags kept; CodeDeploy services refused), Cloud Run, or Azure Container Apps. It waits until the new version runs with all the traffic.
+  - It fails early on a circuit breaker rollback, a revision that won't get ready, activation failures, pinned traffic, and another deploy racing in.
+  - Tests: `test/container.sh` (54 checks) against fake CLIs replaying each platform's JSON (`test/fixtures/container`), and the self-test job `deploy-container` through `action.yml`. Mutants caught: ignoring FAILED, failing at the first poll, Ready on the old revision, skipping the traffic check, accepting Unhealthy, keeping the old ARN.
+  - Not run against the real clouds.
+- **`integration-test/aws-reaper`:** aws-nuke v3.69.1, pinned in `lib/tools.txt` with checksums from its release, sweeps a sandbox account.
+  - A dry run unless `dry-run: false`.
+  - It refuses an account other than `account-id`, an account in the blocklist (which can't be empty), a session that is not an assumed role, and resource types aws-nuke doesn't know. aws-nuke adds its own alias checks.
+  - It keeps the role it runs as and its policies, the GitHub OIDC provider, resources tagged `ci-steps-keep=true` (including a kept role's policies), and the `keep` lines.
+  - The config is written as JSON, so no input can change its structure. The wait for slow deletions is bounded.
+  - Tests: `test/reaper.sh` (36 checks; 39 when the real aws-nuke also reads each config) against a fake aws-nuke printing libnuke's lines. Self-test job `aws-reaper`: through `action.yml`, with the real aws-nuke reading the config. Eight mutants of the safety checks caught.
+  - Not run against a real account. GCP and Azure have no reaper.
+- **Found on the way:**
+  - macOS's `/usr/bin/curl` 8.14.1 exits 0 with `-f --retry N` on a refused connection or a 404 (`--retry-all-errors`, or no retry, exits as it should). The new code checks the response, not only curl's exit status.
+  - `deploy/terraform`'s `gh_api` still trusts the exit status. `reviewed.sh` fails closed anyway, but `comment.sh` could report a failed post as posted on a macOS runner.

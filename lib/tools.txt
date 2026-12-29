@@ -23,6 +23,12 @@ sum jq 1.8.2 linux-arm64 8b85c817833814ddca00a144c33705546355afccf0cf39b188f3cdb
 sum jq 1.8.2 darwin-amd64 e94b266e3c26690550006abe63152b782280f4e14374accdf04cbde844f00bc0
 sum jq 1.8.2 darwin-arm64 2d75340ba57a4b4b4c8708a21c2dc8e958a48aaa8bba13b27f77f6e4c0eca07e
 
+tool aws-nuke v3.69.1 https://github.com/ekristen/aws-nuke/releases/download/{version}/aws-nuke-{version}-{os}-{arch}.tar.gz aws-nuke https://github.com/ekristen/aws-nuke/releases/download/{version}/checksums.txt
+sum aws-nuke v3.69.1 linux-amd64 e906e646482269400d11545fdfef4be37708923f0bbaee31dc36224f01d40136
+sum aws-nuke v3.69.1 linux-arm64 e317812b5ae1119d1fb97e4b50d2cabd1a58e96c760a96f9f745b87b5c8102b7
+sum aws-nuke v3.69.1 darwin-amd64 29e2f7d244d8250e2d9afdaef69d357f43fe6d8d9773bd537530e21f0c952d1a
+sum aws-nuke v3.69.1 darwin-arm64 895f550c3ff70ab3c53c0479c1841c7e3595219bedfd724aec019d6cce66ff1b
+
 tool kubectl v1.38.0 https://dl.k8s.io/release/{version}/bin/{os}/{arch}/kubectl - {url}.sha256
 sum kubectl v1.38.0 linux-amd64 1926169e7cc6b4db41157ea544fb523ef2bf610602d2685839e5628fea9c6cdd
 sum kubectl v1.38.0 linux-arm64 221b7e17e75568a6b65f8c73e8c2db5392784c0083328b83e9c80e603817eee0

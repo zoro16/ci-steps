@@ -57,6 +57,16 @@ jobs:
         run: test/flux-wait.sh
       - name: deploy.yml refuses inputs that can't work together, and wires its waits
         run: test/deploy-checks.sh
+      - name: auth/ssh and its cleanup without a server
+        run: test/ssh.sh
+      - name: auth/oci against a stub identity domain
+        run: test/oci.sh
+      - name: deploy/container against fake aws, gcloud and az
+        run: test/container.sh
+      - name: integration-test/aws-reaper against a fake aws-nuke, its configs read by the real one
+        run: |
+          source lib/common.sh && tool_fetch aws-nuke
+          AWS_NUKE_REAL=$TOOL_BIN test/reaper.sh
       - name: pinned SHAs match their tags
         run: test/pins.sh
       - name: no breaking change since the last release
@@ -300,6 +310,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: a second server over TLS, for the cert method
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          d=$RUNNER_TEMP/vault-tls && test/fixtures/vault/tls.sh "$d" 8211 /tls
+          docker run -d --name ci-steps-vault-tls --network host -v "$d:/tls:ro" \
+            -e BAO_DEV_ROOT_TOKEN_ID=root -e BAO_DEV_LISTEN_ADDRESS=127.0.0.1:8210 \
+            -e VAULT_DEV_ROOT_TOKEN_ID=root -e VAULT_DEV_LISTEN_ADDRESS=127.0.0.1:8210 \
+            "$IMAGE" server -dev -config=/tls/tls.hcl >/dev/null
+          {
+            echo "VAULT_TLS_ADDR=https://127.0.0.1:8211" && echo "VAULT_TLS_DIR=$d"
+            printf 'TLS_CA<<EOF_PEM\n%s\nEOF_PEM\n' "$(cat "$d/ca.pem")"
+            printf 'TLS_CLIENT<<EOF_PEM\n%s\nEOF_PEM\n' "$(cat "$d/client.pem")"
+            printf 'TLS_KEY<<EOF_PEM\n%s\nEOF_PEM\n' "$(cat "$d/client.key")"
+          } >>"$GITHUB_ENV"
       - name: script tests
         env:
           ROOT_TOKEN: root
@@ -312,6 +337,15 @@ jobs:
           method: token
           token: root
           secrets: secret/data/ci/app api_key | WIRED_VAULT
+      - uses: ./auth/vault
+        with:
+          url: ${{ env.VAULT_TLS_ADDR }}
+          method: cert
+          role: ci
+          ca-cert: ${{ env.TLS_CA }}
+          client-cert: ${{ env.TLS_CLIENT }}
+          client-key: ${{ env.TLS_KEY }}
+          secrets: secret/data/ci/app api_key | WIRED_CERT
       - uses: ./auth/command
         with:
           run: "jq -n '{WIRED_CMD: \"cmd-ok\"}'"
@@ -324,7 +358,7 @@ jobs:
         env:
           TOKEN: ${{ steps.oidc.outputs.token }}
         run: |
-          [[ $WIRED_VAULT == s3cr3t-api-key && $WIRED_CMD == cmd-ok ]] || { echo "env not exported"; exit 1; }
+          [[ $WIRED_VAULT == s3cr3t-api-key && $WIRED_CMD == cmd-ok && $WIRED_CERT == tls-api-key ]] || { echo "env not exported"; exit 1; }
           if [[ $ON_GITHUB == true ]]; then
             p=$(cut -d. -f2 <<<"$TOKEN" | tr '_-' '/+'); while (( ${#p} % 4 )); do p+='='; done
             base64 -d <<<"$p" | jq -e '.aud == "ci-steps-test"' >/dev/null || { echo "bad OIDC audience"; exit 1; }
@@ -332,7 +366,11 @@ jobs:
       - uses: ./auth/cleanup
         if: always()
       - name: check cleanup
-        run: '[[ -z $WIRED_VAULT && -z $WIRED_CMD ]] || { echo "vars not blanked"; exit 1; }'
+        run: '[[ -z $WIRED_VAULT && -z $WIRED_CMD && -z $WIRED_CERT ]] || { echo "vars not blanked"; exit 1; }'
+      - if: failure()
+        run: docker logs ci-steps-vault-tls 2>&1 | tail -40
+      - if: always()
+        run: docker rm -f ci-steps-vault-tls >/dev/null 2>&1 || true
 
   node:
     runs-on: ubuntu-latest
@@ -1057,9 +1095,10 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/w" -w /w -e YQ_BIN=yq \
             bash:3.2@sha256:cf0cad9724a4ef6abc3a94e83bb3b7622770ed3063f4a4827339c0ab62d2b643 sh -c '
-              apk add --no-cache jq curl git python3 openssl yq-go libstdc++ >/dev/null && git config --global --add safe.directory /w || exit 1
+              apk add --no-cache jq curl git python3 openssl yq-go libstdc++ openssh-client-default openssh-keygen >/dev/null \
+                && git config --global --add safe.directory /w || exit 1
               rc=0
-              for t in portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins flux-wait deploy-checks; do
+              for t in portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins flux-wait deploy-checks ssh oci container reaper; do
                 echo "::group::test/$t.sh"
                 bash "test/$t.sh" || { rc=1; echo "::error::test/$t.sh failed on bash 3.2 with BusyBox"; }
                 echo "::endgroup::"
@@ -1097,7 +1136,7 @@ jobs:
           # The scripts start with "#!/usr/bin/env bash": put /bin/bash ahead of Homebrew's bash 5.
           mkdir -p "$RUNNER_TEMP/bash-3.2" && ln -sf /bin/bash "$RUNNER_TEMP/bash-3.2/bash" && export PATH="$RUNNER_TEMP/bash-3.2:$PATH"
           rc=0
-          for t in portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins flux-wait deploy-checks; do
+          for t in portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins flux-wait deploy-checks ssh oci container reaper; do
             echo "::group::test/$t.sh"
             /bin/bash "test/$t.sh" || { rc=1; echo "::error::test/$t.sh failed on macOS bash 3.2"; }
             echo "::endgroup::"
@@ -2110,6 +2149,266 @@ jobs:
           pkill -f 'mock-metadata.py 18093' || true
           (cd "$F/app" && docker compose down -v) >/dev/null 2>&1 || true
           docker rm -f ci-steps-test-vm >/dev/null 2>&1 || true
+
+  # auth/ssh against github.com's real host keys (read from its API) and a git server over ssh (Alpine sshd, a forced
+  # command per key that serves one repository, as a forge's deploy key does).
+  auth-ssh:
+    runs-on: ubuntu-latest
+    env:
+      PORT: '2223'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: keys and the git server
+        run: |
+          f=$RUNNER_TEMP/ssh-fixture && mkdir -p "$f/keys"
+          ssh-keygen -q -t ed25519 -N '' -C "ssh://git@127.0.0.1:$PORT/acme/lib.git" -f "$f/deploy"
+          ssh-keygen -q -t ed25519 -N '' -C 'ci general key' -f "$f/general"
+          ssh-keygen -q -t ed25519 -N '' -C stranger -f "$f/stranger"
+          { echo "restrict,command=\"/usr/local/bin/only acme/lib\" $(cat "$f/deploy.pub")"
+            echo "restrict,command=\"/usr/local/bin/only acme/app\" $(cat "$f/general.pub")"; } >"$f/keys/authorized_keys"
+          docker run -d --name ci-steps-git-ssh --network host -e PORT -v "$PWD/test/fixtures/ssh:/fixture:ro" -v "$f/keys:/keys:ro" \
+            alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e sh /fixture/serve.sh >/dev/null
+          for i in $(seq 90); do
+            [[ $(docker inspect -f '{{.State.Running}}' ci-steps-git-ssh) == true ]] || { docker logs ci-steps-git-ssh; exit 1; }
+            docker exec ci-steps-git-ssh test -f /tmp/ready && (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null && break
+            [[ $i != 90 ]] || { docker logs ci-steps-git-ssh; exit 1; }
+            sleep 1
+          done
+          {
+            echo "KNOWN=[127.0.0.1]:$PORT $(docker exec ci-steps-git-ssh cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)"
+            echo "WRONG=[127.0.0.1]:$PORT $(cut -d' ' -f1,2 "$f/stranger.pub")"
+            # The deploy key first: offered for acme/app, it would log in and then be refused the repository.
+            printf 'KEYS<<EOF_KEYS\n%s\n%s\nEOF_KEYS\n' "$(cat "$f/deploy")" "$(cat "$f/general")"
+            printf 'STRANGER<<EOF_KEYS\n%s\nEOF_KEYS\n' "$(cat "$f/stranger")"
+          } >>"$GITHUB_ENV"
+      - id: github
+        uses: ./auth/ssh
+        with:
+          private-key: ${{ env.STRANGER }}
+      - name: github.com's host keys come from its API
+        env:
+          KNOWN_HOSTS_FILE: ${{ steps.github.outputs.known-hosts }}
+        run: |
+          grep -q '^github.com ssh-ed25519 ' "$KNOWN_HOSTS_FILE" || { echo "::error::no ed25519 host key for github.com"; exit 1; }
+          # The host key checks out, then GitHub refuses the stranger's key: anything else is a failure.
+          out=$(ssh -T -o BatchMode=yes git@github.com 2>&1) || true
+          [[ $out == *'Permission denied (publickey)'* ]] || { echo "::error::ssh to github.com: $out"; exit 1; }
+      - uses: ./auth/cleanup
+      - uses: ./auth/ssh
+        with:
+          private-key: ${{ env.KEYS }}
+          known-hosts: ${{ env.WRONG }}
+      - name: a server whose host key isn't the pinned one is refused
+        run: |
+          for u in "ssh://git@127.0.0.1:$PORT/acme/lib.git" "ssh://git@127.0.0.1:$PORT/acme/app.git"; do
+            if out=$(git ls-remote "$u" 2>&1); then echo "::error::$u answered, with the wrong host key pinned"; exit 1; fi
+            [[ $out == *'Host key verification failed'* ]] || { echo "::error::$u: $out"; exit 1; }
+          done
+      - uses: ./auth/cleanup
+      - uses: ./auth/ssh
+        with:
+          private-key: ${{ env.KEYS }}
+          known-hosts: ${{ env.KNOWN }}
+      - name: each key reads its own repository, in each URL form
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          w=$(mktemp -d)
+          for u in "ssh://git@127.0.0.1:$PORT/acme/lib.git" git@127.0.0.1:acme/lib.git https://127.0.0.1/acme/lib.git \
+            "ssh://git@127.0.0.1:$PORT/acme/app.git"; do
+            d=$w/$((++n))
+            git clone -q "$u" "$d" || fail "clone $u"
+            if [[ $u == *app* ]]; then want=app; else want=lib; fi
+            [[ $(cat "$d/README") == "$want" ]] || fail "$u: README is $(cat "$d/README")"
+          done
+          # The server is strict: the general key alone may not read acme/lib (without the deploy key's alias).
+          ! GIT_CONFIG_COUNT=0 git ls-remote "ssh://git@127.0.0.1:$PORT/acme/lib.git" >/dev/null 2>&1 || fail "the general key read acme/lib"
+          [[ -S $SSH_AUTH_SOCK ]] || fail "no agent socket at '$SSH_AUTH_SOCK'"
+          { echo "SOCK=$SSH_AUTH_SOCK"; echo "AGENT=$(awk '{ print $1 }' "$RUNNER_TEMP/ci-steps/ssh-agents" | tail -1)"; } >>"$GITHUB_ENV"
+      - uses: ./auth/cleanup
+      - name: cleanup stopped the agent and removed the config and the rewrites
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          [[ -z ${SSH_AUTH_SOCK:-} && -z ${GIT_CONFIG_COUNT:-} ]] || fail "left: SSH_AUTH_SOCK='$SSH_AUTH_SOCK' GIT_CONFIG_COUNT='$GIT_CONFIG_COUNT'"
+          [[ ! -e $SOCK ]] || fail "agent socket left"
+          if [[ ! $AGENT =~ ^[0-9]+$ ]] || kill -0 "$AGENT" 2>/dev/null; then fail "ssh-agent '$AGENT' still runs"; fi
+          ! grep -q ci-steps ~/.ssh/config 2>/dev/null || fail "ssh include left in ~/.ssh/config"
+          ! git ls-remote "ssh://git@127.0.0.1:$PORT/acme/app.git" >/dev/null 2>&1 || fail "acme/app still readable"
+      - if: failure()
+        run: docker logs ci-steps-git-ssh 2>&1 | tail -60
+      - if: always()
+        run: docker rm -f ci-steps-git-ssh >/dev/null 2>&1 || true
+
+  # auth/oci through its action.yml: an API key, and the job's real GitHub OIDC token exchanged at a stub identity
+  # domain (test/fixtures/oci/idcs.py, HTTPS with a throwaway CA).
+  auth-oci:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # method oidc
+    env:
+      TENANCY: ocid1.tenancy.oc1..aaaaaaaaexampletenancy
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: an API key and the stub identity domain
+        run: |
+          d=$RUNNER_TEMP/oci-fixture && test/fixtures/vault/tls.sh "$d" 0 >/dev/null
+          openssl genrsa -out "$d/api.pem" 2048 2>/dev/null
+          nohup python3 -I test/fixtures/oci/idcs.py 18443 "$d/server.pem" "$d/server.key" "$d/requests" >/dev/null 2>&1 &
+          for _ in $(seq 50); do curl -fsS -o /dev/null --cacert "$d/ca.pem" 'https://127.0.0.1:18443/oidc?x=1' && break; sleep 0.2; done
+          printf 'API_KEY<<EOF_PEM\n%s\nEOF_PEM\n' "$(cat "$d/api.pem")" >>"$GITHUB_ENV"
+          { echo "D=$d"; echo "CURL_CA_BUNDLE=$d/ca.pem"; } >>"$GITHUB_ENV"
+      - uses: ./auth/oci
+        with:
+          method: api-key
+          tenancy: ${{ env.TENANCY }}
+          region: eu-frankfurt-1
+          user: ocid1.user.oc1..aaaaaaaaexampleuser
+          private-key: ${{ env.API_KEY }}
+      - name: api-key config, for the CLI and Terraform
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          [[ $OCI_CLI_AUTH == api_key && $OCI_AUTH == ApiKey && $OCI_REGION == eu-frankfurt-1 ]] || fail "exports: $OCI_CLI_AUTH $OCI_AUTH $OCI_REGION"
+          [[ $(readlink ~/.oci/config) == "$OCI_CLI_CONFIG_FILE" ]] || fail "$HOME/.oci/config is not linked to $OCI_CLI_CONFIG_FILE"
+          grep -qx 'user=ocid1.user.oc1..aaaaaaaaexampleuser' "$OCI_CLI_CONFIG_FILE" || fail "config: $(cat "$OCI_CLI_CONFIG_FILE")"
+      - uses: ./auth/cleanup
+      - id: oidc
+        if: env.ON_GITHUB == 'true'
+        uses: ./auth/oci
+        with:
+          tenancy: ${{ env.TENANCY }}
+          region: me-jeddah-1
+          domain-url: https://127.0.0.1:18443
+          client-id: ci-client
+          client-secret: ci-secret
+          audience: ci-steps-oci
+      - name: the GitHub token went to the identity domain; the UPST to the config
+        if: env.ON_GITHUB == 'true'
+        env:
+          CONFIG: ${{ steps.oidc.outputs.config-file }}
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          [[ $OCI_CLI_AUTH == security_token && $OCI_AUTH == SecurityToken && $CONFIG == "$OCI_CLI_CONFIG_FILE" ]] || fail "exports"
+          [[ $(jq -r 'select(.path == "/oidc") | .audience' "$D/requests") == ci-steps-oci ]] || fail "OIDC audience: $(cat "$D/requests")"
+          # The stub took the job's real GitHub token: its issuer, and this repository in its subject.
+          jq -er --arg r "$GITHUB_REPOSITORY" 'select(.path == "/oauth2/v1/token") | .form.subject_token | split(".")[1]
+            | gsub("-"; "+") | gsub("_"; "/") | . + ("=" * ((4 - length % 4) % 4)) | @base64d | fromjson
+            | select(.iss == "https://token.actions.githubusercontent.com" and (.sub | startswith("repo:" + $r + ":")))' "$D/requests" >/dev/null \
+            || fail "the exchange did not carry this job's GitHub token"
+          tok=$(sed -n 's/^security_token_file=//p' "$CONFIG") && [[ -s $tok ]] || fail "no token file"
+      - uses: ./auth/cleanup
+        if: always()
+      - name: cleanup removed the link and blanked the variables
+        run: |
+          [[ -z ${OCI_CLI_CONFIG_FILE:-} && -z ${OCI_AUTH:-} && ! -e ~/.oci/config ]] || { echo "::error::OCI login left behind"; exit 1; }
+          pkill -f 'idcs.py 18443' || true
+
+  # deploy/container through its action.yml, with the fake aws, gcloud and az of test/container.sh on PATH.
+  deploy-container:
+    runs-on: ubuntu-latest
+    env:
+      FAKE_LIB: ${{ github.workspace }}/test/fixtures/container/fake-lib.sh
+      IMG_OLD: 123456789012.dkr.ecr.eu-central-1.amazonaws.com/shop/web@sha256:1111111111111111111111111111111111111111111111111111111111111111
+      IMG_NEW: 123456789012.dkr.ecr.eu-central-1.amazonaws.com/shop/web@sha256:2222222222222222222222222222222222222222222222222222222222222222
+      SCENARIO: ok
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: the fake CLIs first on PATH
+        run: |
+          for p in ecs run aca; do mkdir -p "$RUNNER_TEMP/fake-$p"; done
+          echo "$PWD/test/fixtures/container" >>"$GITHUB_PATH"
+      - id: ecs
+        uses: ./deploy/container
+        env:
+          FAKE: ${{ runner.temp }}/fake-ecs
+          AWS_REGION: eu-central-1
+        with:
+          platform: ecs
+          image: ${{ env.IMG_NEW }}
+          service: web
+          cluster: shop
+      - id: run
+        uses: ./deploy/container
+        env:
+          FAKE: ${{ runner.temp }}/fake-run
+        with:
+          platform: cloud-run
+          image: ${{ env.IMG_NEW }}
+          service: web
+          region: europe-west1
+          project: shop-prod-123
+      - id: aca
+        uses: ./deploy/container
+        env:
+          FAKE: ${{ runner.temp }}/fake-aca
+        with:
+          platform: container-apps
+          image: ${{ env.IMG_NEW }}
+          service: web
+          resource-group: rg-shop
+          container: web
+          timeout: '60'
+      - name: outputs and calls
+        env:
+          ECS: ${{ steps.ecs.outputs.revision }}
+          RUN: ${{ steps.run.outputs.revision }} ${{ steps.run.outputs.url }}
+          ACA: ${{ steps.aca.outputs.revision }} ${{ steps.aca.outputs.url }}
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          [[ $ECS == arn:aws:ecs:eu-central-1:123456789012:task-definition/web:8 ]] || fail "ecs revision: $ECS"
+          [[ $RUN == 'web-00004-xyz https://web-abc-ew.a.run.app' ]] || fail "cloud-run: $RUN"
+          [[ $ACA == 'web--v2 https://web.happy-sky.westeurope.azurecontainerapps.io' ]] || fail "container-apps: $ACA"
+          grep -q 'update-service --cluster shop --service web' "$RUNNER_TEMP/fake-ecs/calls" || fail "ecs calls"
+          grep -q -- '--project shop-prod-123 --image' "$RUNNER_TEMP/fake-run/calls" || fail "cloud-run calls"
+          grep -q -- '--container-name web --image' "$RUNNER_TEMP/fake-aca/calls" || fail "container-apps calls"
+
+  # integration-test/aws-reaper through its action.yml: the fake aws and aws-nuke of test/reaper.sh, then the real aws-nuke
+  # (from lib/tools.txt, checksum checked) reads the config the action wrote.
+  aws-reaper:
+    runs-on: ubuntu-latest
+    env:
+      AWS_NUKE_BIN: ${{ github.workspace }}/test/fixtures/reaper/aws-nuke
+      SCENARIO: dry
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: the fakes first on PATH
+        run: |
+          mkdir -p "$RUNNER_TEMP/fake-reaper"
+          echo "FAKE=$RUNNER_TEMP/fake-reaper" >>"$GITHUB_ENV"
+          echo "$PWD/test/fixtures/reaper" >>"$GITHUB_PATH"
+      - id: reap
+        uses: ./integration-test/aws-reaper
+        with:
+          account-id: '123456789012'
+          blocklist: |
+            210987654321
+            109876543210
+          regions: eu-central-1 global
+          keep: |
+            S3Bucket s3://acme-sandbox-tfstate
+            IAMRole bootstrap-*
+          exclude: ACMCertificate
+      - name: outputs, arguments and config
+        env:
+          FOUND: ${{ steps.reap.outputs.found }}
+          FAILED: ${{ steps.reap.outputs.failed }}
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          [[ $FOUND == 2 && $FAILED == 0 ]] || fail "outputs: found=$FOUND failed=$FAILED"
+          ! grep -qx -- --no-dry-run "$FAKE/args" || fail "a dry run by default, but --no-dry-run was passed"
+          jq -e '.blocklist == ["210987654321", "109876543210"] and (.accounts | keys) == ["123456789012"]
+            and .accounts."123456789012"."resource-types".excludes == ["ACMCertificate"]
+            and (.presets."ci-steps".filters.S3Bucket | length) == 1' "$FAKE/config.yaml" >/dev/null || fail "config: $(cat "$FAKE/config.yaml")"
+          source lib/common.sh && tool_fetch aws-nuke
+          "$TOOL_BIN" explain-config --config "$FAKE/config.yaml" --account-id 123456789012 --with-filtered | tee "$RUNNER_TEMP/explain"
+          grep -q 'Filter Presets: *1$' "$RUNNER_TEMP/explain" || fail "the real aws-nuke did not take the preset"
 
   # cost/terraform without Infracost itself (it needs an API key): no key skips, and it refuses to run off a pull request.
   terraform-cost:

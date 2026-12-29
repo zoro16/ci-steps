@@ -1,0 +1,63 @@
+name: ci-steps/deploy/container
+description: >-
+  Deploy an image, pinned by digest, to a managed container service and wait until the new version runs: ECS (a new
+  task definition revision of the service's, then update-service), Cloud Run (a new revision) or Azure Container Apps
+  (a new revision). Fails early with the platform's reason when the rollout fails or is rolled back. Run auth/aws,
+  auth/gcp or auth/azure first; the aws, gcloud or az CLI must be installed (GitHub's runners have all three).
+inputs:
+  platform:
+    description: ecs | cloud-run | container-apps
+    required: true
+  image:
+    description: The image, pinned by digest (registry/repo@sha256:..., a tag before the digest is allowed).
+    required: true
+  service:
+    description: The ECS service, the Cloud Run service or the Container App.
+    required: true
+  container:
+    description: The container to update. Empty = the only one; required when there are several (sidecars).
+    required: false
+    default: ''
+  cluster:
+    description: 'ecs: the cluster.'
+    required: false
+    default: ''
+  region:
+    description: 'ecs: the AWS region (empty = AWS_REGION, as auth/aws sets it). cloud-run: the region (required).'
+    required: false
+    default: ''
+  project:
+    description: 'cloud-run: the project (empty = gcloud''s configured one, as auth/gcp sets it).'
+    required: false
+    default: ''
+  resource-group:
+    description: 'container-apps: the resource group.'
+    required: false
+    default: ''
+  timeout:
+    description: Seconds to wait for the new version to run.
+    required: false
+    default: '600'
+outputs:
+  revision:
+    description: 'What now runs: the task definition ARN (ecs) or the revision name (cloud-run, container-apps).'
+    value: ${{ steps.deploy.outputs.revision }}
+  url:
+    description: The service URL (cloud-run, and container-apps with ingress); empty for ecs.
+    value: ${{ steps.deploy.outputs.url }}
+runs:
+  using: composite
+  steps:
+    - id: deploy
+      shell: bash
+      env:
+        PLATFORM: ${{ inputs.platform }}
+        IMAGE: ${{ inputs.image }}
+        SERVICE: ${{ inputs.service }}
+        CONTAINER: ${{ inputs.container }}
+        CLUSTER: ${{ inputs.cluster }}
+        REGION_INPUT: ${{ inputs.region }}
+        PROJECT: ${{ inputs.project }}
+        RESOURCE_GROUP: ${{ inputs.resource-group }}
+        TIMEOUT: ${{ inputs.timeout }}
+      run: '"$GITHUB_ACTION_PATH/deploy.sh"'
