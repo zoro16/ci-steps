@@ -55,6 +55,8 @@ jobs:
         run: test/logins.sh
       - name: deploy/flux-wait against a fake kubectl
         run: test/flux-wait.sh
+      - name: deploy.yml refuses inputs that can't work together, and wires its waits
+        run: test/deploy-checks.sh
       - name: pinned SHAs match their tags
         run: test/pins.sh
       - name: no breaking change since the last release
@@ -1057,7 +1059,7 @@ jobs:
             bash:3.2@sha256:cf0cad9724a4ef6abc3a94e83bb3b7622770ed3063f4a4827339c0ab62d2b643 sh -c '
               apk add --no-cache jq curl git python3 openssl yq-go libstdc++ >/dev/null && git config --global --add safe.directory /w || exit 1
               rc=0
-              for t in portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins flux-wait; do
+              for t in portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins flux-wait deploy-checks; do
                 echo "::group::test/$t.sh"
                 bash "test/$t.sh" || { rc=1; echo "::error::test/$t.sh failed on bash 3.2 with BusyBox"; }
                 echo "::endgroup::"
@@ -1095,7 +1097,7 @@ jobs:
           # The scripts start with "#!/usr/bin/env bash": put /bin/bash ahead of Homebrew's bash 5.
           mkdir -p "$RUNNER_TEMP/bash-3.2" && ln -sf /bin/bash "$RUNNER_TEMP/bash-3.2/bash" && export PATH="$RUNNER_TEMP/bash-3.2:$PATH"
           rc=0
-          for t in portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins flux-wait; do
+          for t in portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins flux-wait deploy-checks; do
             echo "::group::test/$t.sh"
             /bin/bash "test/$t.sh" || { rc=1; echo "::error::test/$t.sh failed on macOS bash 3.2"; }
             echo "::endgroup::"
@@ -1625,6 +1627,7 @@ jobs:
   # deploy/flux-wait against a real Flux (k3s, a git server): ok once the Kustomization has applied this commit and the
   # Deployment rolled out on the digest; a missing image fails on the progress deadline, a commit Flux can't build fails
   # as soon as Flux says so, an identity with no access fails at once, and a later commit applied first also counts.
+  # Helm: a Kustomization that applies a Kustomization that applies a HelmRelease, followed without helm-release.
   flux-wait:
     runs-on: ubuntu-latest
     env:
@@ -1711,6 +1714,54 @@ jobs:
           kustomization: demo
           digest: ${{ env.GOOD }}
           timeout: '120'
+      # Helm, two levels down: apps applies the Kustomization demo-helm, which applies the HelmRelease of a chart in the
+      # manifests repository, rebuilt from each commit. Waiting on apps, without helm-release, must follow both.
+      - id: helm
+        uses: ./deploy/manifests
+        with:
+          repository: o/manifests
+          url: ${{ env.MANIFESTS_URL }}
+          overlay: chart/values.yaml
+          name: image
+          new-name: docker.io/library/busybox
+          tag: 1.37-musl
+          digest: ${{ env.GOOD }}
+      - id: wait-helm
+        uses: ./deploy/flux-wait
+        with:
+          kustomization: apps
+          digest: ${{ env.GOOD }}
+          revision: ${{ steps.helm.outputs.commit }}
+          reconcile: 'true'
+          timeout: '240'
+      # The same deploy through the HelmRelease, without a digest: its chart version must carry the commit.
+      - id: wait-helm-release
+        uses: ./deploy/flux-wait
+        with:
+          kustomization: demo-helm
+          helm-release: demo-helm/web
+          revision: ${{ steps.helm.outputs.commit }}
+          timeout: '120'
+      - id: helm-bad
+        uses: ./deploy/manifests
+        with:
+          repository: o/manifests
+          url: ${{ env.MANIFESTS_URL }}
+          overlay: chart/values.yaml
+          name: image
+          tag: 1.37-musl
+          digest: ${{ env.BAD }}
+      - run: echo "HELM_BAD_T0=$(date +%s)" >>"$GITHUB_ENV"
+      - id: wait-helm-bad
+        continue-on-error: true
+        uses: ./deploy/flux-wait
+        with:
+          kustomization: apps
+          digest: ${{ env.BAD }}
+          revision: ${{ steps.helm-bad.outputs.commit }}
+          reconcile: 'true'
+          timeout: '240'
+      - run: echo "HELM_BAD_T1=$(date +%s)" >>"$GITHUB_ENV"
       # A commit Flux can't build (a missing resource): the wait must fail as soon as Flux reports it.
       - id: broken
         run: |
@@ -1738,6 +1789,10 @@ jobs:
           FIRST_REV: ${{ steps.wait-first.outputs.revision }}
           FIRST_COMMIT: ${{ steps.first.outputs.commit }}
           SECOND_COMMIT: ${{ steps.second.outputs.commit }}
+          HELM_COMMIT: ${{ steps.helm.outputs.commit }}
+          HELM_REV: ${{ steps.wait-helm.outputs.revision }}
+          HELM_RELEASE_REV: ${{ steps.wait-helm-release.outputs.revision }}
+          HELM_BAD_OUTCOME: ${{ steps.wait-helm-bad.outcome }}
         run: |
           [[ $GOOD_REV == "$GOOD_COMMIT" ]] || { echo "::error::revision output $GOOD_REV, expected $GOOD_COMMIT"; exit 1; }
           [[ $FIRST_REV == "$FIRST_COMMIT" || $FIRST_REV == "$SECOND_COMMIT" ]] || { echo "::error::wait-first ended on $FIRST_REV"; exit 1; }
@@ -1746,11 +1801,14 @@ jobs:
           [[ $FORBIDDEN_OUTCOME == failure ]] || { echo "::error::an identity without access must fail the wait"; exit 1; }
           [[ $BROKEN_OUTCOME == failure ]] || { echo "::error::a commit Flux can't build must fail the wait"; exit 1; }
           (( BROKEN_T1 - BROKEN_T0 < 150 )) || { echo "::error::the broken commit took $((BROKEN_T1 - BROKEN_T0)) s to fail: it must fail when Flux reports it"; exit 1; }
+          [[ $HELM_REV == "$HELM_COMMIT" && $HELM_RELEASE_REV == "$HELM_COMMIT" ]] || { echo "::error::Helm waits ended on $HELM_REV and $HELM_RELEASE_REV, expected $HELM_COMMIT"; exit 1; }
+          [[ $HELM_BAD_OUTCOME == failure ]] || { echo "::error::a missing image in the HelmRelease must fail the wait"; exit 1; }
+          (( HELM_BAD_T1 - HELM_BAD_T0 < 150 )) || { echo "::error::the missing image in the HelmRelease took $((HELM_BAD_T1 - HELM_BAD_T0)) s to fail"; exit 1; }
       - name: Flux and k3s logs, on failure
         if: failure()
         run: |
-          docker exec ci-steps-flux kubectl get gitrepositories,kustomizations -A 2>&1 || true
-          for d in source-controller kustomize-controller; do docker exec ci-steps-flux kubectl -n flux-system logs "deploy/$d" --tail 40 2>&1 || true; done
+          docker exec ci-steps-flux kubectl get gitrepositories,helmcharts,kustomizations,helmreleases -A 2>&1 || true
+          for d in source-controller kustomize-controller helm-controller; do docker exec ci-steps-flux kubectl -n flux-system logs "deploy/$d" --tail 40 2>&1 || true; done
           docker logs --tail 40 ci-steps-flux 2>&1 || true
           docker logs --tail 20 ci-steps-flux-git 2>&1 || true
       - if: always()

@@ -1,0 +1,13 @@
+# Applied by the Kustomization "apps" (path ./clusters): a Kustomization that applies another one, as Flux's usual
+# layout does.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: demo-helm
+  namespace: flux-system
+spec:
+  interval: 10m
+  sourceRef: {kind: GitRepository, name: manifests}
+  path: ./helm
+  prune: true
+  timeout: 2m

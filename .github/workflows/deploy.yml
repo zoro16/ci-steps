@@ -111,7 +111,7 @@ on:
         type: string
         default: ''
       flux-helm-release:
-        description: Flux HelmRelease (namespace/name) the Kustomization applies, when the overlay is a Helm values file. Empty = none.
+        description: Also wait for this Flux HelmRelease (namespace/name), and reconcile it with flux-reconcile. Those the Kustomization applies are followed anyway. Empty = none.
         type: string
         default: ''
       flux-reconcile:

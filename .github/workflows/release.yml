@@ -112,7 +112,7 @@ on:
         type: string
         default: ''
       production-flux-helm-release:
-        description: Flux HelmRelease (namespace/name) that production-flux-kustomization applies, for a Helm values overlay. Empty = none.
+        description: Also wait for this Flux HelmRelease (namespace/name) of production; those production-flux-kustomization applies are followed anyway. Empty = none.
         type: string
         default: ''
       flux-reconcile:

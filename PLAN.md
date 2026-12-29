@@ -365,7 +365,7 @@ There are no generated per-action READMEs: each `action.yml` description plus th
 4. Free scanners only, or do you already have Snyk / Sonar / Aikido?
 5. Which secrets manager is primary: Vault, OpenBao, or a cloud one (AWS SM, Azure Key Vault, GCP SM)?
 6. Which IdP is used for SSO: Entra ID, Okta, Keycloak, Authentik, or other?
-7. A self-hosted SAST in place of CodeQL, since code scanning isn't paid for: Opengrep (Semgrep CE fork) was proposed; the team isn't sure about its quality or language coverage. Nothing built yet. The assessment, from 2026-12-23:
+7. ~~A self-hosted SAST in place of CodeQL, since code scanning isn't paid for: Opengrep (Semgrep CE fork) was proposed; the team isn't sure about its quality or language coverage.~~ Decided 2026-12-28: Opengrep won't be used or supported, and nothing will be built for it. The assessment that preceded the decision, from 2026-12-23:
    - **Engine:** active (v2.2.0 on 2026-12-16, about every 11 days in 2026) and LGPL-2.1. It has cross-function taint within a file, and cross-file taint since 2.0, opt-in per rule. Binaries are signed with cosign, with no checksum file and no official image. Three maintainers write nearly all commits.
    - **Rules are the weak link.** Opengrep's own rules repo is an archived 2024 snapshot. The maintained semgrep-rules are licensed for internal use only: fine in private CI, but never vendor them into a public or shared repository. `--config auto` and `p/...` fetch from semgrep.dev, so pin a rules snapshot instead.
    - **Security rules per language (semgrep-rules):** JS/TS about 205, Ruby 91, Go 85, Java 128 (only 2 for Android), C# 44, Kotlin 18, Rust 11, Swift 4, and Objective-C none, since it isn't parsed. Terraform and Dockerfile are already covered by Trivy, and workflows by zizmor.
@@ -447,7 +447,7 @@ Two follow-ups from the security review: a registry image is scanned on every pl
 - **Self-test lint:** 13 old SC2336/SC2337 warnings in `self-test.yml`.
 - **Missing must-fail tests:** the rust, ruby, dotnet and terraform lint gates, hadolint and dockle.
 - **Not built:** `auth/ssh`, `auth/oci`, `deploy/container`, the Vault certificate method, and the reaper for Terraform sandboxes. (`deploy/terraform`: built 2026-12-27.)
-- **Undecided:** Opengrep (§13, question 7).
+- **Decided (2026-12-28):** Opengrep won't be used or supported (§13, question 7).
 
 **Decisions applied (2026-12-23):**
 - **GitHub Flow.** Releases come from a tag on `main`. The new `version/tag` action holds the check that a tag is `<tag-prefix><semver>` on a commit of `main`; it replaces the inline copies in `promote.yml` and `mobile-release.yml`, and the six language workflows take a tag's version from it, running GitVersion only on branches.
@@ -505,4 +505,13 @@ Two follow-ups from the security review: a registry image is scanned on every pl
 - **Tests:**
   - `test/flux-wait.sh` (26 checks, bash 3.2) runs it against a fake kubectl replaying Flux and workload JSON.
   - Self-test job `flux-wait`: k3s, a git server (git:// for pushes, smart HTTP for Flux, which takes no git://), pinned Flux v2.10.2 and a get-and-patch service account (`test/fixtures/flux/setup.sh`). It covers a good deploy, a missing image (progress deadline), skip-ahead without reconcile, an identity with no access and a commit Flux can't build.
-- **Not covered:** OCIRepository and Bucket sources outside the stubs, HelmReleases against a real helm-controller, and non-EKS clusters through `deploy.yml` (the action itself takes any kubeconfig).
+- **Not covered:** OCIRepository and Bucket sources outside the stubs, and non-EKS clusters through `deploy.yml` (the action itself takes any kubeconfig).
+
+**Flux wait, follow-up (2026-12-28):** three gaps from the review after v1.7.0.
+- **Nested Kustomizations and HelmReleases are followed.** The wait reads the inventories down to five levels: Kustomizations it applies must be Ready, and on the same commit when they read the same source; HelmReleases it applies must be Ready on this deploy. Before, a top-level Kustomization (whose inventory holds only Kustomizations) timed out with a digest and passed too early without one.
+- **HelmRelease failures count only for this deploy:** an attempt helm-controller made after the wait began (its last attempted revision, generation, config digest or values checksum changed), or the chart built from this commit. A rollback an earlier deploy left no longer fails the next one at its first poll. The newest release is the highest `version` in `status.history`, which Flux doesn't document as ordered.
+- **JSON goes to jq through files:** Linux caps one command-line argument at 128 KiB, which the workloads of a large Kustomization pass.
+- **Tests:**
+  - `test/flux-wait.sh`: 34 checks, with the fake kubectl serving objects by name.
+  - The self-test job adds a real HelmRelease, two levels down: the Kustomization `apps` applies `demo-helm`, which applies a HelmRelease of a chart in the manifests repository (`reconcileStrategy: Revision`). It covers a wait on `apps` without `helm-release`, a wait on the HelmRelease without a digest (the chart version must carry the commit), and a missing image that must fail.
+  - `test/deploy-checks.sh` (22 checks) runs `deploy.yml`'s check step from the workflow against each combination of the Argo CD, Flux and apply inputs, and checks how the waits are wired in `deploy.yml`, `cd.yml` and `release.yml`.
