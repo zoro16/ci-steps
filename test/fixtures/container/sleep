@@ -1,0 +1,3 @@
+#!/bin/sh
+# Fake sleep for test/container.sh: returns at once, and fails after a runaway poll loop (see fake-lib.sh).
+[ ! -f "$FAKE/runaway" ]

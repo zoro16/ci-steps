@@ -5,7 +5,9 @@ inputs:
     description: Server URL, e.g. https://bao.example.com:8200
     required: true
   method:
-    description: jwt (GitHub OIDC, needs id-token write) | approle | kubernetes | ldap | userpass | token
+    description: >-
+      jwt (GitHub OIDC, needs id-token write) | approle | kubernetes | ldap | userpass | cert (TLS client certificate,
+      https only) | token
     required: false
     default: jwt
   mount:
@@ -13,7 +15,7 @@ inputs:
     required: false
     default: ''
   role:
-    description: Role name (jwt, kubernetes).
+    description: Role name (jwt, kubernetes; for cert, the certificate role, or empty to let the server try them all).
     required: false
     default: ''
   audience:
@@ -34,6 +36,14 @@ inputs:
     default: ''
   password:
     description: Password for ldap / userpass (pass a secret).
+    required: false
+    default: ''
+  client-cert:
+    description: PEM client certificate for method cert, signed by a CA a certificate role of the mount trusts.
+    required: false
+    default: ''
+  client-key:
+    description: Its PEM private key, without a passphrase (pass a secret).
     required: false
     default: ''
   token:
@@ -78,6 +88,8 @@ runs:
         SECRET_ID: ${{ inputs.secret-id }}
         USERNAME: ${{ inputs.username }}
         PASSWORD: ${{ inputs.password }}
+        CLIENT_CERT: ${{ inputs.client-cert }}
+        CLIENT_KEY: ${{ inputs.client-key }}
         TOKEN: ${{ inputs.token }}
         K8S_TOKEN_PATH: ${{ inputs.kubernetes-token-path }}
         NAMESPACE: ${{ inputs.namespace }}

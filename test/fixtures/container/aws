@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Fake aws CLI for test/container.sh: ecs describe-services, describe-task-definition, register-task-definition and
+# update-service, with the deployments of SCENARIO as the polls go on. Env: FAKE, FAKE_LIB, SCENARIO, SIDECAR, CTRL.
+# shellcheck source=test/fixtures/container/fake-lib.sh
+source "$FAKE_LIB"
+old=arn:aws:ecs:eu-central-1:123456789012:task-definition/web:7 new=arn:aws:ecs:eu-central-1:123456789012:task-definition/web:8
+[[ $(arg --region "$@") == eu-central-1 ]] || { echo "wrong region: $*" >&2; exit 3; }
+dep() { jq -nc --arg td "$1" --arg st "$2" --arg ro "$3" --argjson r "$4" '{taskDefinition: $td, status: $st, desiredCount: 2, runningCount: $r, pendingCount: (2 - $r), failedTasks: 0}
+  + (if $ro == "" then {} else {rolloutState: $ro} end) + (if $ro == "FAILED" then {rolloutStateReason: "ECS deployment circuit breaker: tasks failed to start."} else {} end)'; }
+svc() { jq -nc --arg td "$1" --argjson d "${2:-[]}" --arg c "${CTRL:-ECS}" '{services: [{serviceName: "web", status: "ACTIVE", taskDefinition: $td,
+  deploymentController: {type: $c}, deployments: $d, events: [{createdAt: "2026-12-29T10:00:00Z", message: "(service web) has started 1 tasks"}]}], failures: []}'; }
+case $(arg ecs "$@") in
+  describe-services)
+    if [[ $SCENARIO == missing ]]; then echo '{"services": [], "failures": [{"reason": "MISSING"}]}'; exit 0; fi
+    updated || { svc "$old" "[$(dep "$old" PRIMARY COMPLETED 2)]"; exit 0; }
+    k=$(poll)
+    case $SCENARIO:$k in
+      slow:*) svc "$new" "[$(dep "$new" PRIMARY IN_PROGRESS 1), $(dep "$old" ACTIVE COMPLETED 1)]" ;;
+      lagging:1) svc "$old" "[$(dep "$old" PRIMARY COMPLETED 2)]" ;;
+      lagging:*) svc "$new" "[$(dep "$new" PRIMARY COMPLETED 2)]" ;;
+      *:1) svc "$new" "[$(dep "$new" PRIMARY IN_PROGRESS 0), $(dep "$old" ACTIVE COMPLETED 2)]" ;;
+      ok:*) svc "$new" "[$(dep "$new" PRIMARY COMPLETED 2)]" ;;
+      failed:*) svc "$new" "[$(dep "$new" PRIMARY FAILED 0), $(dep "$old" ACTIVE COMPLETED 2)]" ;;
+      pruned:*) svc "$old" "[$(dep "$old" PRIMARY COMPLETED 2)]" ;;
+      superseded:*) svc "${old%7}9" "[$(dep "${old%7}9" PRIMARY IN_PROGRESS 0), $(dep "$new" ACTIVE IN_PROGRESS 1)]" ;;
+      norollout:2) svc "$new" "[$(dep "$new" PRIMARY "" 1), $(dep "$old" ACTIVE "" 1)]" ;;
+      norollout:*) svc "$new" "[$(dep "$new" PRIMARY "" 2)]" ;;
+    esac ;;
+  describe-task-definition)
+    [[ $(arg --task-definition "$@") == "$old" && " $* " == *' --include TAGS '* ]] || { echo "bad describe-task-definition: $*" >&2; exit 3; }
+    jq -nc --arg td "$old" --arg s "${SIDECAR:-}" '{taskDefinition: {taskDefinitionArn: $td, family: "web", revision: 7, status: "ACTIVE",
+      containerDefinitions: ([{name: "web", image: "123456789012.dkr.ecr.eu-central-1.amazonaws.com/shop/web@sha256:1111111111111111111111111111111111111111111111111111111111111111", essential: true}]
+        + (if $s == "" then [] else [{name: "log-router", image: "public.ecr.aws/aws-observability/aws-for-fluent-bit:3"}] end)),
+      cpu: "256", memory: "512", requiresAttributes: [{name: "x"}], compatibilities: ["EC2", "FARGATE"], registeredAt: "2026-12-01T00:00:00Z",
+      registeredBy: "arn:aws:iam::123456789012:role/deployer"}, tags: [{key: "team", value: "shop"}]}' ;;
+  register-task-definition)
+    f=$(arg --cli-input-json "$@"); cp "${f#file://}" "$FAKE/registered.json"
+    jq -nc --arg td "$new" '{taskDefinition: {taskDefinitionArn: $td, revision: 8}}' ;;
+  update-service)
+    [[ $(arg --task-definition "$@") == "$new" ]] || { echo "update-service with $*" >&2; exit 3; }
+    touch "$FAKE/updated"; echo '{}' ;;
+  *) echo "fake aws: $*" >&2; exit 2 ;;
+esac

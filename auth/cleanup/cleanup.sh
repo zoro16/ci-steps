@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 # Undo what ci-steps auth actions did in this job: revoke Vault/OpenBao tokens, docker logout, az logout, kdestroy,
-# remove OS Login keys and ssh includes, blank exported env vars (incl. AWS/ARM/GCP ones), wipe state (kubeconfig,
-# keytab, CA files, ssh keys).
+# remove OS Login keys, stop ssh-agents, remove ssh includes and the ~/.oci/config link, blank exported env vars (incl.
+# AWS/ARM/GCP/OCI ones), wipe state (kubeconfig, keytab, CA files, ssh and OCI keys).
 # Never fails the job: problems are reported as warnings.
 # shellcheck source=lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../lib/common.sh"
 dir=$(state_dir)
 
 if [[ -f $dir/vault-tokens ]]; then
-  while IFS=$'\x1f' read -r url ns ca token; do
+  while IFS=$'\x1f' read -r url ns ca token cert key; do
     args=(-sS -o /dev/null -w '%{http_code}' --connect-timeout 10 -X POST -H "X-Vault-Token: $token")
     [[ -n $ns ]] && args+=(-H "X-Vault-Namespace: $ns")
     [[ -n $ca ]] && args+=(--cacert "$ca")
+    [[ -z $cert ]] || args+=(--cert "$cert" --key "$key")
     code=$(curl "${args[@]}" "$url/v1/auth/token/revoke-self") || code=000
     if [[ $code == 204 ]]; then echo "Revoked token at $url"; else echo "::warning::could not revoke token at $url (HTTP $code)"; fi
   done <"$dir/vault-tokens"
@@ -41,18 +42,39 @@ if [[ -f $dir/oslogin-keys ]]; then
   done
 fi
 
-if [[ -f $dir/ssh-includes ]]; then
-  sort -u "$dir/ssh-includes" | while IFS= read -r f; do
-    [[ -f ~/.ssh/config ]] || continue
-    # No sed -i: GNU and BSD (macOS) sed disagree on it. grep exits 1 when no line is left, 2 on an error; rewrite the
-    # file in place so it keeps its mode.
-    if { grep -vxF "Include $f" ~/.ssh/config || [[ $? == 1 ]]; } >"$dir/ssh-config"; then
-      cat "$dir/ssh-config" >~/.ssh/config
-    else
-      echo "::warning::could not remove 'Include $f' from ~/.ssh/config"
+if [[ -f $dir/ssh-agents ]]; then
+  while read -r pid sockdir; do
+    # Only an ssh-agent this job started: a pid can be reused once its process is gone.
+    if [[ $(proc_name "$pid") == *ssh-agent* ]] && kill "$pid" 2>/dev/null; then
+      echo "Stopped ssh-agent $pid"
     fi
+    [[ -z $sockdir || $sockdir != /tmp/ci-steps-ssh.* ]] || rm -rf "$sockdir"
+  done <"$dir/ssh-agents"
+fi
+
+if [[ -f $dir/ssh-includes ]]; then
+  # From $HOME's ssh config and from the one ssh reads (the account's home, in a container job).
+  pw_home=$(ssh_home)
+  sort -u "$dir/ssh-includes" | while IFS= read -r f; do
+    for cfg in ~/.ssh/config ${pw_home:+"$pw_home/.ssh/config"}; do
+      [[ -f $cfg ]] || continue
+      # No sed -i: GNU and BSD (macOS) sed disagree on it. grep exits 1 when no line is left, 2 on an error; rewrite the
+      # file in place so it keeps its mode.
+      if { grep -vxF "Include $f" "$cfg" || [[ $? == 1 ]]; } >"$dir/ssh-config"; then
+        cat "$dir/ssh-config" >"$cfg"
+      else
+        echo "::warning::could not remove 'Include $f' from $cfg"
+      fi
+    done
   done
   echo "Removed ssh config includes"
+fi
+
+if [[ -f $dir/oci-links ]]; then
+  sort -u "$dir/oci-links" | while IFS= read -r l; do
+    # Only the link auth/oci made: one that still points into this job's state directory.
+    if [[ -L $l && $(readlink "$l") == "$dir"/* ]]; then rm -f "$l" && echo "Removed $l"; fi
+  done
 fi
 
 if [[ -f $dir/exported ]]; then

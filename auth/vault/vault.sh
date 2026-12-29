@@ -16,6 +16,20 @@ if [[ -n ${CA_CERT:-} ]]; then
   curl_opts+=(--cacert "$ca_file")
 fi
 
+# cert: the client certificate and key go to curl in 0600 files, for every request (a server can require one on all).
+cert_file='' key_file=''
+if [[ $METHOD == cert ]]; then
+  [[ $URL == https://* ]] || die "method cert needs an https url: the client certificate is part of the TLS handshake"
+  [[ ${CLIENT_CERT:-} == *'-----BEGIN CERTIFICATE-----'* ]] || die "client-cert is required for method cert (PEM)"
+  [[ ${CLIENT_KEY:-} =~ -----BEGIN\ ([A-Z]+\ )?PRIVATE\ KEY----- ]] || die "client-key is required for method cert (PEM, no passphrase)"
+  [[ $CLIENT_KEY != *ENCRYPTED* ]] || die "client-key has a passphrase: give it without one (it is a secret already)"
+  cert_file=$(mktemp "$(state_dir)/vault-cert.XXXXXX") key_file=$(mktemp "$(state_dir)/vault-key.XXXXXX")
+  chmod 600 "$cert_file" "$key_file"
+  printf '%s\n' "$CLIENT_CERT" >"$cert_file"
+  printf '%s\n' "$CLIENT_KEY" >"$key_file"
+  curl_opts+=(--cert "$cert_file" --key "$key_file")
+fi
+
 # api VERB PATH [JSON_BODY] -> response body; dies with Vault's error message on non-2xx.
 api() {
   local args=("${curl_opts[@]}" -X "$1" -w '\n%{http_code}') out code
@@ -42,10 +56,13 @@ case $METHOD in
   ldap|userpass)
     login_path+="/${USERNAME:?username is required for $METHOD}"
     body=$(jq -n --arg p "${PASSWORD:?password is required for $METHOD}" '{password: $p}') ;;
+  cert)
+    # With no role name, the server tries every role of the mount that trusts the certificate.
+    body=$(jq -n --arg n "${ROLE:-}" 'if $n == "" then {} else {name: $n} end') ;;
   token)
     token=${TOKEN:?token is required for method token} ;;
   *)
-    die "unsupported method '$METHOD' (jwt|kubernetes|approle|ldap|userpass|token)" ;;
+    die "unsupported method '$METHOD' (jwt|kubernetes|approle|ldap|userpass|cert|token)" ;;
 esac
 
 if [[ -z $token ]]; then
@@ -53,8 +70,13 @@ if [[ -z $token ]]; then
   token=$(jq -r '.auth.client_token // empty' <<<"$resp")
   [[ -n $token ]] || die "login returned no token"
   mask "$token"
-  # Tokens we created get revoked by auth/cleanup; a caller-supplied token is left alone.
-  printf '%s\x1f%s\x1f%s\x1f%s\n' "$URL" "${NAMESPACE:-}" "$ca_file" "$token" >>"$(state_dir)/vault-tokens"
+  # Tokens we created get revoked by auth/cleanup; a caller-supplied token is left alone. The client certificate comes
+  # after the token, and only for cert: an older auth/cleanup in the same job then still revokes the others.
+  if [[ -n $cert_file ]]; then
+    printf '%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\n' "$URL" "${NAMESPACE:-}" "$ca_file" "$token" "$cert_file" "$key_file" >>"$(state_dir)/vault-tokens"
+  else
+    printf '%s\x1f%s\x1f%s\x1f%s\n' "$URL" "${NAMESPACE:-}" "$ca_file" "$token" >>"$(state_dir)/vault-tokens"
+  fi
   echo "Logged in to $URL via $METHOD (ttl $(jq -r '.auth.lease_duration' <<<"$resp")s)"
 fi
 

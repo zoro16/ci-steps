@@ -1,0 +1,57 @@
+name: ci-steps/integration-test/aws-reaper
+description: >-
+  Sweep a sandbox AWS account clean of what integration tests leaked (a cancelled terraform test leaves its resources),
+  with aws-nuke (pinned, checksum checked). A dry run unless dry-run is 'false'. Refuses any account but account-id,
+  and any account in blocklist; keeps the role it runs as, the GitHub OIDC provider, and whatever is tagged keep-tag=true
+  or listed in keep. aws-nuke itself also wants the account to have an alias without "prod" in it. Run auth/aws first.
+inputs:
+  account-id:
+    description: The sandbox account (12 digits). The session from auth/aws must be in it.
+    required: true
+  blocklist:
+    description: Accounts never to touch, at least one (production, the organization's management account), space or line separated.
+    required: true
+  regions:
+    description: Regions to sweep, space or line separated; all = every enabled region. Empty = AWS_REGION and global (IAM, CloudFront, ...).
+    required: false
+    default: ''
+  keep:
+    description: |
+      More to keep, one per line: "<aws-nuke resource type> <name as aws-nuke prints it>", * for any characters, e.g.
+        S3Bucket s3://acme-sandbox-tfstate
+        IAMRole bootstrap-*
+    required: false
+    default: ''
+  keep-tag:
+    description: Resources with this tag set to true are kept.
+    required: false
+    default: ci-steps-keep
+  exclude:
+    description: aws-nuke resource types never to touch, space or line separated.
+    required: false
+    default: ''
+  dry-run:
+    description: List what would be removed and remove nothing. 'false' removes it.
+    required: false
+    default: 'true'
+outputs:
+  found:
+    description: How many resources were found to remove (removed, unless a dry run).
+    value: ${{ steps.reap.outputs.found }}
+  failed:
+    description: How many could not be removed (0 on a dry run).
+    value: ${{ steps.reap.outputs.failed }}
+runs:
+  using: composite
+  steps:
+    - id: reap
+      shell: bash
+      env:
+        ACCOUNT_ID: ${{ inputs.account-id }}
+        BLOCKLIST: ${{ inputs.blocklist }}
+        REGIONS: ${{ inputs.regions }}
+        KEEP: ${{ inputs.keep }}
+        KEEP_TAG: ${{ inputs.keep-tag }}
+        EXCLUDE: ${{ inputs.exclude }}
+        DRY_RUN: ${{ inputs.dry-run }}
+      run: '"$GITHUB_ACTION_PATH/reap.sh"'

@@ -2,7 +2,7 @@
 
 Reusable GitHub Actions **composite actions**, one per CI step (they run on Forgejo Actions too, see [Forgejo](#forgejo)). You choose which steps run and in what order. See [PLAN.md](PLAN.md) for the full roadmap.
 
-> **Status: released as `v1`** (`v1.0.0` to `v1.7.0`; `v1` follows the newest). Names, inputs and outputs are fixed for `v1`: `test/compat.sh` fails CI on any breaking change against the last release, and `self-release.yml` moves `v1` only to a commit whose self-test run passed. Pin `@v1`, or a commit SHA with its version as a comment (`@<sha> # v1.6.0`) and let Dependabot or Renovate bump it.
+> **Status: released as `v1`** (`v1.0.0` to `v1.8.0`; `v1` follows the newest). Names, inputs and outputs are fixed for `v1`: `test/compat.sh` fails CI on any breaking change against the last release, and `self-release.yml` moves `v1` only to a commit whose self-test run passed. Pin `@v1`, or a commit SHA with its version as a comment (`@<sha> # v1.6.0`) and let Dependabot or Renovate bump it.
 >
 > **What has been tested where:**
 > - **The self-test, on GitHub-hosted runners and under [nektos/act](https://github.com/nektos/act):** every action except the cloud logins, against real servers where it matters: OpenBao, Vault, OpenLDAP, an MIT KDC, Keycloak, k3s, Argo CD, Flux, a registry and a NuGet feed.
@@ -16,7 +16,7 @@ Reusable GitHub Actions **composite actions**, one per CI step (they run on Forg
 
 | Action | What it does |
 |---|---|
-| `auth/vault` | Log in to **HashiCorp Vault or OpenBao** (jwt/GitHub OIDC, approle, kubernetes, ldap, userpass, token) and export secrets as masked env vars |
+| `auth/vault` | Log in to **HashiCorp Vault or OpenBao** (jwt/GitHub OIDC, approle, kubernetes, ldap, userpass, TLS client certificate, token) and export secrets as masked env vars |
 | `auth/oidc-token` | Get the job's GitHub OIDC JWT for any audience (custom STS, IdP token exchange) |
 | `auth/command` | Escape hatch: any command that prints `{"ENV": "value"}`, e.g. 1Password, Doppler, Infisical, your own script |
 | `auth/cleanup` | Revoke tokens and blank exported vars. **Run last with `if: always()`** |
@@ -27,6 +27,8 @@ Reusable GitHub Actions **composite actions**, one per CI step (they run on Forg
 | `lint/workflows` | Checks the repository's own CI: actionlint and zizmor (script injection, unpinned or impostor actions, excessive permissions, persisted credentials) over `.github/workflows`, `.forgejo/workflows` and every `action.yml`. `ci.yml` runs it (`workflow-lint`) |
 | `auth/aws` · `auth/azure` · `auth/gcp` | Cloud login with GitHub OIDC (IAM role · Entra ID federated credential, which also exports `ARM_*` for Terraform · Workload Identity Federation), exchanged by ci-steps' own scripts (`lib/auth.sh`) |
 | `auth/gcp-ssh` | **IAP + OS Login SSH** as the Workload Identity service account: short-lived OS Login key, host keys pinned from guest attributes, ssh config with an IAP ProxyCommand (ssh, scp, Ansible by VM name; no public IP, no port 22, no stored key) |
+| `auth/ssh` | **SSH keys** (deploy keys or a user key) in an ssh-agent for private git dependencies or an ssh deploy, with the host keys pinned: GitHub's from its API, or yours. A deploy key named after its repository serves that repository only, so several work side by side |
+| `auth/oci` | **Oracle Cloud** for the OCI CLI, SDKs and Terraform: the job's GitHub OIDC token exchanged at an IAM identity domain for a one-hour session token (UPST) bound to a key made for the job, or an API signing key |
 | `auth/registry` | `docker login`: ECR/ACR/Artifact Registry use the cloud session, ghcr.io the job token, others username/password |
 | `auth/oidc-exchange` | **SSO / IdP** token: RFC 8693 exchange of the GitHub OIDC JWT (or any token), or client credentials with a secret or the GitHub JWT as client assertion (Entra ID federation). Okta, Entra ID, Keycloak, Auth0, Dex, Authentik |
 | `auth/ldap` | **OpenLDAP / AD** bind check over LDAPS or StartTLS (cleartext refused), then exports the bind credentials masked |
@@ -34,6 +36,7 @@ Reusable GitHub Actions **composite actions**, one per CI step (they run on Forg
 | `auth/kubernetes` | kubeconfig from a secret, a server + token, or EKS/AKS/GKE via the cloud session; kept outside the workspace |
 | `deploy/kubernetes` | Server-side `kubectl apply` (files or kustomize), then wait for every rollout |
 | `deploy/gce` | Compute Engine VMs without SSH: set instance metadata; the ci-steps agent on the VM pulls the image, runs `docker compose up` and reports back through guest attributes |
+| `deploy/container` | An image, pinned by digest, to **ECS** (a new revision of the service's task definition), **Cloud Run** or **Azure Container Apps** (a new revision), then wait until it runs with all the traffic; fails early with the platform's reason (circuit breaker rollback, revision not ready, activation failed) |
 | `cost/terraform` | Infracost on a pull request: monthly cost of base vs head from the HCL (no cloud credentials), one updated PR comment, optional `fail-above` |
 | `deploy/manifests` | GitOps: set an image (tag + digest) in a Kustomize overlay or Helm values file of a manifests repo, then push or open a PR |
 | `deploy/argocd-wait` | Wait until Argo CD has synced that commit and the app is Healthy on the digest (REST API, a get-only token); fails early on Degraded |
@@ -70,6 +73,7 @@ Reusable GitHub Actions **composite actions**, one per CI step (they run on Forg
 | **Terraform modules** | |
 | `setup/terraform` | Terraform from `.terraform-version` (checksum-verified, tool-cached), `init -backend=false`, plugin cache |
 | `lint/terraform` · `unit-test/terraform` · `integration-test/terraform` | `fmt -check` + `validate` · `terraform test` · `terraform test` on `tests/integration` |
+| `integration-test/aws-reaper` | Sweep a sandbox AWS account clean of what integration tests leaked, with aws-nuke (pinned, checksum checked): a dry run unless `dry-run: false`, only the named account and never one in the blocklist; keeps the role it runs as, the GitHub OIDC provider, and what is tagged to keep |
 | **Mobile apps** | React Native, Expo, Capacitor (Ionic), Cordova or native: the framework is detected (`framework: auto`). JS/TS steps are the Node actions; the standard pipeline is [`mobile.yml`](#mobile-apps) |
 | `setup/android` | JDK (Temurin 17) and the Android SDK: the runner's, or the command-line tools (checksum-verified, metrics off); Gradle cache |
 | `lint/android` · `unit-test/android` | Android Lint with a SARIF report · JVM unit tests (`test<Variant>UnitTest`) with counts in the summary |
@@ -283,6 +287,40 @@ Two ways into GCP from a workflow, both keyless:
 - **`auth/gcp`**: GitHub OIDC → Workload Identity → a service account (impersonation). Lock the provider to your organisation (`attribute_condition = "assertion.repository_owner_id == '<numeric id>'"`; the numeric id survives an org rename) and bind each service account to one repository **and GitHub Environment** (`principal://…/subject/repo:<org>/<repo>:environment:<env>`). Only jobs that run in that environment can impersonate it, so pull requests and other branches can't; protect the environment (required reviewers, deployment branches). Every ci-steps job that authenticates takes `environment` (`docker.yml`'s release job, `deploy-gce.yml`, `deploy.yml`).
 - **`auth/gcp-ssh`** (after `auth/gcp`): SSH to VMs through **IAP with OS Login** as that service account. A fresh key is registered with OS Login for `ttl` and removed by `auth/cleanup`; host keys come from the VM's guest attributes. The service account needs `roles/iap.tunnelResourceAccessor` and `roles/compute.osAdminLogin` on the VMs it deploys to (not project-wide), `roles/compute.viewer`, and `roles/iam.serviceAccountUser` on each VM's own service account. `deploy-gce.yml` with `method: iap-ssh` and `compose-dir` deploys this way, with nothing installed on the VM; `method: agent` (below) needs `compute.instances.setMetadata` instead of SSH.
 
+### SSH keys for private git dependencies
+
+`auth/ssh` loads one or more private keys into an ssh-agent for the job and pins the servers' host keys: with no `known-hosts`, GitHub's, read from its API over TLS (never `ssh-keyscan`, which trusts whoever answers); otherwise the lines you give (`[git.example.com]:2222 ssh-ed25519 …` for a port). ssh, git and the package managers that run git (npm, pip, Go, Bundler, CocoaPods) then use it; cargo is set to fetch with git (`CARGO_NET_GIT_FETCH_WITH_CLI`).
+
+A GitHub deploy key reads one repository, and the server only knows which once the key has logged in. So name each deploy key after its repository when you create it, `ssh-keygen -t ed25519 -C git@github.com:acme/lib.git` (or `ssh://git@git.example.com:2222/acme/lib.git`): that key is then offered for that repository only, through a host alias git's URL rewrites lead to (`git@`, `ssh://` and `https://` URLs alike), and the server's own name gets the other keys. The rewrites match by prefix, as git's `insteadOf` does: `acme/lib-core` needs a deploy key of its own when `acme/lib` has one. Keys must have no passphrase (they are secrets already). `auth/cleanup` stops the agent, removes the ssh config and blanks the variables.
+
+```yaml
+- uses: zoro16/ci-steps/auth/ssh@v1
+  with:
+    private-key: |
+      ${{ secrets.LIB_DEPLOY_KEY }}
+      ${{ secrets.PROTO_DEPLOY_KEY }}
+- run: npm ci        # git+ssh://git@github.com/acme/lib.git resolves with LIB_DEPLOY_KEY
+- if: always()
+  uses: zoro16/ci-steps/auth/cleanup@v1
+```
+
+### Managed container services
+
+`deploy/container` (after `auth/aws`, `auth/gcp` or `auth/azure`; the CLIs are on GitHub's runners) deploys an image pinned by digest and waits, `timeout` seconds at most, until the new version runs:
+
+- **`platform: ecs`** (`cluster`, `service`): the service's current task definition with the new image becomes a new revision (its other settings and tags kept), then `update-service`. Done when that deployment is PRIMARY and COMPLETED; it fails on FAILED (the circuit breaker's reason and the latest service events are shown), on a rollback, or when another deploy takes over. Services on the CodeDeploy (blue/green) controller are refused. Permissions: `ecs:DescribeServices`, `ecs:DescribeTaskDefinition`, `ecs:RegisterTaskDefinition`, `ecs:UpdateService`, `ecs:TagResource` when the task definition has tags, and `iam:PassRole` on its task and execution roles.
+- **`platform: cloud-run`** (`region`, optional `project`): `gcloud run services update --image --async`, then the service must be Ready on the new revision with all the traffic: a service that pins its traffic to an older revision fails with the command that moves it. Role: `roles/run.developer` and `roles/iam.serviceAccountUser` on the service's runtime account.
+- **`platform: container-apps`** (`resource-group`): `az containerapp update --image`, then the new revision must be Provisioned, Running and not Unhealthy, with all the traffic (revision mode Multiple keeps it on the old one unless the traffic follows the latest). Role: Contributor on the app, or on its resource group.
+
+With sidecars, `container` names the one to update. The output `revision` is what now runs (the task definition ARN or the revision name), `url` the service's URL.
+
+### Oracle Cloud
+
+`auth/oci` writes an OCI config outside the workspace and points the OCI CLI at it (`OCI_CLI_CONFIG_FILE`, `OCI_CLI_PROFILE`, `OCI_CLI_AUTH`). Terraform's OCI provider and the SDKs read only `~/.oci/config`: it is linked to the job's config when there is none (an existing one is left alone, with a warning), and `OCI_AUTH`, `OCI_CONFIG_FILE_PROFILE` and `OCI_REGION` set the provider's `auth`, `config_file_profile` and `region`. `auth/cleanup` removes the link and the key.
+
+- **`method: oidc`** (the default, no stored key; `id-token: write`): the job's GitHub OIDC token is exchanged at the identity domain's `/oauth2/v1/token` (RFC 8693, `requested_token_type=urn:oci:token-type:oci-upst`) for a session token valid for an hour, bound to an RSA key made in the job. Set up once in the identity domain: a confidential application allowed to exchange tokens (its client id and secret are the inputs), a service user with the groups your policies name, and an identity propagation trust with issuer `https://token.actions.githubusercontent.com`, GitHub's JWKS endpoint, that application among its OAuth clients, and an impersonation rule mapping your repository's `sub` to the service user. The client secret only lets the application ask; what the token may do is the trust's rule and the service user's groups.
+- **`method: api-key`**: `user`, `private-key` and (checked against the key when given) `fingerprint`.
+
 **Terraform cost**: `terraform-cost.yml` (a separate job next to `ci.yml`, because it needs `pull-requests: write`) runs Infracost on every pull request and keeps one comment with the monthly cost change per project (`examples/terraform/ci.yml`, `examples/terraform/infracost.yml` for one module priced per environment's tfvars). It reads only the HCL, with no cloud credentials; the Infracost API key (free) is used to look up prices. Without the key, as in pull requests from forks, the check is skipped with a notice. `fail-above: 100` fails the check when the monthly cost goes up by more than 100 USD.
 
 ### Notifications
@@ -479,9 +517,46 @@ Otherwise nothing is applied, and the run says to plan and apply by hand. This w
 | `plan TARGET --report FILE -- ARGS` | plan; write a Markdown report to FILE, and `changed=true\|false`, `summary=…` and `plan_id=…` to `GITHUB_OUTPUT` |
 | `apply TARGET --plan-id ID --report FILE -- ARGS` | plan again, and apply only if the plan's id is still ID; the same outputs |
 
-A plan id is a fingerprint of the plan's changes, so the same changes give the same id. No plan file is kept between the plan and the apply: it holds secrets in plain text, and the apply plans again anyway. `tf-vars` (`TF_VAR_<name>=<value>` lines) reaches only the driver. For production, pin the workflow by commit (`terraform-stacks.yml@<sha> # v1.7.0`); the actions it calls follow `@v1`, as in every standard pipeline. GitHub only: the plan comments and reviews have no Forgejo version yet.
+A plan id is a fingerprint of the plan's changes, so the same changes give the same id. No plan file is kept between the plan and the apply: it holds secrets in plain text, and the apply plans again anyway. `tf-vars` (`TF_VAR_<name>=<value>` lines) reaches only the driver. For production, pin the workflow by commit (`terraform-stacks.yml@<sha> # v1.8.0`); the actions it calls follow `@v1`, as in every standard pipeline. GitHub only: the plan comments and reviews have no Forgejo version yet.
 
 Status: tested against a stub driver and stubs of the GitHub API, OIDC and STS, and locally against a real driver with a stub `terraform`. It hasn't signed in to AWS yet.
+
+### A sandbox account for integration tests
+
+`integration-test/terraform` destroys what it creates, unless the job is cancelled or times out. `integration-test/aws-reaper` sweeps the sandbox account those tests run in, on a schedule, with [aws-nuke](https://github.com/ekristen/aws-nuke) (the version in `lib/tools.txt`, checksum checked). It removes **everything** in the account except what it keeps, so only point it at an account used for nothing else. In this example the schedule removes and a run by hand is a dry run: run it by hand first, and read its summary.
+
+The workflow:
+
+```yaml
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  reap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: zoro16/ci-steps/auth/aws@v1
+        with:
+          role-to-assume: arn:aws:iam::123456789012:role/ci-sandbox-reaper
+          region: eu-central-1
+      - uses: zoro16/ci-steps/integration-test/aws-reaper@v1
+        with:
+          account-id: '123456789012'
+          blocklist: 210987654321 109876543210   # production, the management account
+          keep: |
+            S3Bucket s3://acme-sandbox-tfstate
+          dry-run: ${{ github.event_name == 'schedule' && 'false' || 'true' }}
+```
+
+- **Before anything runs:** the session must be an assumed role in `account-id`, `account-id` must not be in `blocklist` (which must name at least one account), and every type in `keep` and `exclude` must be one aws-nuke knows. aws-nuke then checks again: the account must be the one in its config and have an account alias (`aws iam create-account-alias`) without `prod` in it.
+- **Kept:** the role the job runs as and its policies, the GitHub OIDC provider, anything tagged `ci-steps-keep=true` (`keep-tag`) with a tagged role's policies, and the `keep` lines (`<type> <name>`, `*` a wildcard; `aws-nuke resource-types` lists the types, and a dry run shows the names). Keep the Terraform state bucket and lock table, and whatever the account's baseline needs (Control Tower, SSO, Config roles), or exclude their types.
+- **Regions:** `AWS_REGION` and `global` (IAM, CloudFront, Route 53) by default; `all` for every enabled region.
+- A dry run lists what would go in the job summary. The output `found` counts it, and `failed` counts what could not be removed, which fails the step. The reaper role needs to delete whatever the tests create; scope it to this account only, in a trust policy for the schedule's workflow on the default branch.
 
 ### Scanner results without GitHub Code Security
 

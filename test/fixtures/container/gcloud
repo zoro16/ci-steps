@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Fake gcloud for test/container.sh: run services describe and update, the service of SCENARIO as the polls go on.
+# Env: FAKE, FAKE_LIB, SCENARIO, SIDECAR, IMG_OLD, IMG_NEW.
+# shellcheck source=test/fixtures/container/fake-lib.sh
+source "$FAKE_LIB"
+[[ $(arg --region "$@") == europe-west1 ]] || { echo "wrong region: $*" >&2; exit 3; }
+old=$IMG_OLD new=$IMG_NEW
+svc() { # GEN OBSERVED READY LATEST_CREATED LATEST_READY IMAGE TRAFFIC [MESSAGE]
+  jq -nc --argjson g "$1" --argjson o "$2" --arg r "$3" --arg c "$4" --arg l "$5" --arg i "$6" --argjson tr "$7" --arg m "${8:-}" --arg s "${SIDECAR:-}" \
+    '{metadata: {name: "web", generation: $g}, spec: {template: {spec: {containers: ([{image: $i} + (if $s == "" then {} else {name: "web"} end)]
+       + (if $s == "" then [] else [{name: "otel", image: "otel/opentelemetry-collector:0.120.0"}] end))}}},
+      status: {observedGeneration: $o, latestCreatedRevisionName: $c, latestReadyRevisionName: $l, url: "https://web-abc-ew.a.run.app", traffic: $tr,
+        conditions: [{type: "Ready", status: $r} + (if $m == "" then {} else {message: $m, reason: "RevisionFailed"} end)]}}'
+}
+all='[{"revisionName": "web-00004-xyz", "percent": 100, "latestRevision": true}]'
+case "$1 $2 $3" in
+  "run services describe")
+    updated || { svc 3 3 True web-00003-abc web-00003-abc "$old" '[{"revisionName": "web-00003-abc", "percent": 100, "latestRevision": true}]'; exit 0; }
+    k=$(poll)
+    case $SCENARIO:$k in
+      *:1) svc 4 3 True web-00003-abc web-00003-abc "$new" '[]' ;;
+      lagready:2) svc 4 4 True web-00004-xyz web-00003-abc "$new" '[{"revisionName": "web-00003-abc", "percent": 100, "latestRevision": true}]' ;;
+      lagready:*) svc 4 4 True web-00004-xyz web-00004-xyz "$new" "$all" ;;
+      *:2) svc 4 4 Unknown web-00004-xyz web-00003-abc "$new" '[]' ;;
+      ok:*) svc 4 4 True web-00004-xyz web-00004-xyz "$new" "$all" ;;
+      failed:*) svc 4 4 False web-00004-xyz web-00003-abc "$new" '[]' "Revision 'web-00004-xyz' is not ready and cannot serve traffic. The user-provided container failed to start and listen on the port defined by PORT=8080." ;;
+      pinned:*) svc 4 4 True web-00004-xyz web-00004-xyz "$new" '[{"revisionName": "web-00003-abc", "percent": 100}, {"revisionName": "web-00004-xyz", "percent": 0}]' ;;
+      raced:*) svc 5 5 True web-00005-zzz web-00005-zzz "${new%2222}9999" "$all" ;;
+      slow:*) svc 4 4 Unknown web-00004-xyz web-00003-abc "$new" '[]' ;;
+    esac ;;
+  "run services update")
+    [[ " $* " == *" --image $new --async "* ]] || { echo "bad update: $*" >&2; exit 3; }
+    touch "$FAKE/updated" ;;
+  *) echo "fake gcloud: $*" >&2; exit 2 ;;
+esac

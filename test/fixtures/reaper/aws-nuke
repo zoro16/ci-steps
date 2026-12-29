@@ -1,0 +1,44 @@
+#!/bin/sh
+# Fake aws-nuke for test/reaper.sh, printing what aws-nuke v3 (libnuke) prints: resource-types lists a few types; run
+# copies its arguments and config to FAKE and plays SCENARIO (dry, none, removed, failedrm, abort).
+case $1 in
+  resource-types)
+    printf '%-58s %s\n' ACMCertificate 'native resource' EC2Instance 'native resource' IAMOpenIDConnectProvider 'native resource' \
+      IAMRole 'native resource' IAMRolePolicy 'native resource' IAMRolePolicyAttachment 'native resource' S3Bucket 'native resource'
+    printf '  %-56s %s\n' '> AWS::S3::Bucket' 'alternative cloud-control resource'
+    exit 0 ;;
+  run) ;;
+  *) echo "fake aws-nuke: unexpected: $*" >&2; exit 2 ;;
+esac
+printf '%s\n' "$@" >"$FAKE/args"
+while [ $# -gt 0 ]; do [ "$1" = --config ] && cp "$2" "$FAKE/config.yaml"; shift; done
+item() { printf '%s - %s - %s - [%s] - %s\n' "$@"; }
+case $SCENARIO in
+  abort)
+    echo 'time="2026-12-29T10:00:00Z" level=error msg="you are trying to nuke an account with the alias \"acme-prod\", but it is blocklisted"'
+    exit 1 ;;
+  none)
+    echo 'Scan complete: 9 total, 0 nukeable, 9 filtered.'
+    echo 'No resource to delete.'
+    exit 0 ;;
+esac
+item eu-central-1 EC2Instance i-0abc 'tag:Name: "leaked"' 'would remove'
+item global IAMRole tftest-runner 'Name: "tftest-runner"' 'would remove after dependencies'
+echo 'Scan complete: 11 total, 2 nukeable, 9 filtered.'
+case $SCENARIO in
+  dry) echo 'The above resources would be deleted with the supplied configuration. Provide --no-dry-run to actually destroy resources.' ;;
+  removed)
+    item eu-central-1 EC2Instance i-0abc 'tag:Name: "leaked"' 'triggered remove'
+    item eu-central-1 EC2Instance i-0abc 'tag:Name: "leaked"' 'removed'
+    item global IAMRole tftest-runner 'Name: "tftest-runner"' 'removed'
+    echo 'Removal requested: 0 waiting, 0 failed, 9 skipped, 2 finished'
+    echo 'Nuke complete: 0 failed, 9 skipped, 2 finished.' ;;
+  failedrm)
+    item eu-central-1 EC2Instance i-0abc 'tag:Name: "leaked"' 'failed'
+    item eu-central-1 EC2Instance i-0abc 'tag:Name: "leaked"' 'removed'
+    echo 'There are resources in failed state, but none are ready for deletion, anymore.'
+    item global IAMRole tftest-runner 'Name: "tftest-runner"' 'failed'
+    echo 'DeleteConflict: Cannot delete entity, must remove roles from instance profile first.'
+    echo 'Error: failed'
+    exit 1 ;;
+esac
