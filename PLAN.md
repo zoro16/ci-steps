@@ -83,7 +83,7 @@ Usage looks like `uses: zoro16/ci-steps/lint/go@v1`. Each language gets its own 
 
    This matters on self-hosted, non-ephemeral runners.
 5. **Environment gates.** Deploy and release auth should use GitHub Environments with required reviewers. OIDC trust policies should match the `environment:` claim, not just the repo.
-6. **Tight OIDC trust conditions.** Match `sub` to `repo:org/name:environment:prod` (or `ref:refs/heads/main`). Never use a wildcard for the whole org.
+6. **Tight OIDC trust conditions.** Match `sub` to `repo:org@id/name@id:environment:prod` (or `ref:refs/heads/main`); older repositories have `repo:org/name:…` (README, "The `sub` claim"). Never use a wildcard for the whole org.
 
 ### 4.2 Auth actions
 
@@ -542,4 +542,5 @@ Two follow-ups from the security review: a registry image is scanned on every pl
   - Not run against a real account. GCP and Azure have no reaper.
 - **Found on the way:**
   - macOS's `/usr/bin/curl` 8.14.1 exits 0 with `-f --retry N` on a refused connection or a 404 (`--retry-all-errors`, or no retry, exits as it should). The new code checks the response, not only curl's exit status.
-  - `deploy/terraform`'s `gh_api` still trusts the exit status. `reviewed.sh` fails closed anyway, but `comment.sh` could report a failed post as posted on a macOS runner.
+  - `deploy/terraform`'s `gh_api` trusted the exit status, so `comment.sh` could report a failed post as posted on a macOS runner, and `metrics/dora` could report a failed call as no deployments. Fixed after v1.8.0: both go through `curl_ok` (`lib/common.sh`), which needs a 2xx status. `gh_list` also swallowed a failed page on every platform (`set -e` is off under `|| die`), so a second plan comment could be posted; it now fails. Tests: `test/curl-ok.sh`, `test/terraform-stacks.sh`.
+  - GitHub's immutable OIDC subjects (`repo:owner@id/name@id:…`) are the default for repositories created, renamed or transferred after 2026-07-15. The trust examples in the README and `terraform-stacks.yml` showed only the old format. Fixed after v1.8.0.

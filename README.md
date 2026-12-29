@@ -280,11 +280,28 @@ and pass `version-config: services/api/GitVersion.yml` and `tag-prefix: api/v` t
 
 VM setup (once): docker with compose, `jq`, the compose file with `image: ${IMAGE_DEVELOPMENT:-…}` per service, `/etc/ci-steps/agent.env` (`examples/gce-vm/agent.env`), `examples/gce-vm/install-agent.sh`, metadata `enable-guest-attributes=TRUE`, and the VM's service account allowed to read the registry. Because the VM pulls and the agent only accepts your registry, someone who can write the metadata still can't run an arbitrary image. Tested against a mock of the metadata server and GCE API (`deploy-gce` in the self-test), not yet on a real VM.
 
+### The `sub` claim: two formats
+
+Cloud trust policies match the `sub` claim of GitHub's OIDC token, and a repository's tokens have one of [two formats](https://docs.github.com/en/actions/reference/security/oidc):
+
+| Format | `sub` | Repositories |
+|---|---|---|
+| Immutable | `repo:acme@123456/infra@456789:ref:refs/heads/main` (owner id, repository id) | created, renamed or transferred after 2026-07-15, or opted in |
+| By name | `repo:acme/infra:ref:refs/heads/main` | older ones that haven't opted in |
+
+A policy written for one format doesn't match the other, so the sign-in is refused. Renaming or transferring an older repository changes its format: update its policies at the same time. To see which one a repository uses:
+
+```sh
+gh api repos/OWNER/REPO/actions/oidc/customization/sub   # use_immutable_subject, and sub_claim_prefix: how sub starts
+```
+
+Write the exact prefix, not a wildcard for the ids (`repo:acme*/infra*:…` also matches other owners and repositories). The `repository` claim is `acme/infra` in both formats, so the Vault role above needs no change.
+
 ### GCP: Workload Identity per environment, IAP SSH, Terraform cost
 
 Two ways into GCP from a workflow, both keyless:
 
-- **`auth/gcp`**: GitHub OIDC → Workload Identity → a service account (impersonation). Lock the provider to your organisation (`attribute_condition = "assertion.repository_owner_id == '<numeric id>'"`; the numeric id survives an org rename) and bind each service account to one repository **and GitHub Environment** (`principal://…/subject/repo:<org>/<repo>:environment:<env>`). Only jobs that run in that environment can impersonate it, so pull requests and other branches can't; protect the environment (required reviewers, deployment branches). Every ci-steps job that authenticates takes `environment` (`docker.yml`'s release job, `deploy-gce.yml`, `deploy.yml`).
+- **`auth/gcp`**: GitHub OIDC → Workload Identity → a service account (impersonation). Lock the provider to your organisation (`attribute_condition = "assertion.repository_owner_id == '<numeric id>'"`; the numeric id survives an org rename) and bind each service account to one repository **and GitHub Environment** (`principal://…/subject/repo:<org>@<org id>/<repo>@<repo id>:environment:<env>`, or `repo:<org>/<repo>:environment:<env>`: [two formats](#the-sub-claim-two-formats)). Only jobs that run in that environment can impersonate it, so pull requests and other branches can't; protect the environment (required reviewers, deployment branches). Every ci-steps job that authenticates takes `environment` (`docker.yml`'s release job, `deploy-gce.yml`, `deploy.yml`).
 - **`auth/gcp-ssh`** (after `auth/gcp`): SSH to VMs through **IAP with OS Login** as that service account. A fresh key is registered with OS Login for `ttl` and removed by `auth/cleanup`; host keys come from the VM's guest attributes. The service account needs `roles/iap.tunnelResourceAccessor` and `roles/compute.osAdminLogin` on the VMs it deploys to (not project-wide), `roles/compute.viewer`, and `roles/iam.serviceAccountUser` on each VM's own service account. `deploy-gce.yml` with `method: iap-ssh` and `compose-dir` deploys this way, with nothing installed on the VM; `method: agent` (below) needs `compute.instances.setMetadata` instead of SSH.
 
 ### SSH keys for private git dependencies
@@ -477,18 +494,18 @@ Status: the Android actions ran locally on a fixture app (AGP 9 and 8). The stor
 - Plans and drift checks sign in with `plan-role`. Only the apply job uses `apply-role`, only on `branch`, never for a pull request, and only with a plan id.
 - Every run that can't apply (pull requests, other branches) first asks AWS STS for `apply-role` with its own OIDC token. If STS hands it out, the run fails, because the apply role's trust policy would let a pull request change infrastructure.
 
-That last check exists because the workflow isn't the boundary: on a pull request, GitHub runs the workflow files of the pull request, which can be edited to call STS directly. Only the trust policies stop that, so they must say:
+That last check exists because the workflow isn't the boundary: on a pull request, GitHub runs the workflow files of the pull request, which can be edited to call STS directly. Only the trust policies stop that, so they must say (the repository's prefix in `sub` comes in [two formats](#the-sub-claim-two-formats)):
 
 ```jsonc
 // plan role: pull requests and every branch (plans, drift checks)
 "Condition": {
   "StringEquals": {"token.actions.githubusercontent.com:aud": "sts.amazonaws.com"},
-  "StringLike": {"token.actions.githubusercontent.com:sub": ["repo:acme/infra:pull_request", "repo:acme/infra:ref:refs/heads/*"]}
+  "StringLike": {"token.actions.githubusercontent.com:sub": ["repo:acme@123456/infra@456789:pull_request", "repo:acme@123456/infra@456789:ref:refs/heads/*"]}
 }
 // apply role: main only
 "Condition": {
   "StringEquals": {"token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-                   "token.actions.githubusercontent.com:sub": "repo:acme/infra:ref:refs/heads/main"}
+                   "token.actions.githubusercontent.com:sub": "repo:acme@123456/infra@456789:ref:refs/heads/main"}
 }
 ```
 

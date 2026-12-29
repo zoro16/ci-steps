@@ -63,6 +63,8 @@ jobs:
         run: test/oci.sh
       - name: deploy/container against fake aws, gcloud and az
         run: test/container.sh
+      - name: API calls whose curl exits 0 after a failure
+        run: test/curl-ok.sh
       - name: integration-test/aws-reaper against a fake aws-nuke, its configs read by the real one
         run: |
           source lib/common.sh && tool_fetch aws-nuke
@@ -1098,7 +1100,7 @@ jobs:
               apk add --no-cache jq curl git python3 openssl yq-go libstdc++ openssh-client-default openssh-keygen >/dev/null \
                 && git config --global --add safe.directory /w || exit 1
               rc=0
-              for t in portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins flux-wait deploy-checks ssh oci container reaper; do
+              for t in portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins flux-wait deploy-checks ssh oci container reaper curl-ok; do
                 echo "::group::test/$t.sh"
                 bash "test/$t.sh" || { rc=1; echo "::error::test/$t.sh failed on bash 3.2 with BusyBox"; }
                 echo "::endgroup::"
@@ -1136,7 +1138,7 @@ jobs:
           # The scripts start with "#!/usr/bin/env bash": put /bin/bash ahead of Homebrew's bash 5.
           mkdir -p "$RUNNER_TEMP/bash-3.2" && ln -sf /bin/bash "$RUNNER_TEMP/bash-3.2/bash" && export PATH="$RUNNER_TEMP/bash-3.2:$PATH"
           rc=0
-          for t in portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins flux-wait deploy-checks ssh oci container reaper; do
+          for t in portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins flux-wait deploy-checks ssh oci container reaper curl-ok; do
             echo "::group::test/$t.sh"
             /bin/bash "test/$t.sh" || { rc=1; echo "::error::test/$t.sh failed on macOS bash 3.2"; }
             echo "::endgroup::"
