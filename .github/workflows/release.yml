@@ -191,7 +191,7 @@ on:
 
 jobs:
   promote:
-    uses: zoro16/ci-steps/.github/workflows/promote.yml@v1
+    uses: $/.github/workflows/promote.yml
     permissions: {contents: write, packages: write, id-token: write}  # the most promote.yml asks for (checked before the run starts)
     with:
       version-config: ${{ inputs.version-config }}
@@ -213,7 +213,7 @@ jobs:
 
   production:
     needs: promote
-    uses: zoro16/ci-steps/.github/workflows/deploy.yml@v1
+    uses: $/.github/workflows/deploy.yml
     permissions: {contents: read, id-token: write}  # the most deploy.yml asks for (checked before the run starts)
     with:
       environment: ${{ inputs.production-environment }}
@@ -251,7 +251,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions: {}
     steps:
-      - uses: zoro16/ci-steps/notify/webhook@v1
+      - uses: $/notify/webhook
         with:
           webhooks: ${{ secrets.notify-webhooks }}
           jobs: ${{ toJSON(needs) }}

@@ -54,15 +54,15 @@ check pass '' -- FLUX_KS=flux-system/apps "${eks[@]}"
 check pass '' -- FLUX_KS=apps OVERLAY=apps/api/values-dev.yaml "${eks[@]}"
 
 # The steps after it: the EKS login runs for apply and for the Flux wait, each wait gets the commit and the digest.
-got=$(yq -o=json -I=0 '[.jobs.deploy.steps[] | select(.uses // "" | test("/(auth/aws|auth/kubernetes|auth/cleanup|deploy/kubernetes|deploy/argocd-wait|deploy/flux-wait)@"))
-  | {"key": (.uses | sub("^zoro16/ci-steps/"; "") | sub("@.*"; "")), "value": .if}] | from_entries' "$wf")
+got=$(yq -o=json -I=0 '[.jobs.deploy.steps[] | select(.uses // "" | test("/(auth/aws|auth/kubernetes|auth/cleanup|deploy/kubernetes|deploy/argocd-wait|deploy/flux-wait)$"))
+  | {"key": (.uses | sub("^\$/"; "")), "value": .if}] | from_entries' "$wf")
 want='{"auth/aws":"inputs.apply || inputs.flux-kustomization != '"''"'","auth/kubernetes":"inputs.apply || inputs.flux-kustomization != '"''"'","deploy/kubernetes":"inputs.apply","deploy/argocd-wait":"inputs.argocd-application != '"''"'","deploy/flux-wait":"inputs.flux-kustomization != '"''"'","auth/cleanup":"always() \u0026\u0026 (inputs.apply || inputs.flux-kustomization != '"''"')"}'
 if [[ $(jq -S . <<<"$got") == $(jq -S . <<<"$want") ]]; then ok "steps: the EKS login for apply and the Flux wait, cleanup always after either"
 else bad "step conditions: got $got"; fi
-got=$(yq -o=json -I=0 '.jobs.deploy.steps[] | select(.uses // "" | test("/deploy/flux-wait@")) | .with' "$wf")
+got=$(yq -o=json -I=0 '.jobs.deploy.steps[] | select(.uses // "" | test("/deploy/flux-wait$")) | .with' "$wf")
 want='{"kustomization":"${{ inputs.flux-kustomization }}","helm-release":"${{ inputs.flux-helm-release }}","digest":"${{ inputs.digest }}","revision":"${{ steps.manifests.outputs.commit }}","reconcile":"${{ inputs.flux-reconcile }}","timeout":"${{ inputs.flux-timeout }}"}'
 if [[ $(jq -S . <<<"$got") == $(jq -S . <<<"$want") ]]; then ok "deploy/flux-wait: the inputs, this commit and the digest"; else bad "deploy/flux-wait with: $got"; fi
-got=$(yq -o=json -I=0 '.jobs.deploy.steps[] | select(.uses // "" | test("/deploy/argocd-wait@")) | .with | {"digest": .digest, "revision": .revision}' "$wf")
+got=$(yq -o=json -I=0 '.jobs.deploy.steps[] | select(.uses // "" | test("/deploy/argocd-wait$")) | .with | {"digest": .digest, "revision": .revision}' "$wf")
 if [[ $got == '{"digest":"${{ inputs.digest }}","revision":"${{ steps.manifests.outputs.commit }}"}' ]]; then ok "deploy/argocd-wait: this commit and the digest"; else bad "deploy/argocd-wait with: $got"; fi
 
 # The callers pass each environment's own waits through.
@@ -77,10 +77,10 @@ done
 # it checks again, with the same image, that nothing newer landed.
 got=$(yq -o=json -I=0 '[.jobs.dev.with."refuse-older", .jobs.staging.with."refuse-older"]' .github/workflows/cd.yml)
 if [[ $got == '[true,true]' ]]; then ok "cd.yml: dev and staging refuse an older version"; else bad "cd.yml refuse-older: $got"; fi
-got=$(yq -o=json -I=0 '[.jobs.deploy.steps[] | select(.uses // "" | test("/deploy/(manifests|kubernetes)@")) | {"uses": .uses, "if": .if, "with": .with}]' "$wf")
-if jq -e 'length == 3 and (.[0].uses | contains("/manifests@")) and .[0].if == null and .[0].with."refuse-older" == "${{ inputs.refuse-older }}"
-  and (.[1].uses | contains("/manifests@")) and .[1].if == "inputs.apply && inputs.refuse-older" and .[1].with."refuse-older" == "true"
-  and ((.[0].with | del(.mode, .message, ."refuse-older")) == (.[1].with | del(."refuse-older"))) and (.[2].uses | contains("/kubernetes@"))' <<<"$got" >/dev/null; then
+got=$(yq -o=json -I=0 '[.jobs.deploy.steps[] | select(.uses // "" | test("/deploy/(manifests|kubernetes)$")) | {"uses": .uses, "if": .if, "with": .with}]' "$wf")
+if jq -e 'length == 3 and (.[0].uses | endswith("/manifests")) and .[0].if == null and .[0].with."refuse-older" == "${{ inputs.refuse-older }}"
+  and (.[1].uses | endswith("/manifests")) and .[1].if == "inputs.apply && inputs.refuse-older" and .[1].with."refuse-older" == "true"
+  and ((.[0].with | del(.mode, .message, ."refuse-older")) == (.[1].with | del(."refuse-older"))) and (.[2].uses | endswith("/kubernetes"))' <<<"$got" >/dev/null; then
   ok "deploy.yml: checks for a newer version again right before it applies"
 else bad "deploy.yml refuse-older steps: $got"; fi
 

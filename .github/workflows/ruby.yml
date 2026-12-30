@@ -99,12 +99,12 @@ jobs:
       # Triggered by a release tag (GitHub Flow): the tag is the version, and it must be on main.
       - id: tag
         if: github.ref_type == 'tag'
-        uses: zoro16/ci-steps/version/tag@v1
+        uses: $/version/tag
         with:
           tag-prefix: ${{ inputs.tag-prefix }}
       - id: v
         if: github.ref_type != 'tag'
-        uses: zoro16/ci-steps/version@v1
+        uses: $/version
         with:
           config-file: ${{ inputs.version-config }}
 
@@ -118,10 +118,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: zoro16/ci-steps/setup/ruby@v1
+      - uses: $/setup/ruby
         with:
           working-directory: ${{ inputs.working-directory }}
-      - uses: zoro16/ci-steps/lint/ruby@v1
+      - uses: $/lint/ruby
         with:
           working-directory: ${{ inputs.working-directory }}
 
@@ -135,10 +135,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: zoro16/ci-steps/setup/ruby@v1
+      - uses: $/setup/ruby
         with:
           working-directory: ${{ inputs.working-directory }}
-      - uses: zoro16/ci-steps/unit-test/ruby@v1
+      - uses: $/unit-test/ruby
         with:
           working-directory: ${{ inputs.working-directory }}
 
@@ -152,10 +152,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: zoro16/ci-steps/setup/ruby@v1
+      - uses: $/setup/ruby
         with:
           working-directory: ${{ inputs.working-directory }}
-      - uses: zoro16/ci-steps/integration-test/ruby@v1
+      - uses: $/integration-test/ruby
         with:
           working-directory: ${{ inputs.working-directory }}
 
@@ -171,7 +171,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: zoro16/ci-steps/static-analysis/codeql@v1
+      - uses: $/static-analysis/codeql
         with:
           language: ruby
           working-directory: ${{ inputs.working-directory }}
@@ -189,7 +189,7 @@ jobs:
         with:
           fetch-depth: 0  # the secret scan reads every commit, not only the newest
           persist-credentials: false
-      - uses: zoro16/ci-steps/vuln-scan/common@v1
+      - uses: $/vuln-scan/common
         with:
           working-directory: ${{ inputs.working-directory }}
           upload-sarif: ${{ inputs.codeql }}
@@ -212,12 +212,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: zoro16/ci-steps/setup/ruby@v1
+      - uses: $/setup/ruby
         with:
           working-directory: ${{ inputs.working-directory }}
       - id: gem
         name: gem build at the release version
-        uses: zoro16/ci-steps/release/gem@v1
+        uses: $/release/gem
         with:
           version: ${{ needs.version.outputs.semver }}
           working-directory: ${{ inputs.working-directory }}
@@ -250,7 +250,7 @@ jobs:
       - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with:
           ruby-version: ruby
-      - uses: zoro16/ci-steps/release/gem@v1
+      - uses: $/release/gem
         with:
           version: ${{ needs.version.outputs.semver }}
           gem: ${{ steps.gem.outputs.file }}
@@ -258,7 +258,7 @@ jobs:
           trusted-publisher-role: ${{ inputs.trusted-publisher-role }}
           dry-run: ${{ inputs.dry-run }}
       - id: gh
-        uses: zoro16/ci-steps/release/github@v1
+        uses: $/release/github
         with:
           tag-prefix: ${{ inputs.tag-prefix }}
           version: ${{ needs.version.outputs.semver }}
@@ -271,7 +271,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions: {}
     steps:
-      - uses: zoro16/ci-steps/notify/webhook@v1
+      - uses: $/notify/webhook
         with:
           webhooks: ${{ secrets.notify-webhooks }}
           jobs: ${{ toJSON(needs) }}

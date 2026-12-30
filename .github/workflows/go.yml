@@ -97,12 +97,12 @@ jobs:
       # Triggered by a release tag (GitHub Flow): the tag is the version, and it must be on main.
       - id: tag
         if: github.ref_type == 'tag'
-        uses: zoro16/ci-steps/version/tag@v1
+        uses: $/version/tag
         with:
           tag-prefix: ${{ inputs.tag-prefix }}
       - id: v
         if: github.ref_type != 'tag'
-        uses: zoro16/ci-steps/version@v1
+        uses: $/version
         with:
           config-file: ${{ inputs.version-config }}
 
@@ -116,10 +116,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: zoro16/ci-steps/setup/go@v1
+      - uses: $/setup/go
         with:
           working-directory: ${{ inputs.working-directory }}
-      - uses: zoro16/ci-steps/lint/go@v1
+      - uses: $/lint/go
         with:
           working-directory: ${{ inputs.working-directory }}
 
@@ -133,10 +133,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: zoro16/ci-steps/setup/go@v1
+      - uses: $/setup/go
         with:
           working-directory: ${{ inputs.working-directory }}
-      - uses: zoro16/ci-steps/unit-test/go@v1
+      - uses: $/unit-test/go
         with:
           working-directory: ${{ inputs.working-directory }}
 
@@ -150,10 +150,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: zoro16/ci-steps/setup/go@v1
+      - uses: $/setup/go
         with:
           working-directory: ${{ inputs.working-directory }}
-      - uses: zoro16/ci-steps/integration-test/go@v1
+      - uses: $/integration-test/go
         with:
           working-directory: ${{ inputs.working-directory }}
 
@@ -169,10 +169,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: zoro16/ci-steps/setup/go@v1
+      - uses: $/setup/go
         with:
           working-directory: ${{ inputs.working-directory }}
-      - uses: zoro16/ci-steps/static-analysis/go@v1
+      - uses: $/static-analysis/go
         with:
           working-directory: ${{ inputs.working-directory }}
           codeql: ${{ inputs.codeql }}
@@ -190,13 +190,13 @@ jobs:
         with:
           fetch-depth: 0  # the secret scan reads every commit, not only the newest
           persist-credentials: false
-      - uses: zoro16/ci-steps/setup/go@v1
+      - uses: $/setup/go
         with:
           working-directory: ${{ inputs.working-directory }}
-      - uses: zoro16/ci-steps/vuln-scan/go@v1
+      - uses: $/vuln-scan/go
         with:
           working-directory: ${{ inputs.working-directory }}
-      - uses: zoro16/ci-steps/vuln-scan/common@v1
+      - uses: $/vuln-scan/common
         with:
           working-directory: ${{ inputs.working-directory }}
           upload-sarif: ${{ inputs.codeql }}
@@ -225,7 +225,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - if: inputs.goreleaser
-        uses: zoro16/ci-steps/setup/go@v1
+        uses: $/setup/go
         with:
           working-directory: ${{ inputs.working-directory }}
           cache: 'false'  # the ci job runs dependency code and can write the cache; never build a release from it
@@ -235,13 +235,13 @@ jobs:
           VERSION: ${{ needs.version.outputs.semver }}
         run: git tag -f "v$VERSION"
       - if: inputs.goreleaser
-        uses: zoro16/ci-steps/release/goreleaser@v1
+        uses: $/release/goreleaser
         with:
           working-directory: ${{ inputs.working-directory }}
           snapshot: ${{ inputs.dry-run }}
       - id: gh
         if: ${{ !inputs.goreleaser }}
-        uses: zoro16/ci-steps/release/github@v1
+        uses: $/release/github
         with:
           tag-prefix: ${{ inputs.tag-prefix }}
           version: ${{ needs.version.outputs.semver }}
@@ -254,7 +254,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions: {}
     steps:
-      - uses: zoro16/ci-steps/notify/webhook@v1
+      - uses: $/notify/webhook
         with:
           webhooks: ${{ secrets.notify-webhooks }}
           jobs: ${{ toJSON(needs) }}

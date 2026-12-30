@@ -107,13 +107,13 @@ jobs:
       # where every image was built, scanned and signed; a tag anywhere else has nothing tested to promote.
       - id: tag
         if: github.ref_type == 'tag'
-        uses: zoro16/ci-steps/version/tag@v1
+        uses: $/version/tag
         with:
           tag-prefix: ${{ inputs.tag-prefix }}
           ref: ${{ inputs.signed-ref }}
       - id: v
         if: github.ref_type != 'tag'
-        uses: zoro16/ci-steps/version@v1
+        uses: $/version
         with:
           config-file: ${{ inputs.version-config }}
 
@@ -132,9 +132,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: zoro16/ci-steps/setup/docker@v1
+      - uses: $/setup/docker
       - if: inputs.aws-role != ''
-        uses: zoro16/ci-steps/auth/aws@v1
+        uses: $/auth/aws
         with:
           role-to-assume: ${{ inputs.aws-role }}
           region: ${{ inputs.aws-region }}
@@ -142,13 +142,13 @@ jobs:
         env:
           IMAGE: ${{ inputs.image }}
         run: echo "host=${IMAGE%%/*}" >>"$GITHUB_OUTPUT"
-      - uses: zoro16/ci-steps/auth/registry@v1
+      - uses: $/auth/registry
         with:
           registry: ${{ steps.registry.outputs.host }}
           username: ${{ inputs.registry-username }}
           password: ${{ secrets.registry-password }}
       - id: promote
-        uses: zoro16/ci-steps/release/docker-promote@v1
+        uses: $/release/docker-promote
         with:
           image: ${{ inputs.image }}
           version: ${{ needs.version.outputs.semver }}
@@ -160,9 +160,9 @@ jobs:
           scan: ${{ inputs.scan }}
       - id: gh
         if: inputs.github-release
-        uses: zoro16/ci-steps/release/github@v1
+        uses: $/release/github
         with:
           tag-prefix: ${{ inputs.tag-prefix }}
           version: ${{ needs.version.outputs.semver }}
       - if: always()
-        uses: zoro16/ci-steps/auth/cleanup@v1
+        uses: $/auth/cleanup

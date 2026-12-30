@@ -4,7 +4,7 @@ A library of reusable GitHub Actions **composite actions**. Each action is one C
 
 **Stages:** auth → version → lint → unit test → integration test → static analysis → vulnerability scan → deploy → release.
 **Languages:** Ruby, Node.js, C#, Terraform modules, Rust, Go, Docker, and mobile apps (React Native / Expo, Capacitor, Cordova, native) for Android (Google Play, Huawei AppGallery) and iOS (App Store).
-**Forges:** GitHub (and GHES); the composite actions also run on Forgejo / Gitea Actions.
+**Forges:** GitHub (on GHES the composite actions only: the standard pipelines use `$/`, which GHES lacks); the composite actions also run on Forgejo / Gitea Actions.
 **Versioning:** GitVersion for every language.
 
 ---
@@ -277,7 +277,7 @@ jobs:
 | 2 ✅ | Full stage set for the **two most-used languages** (Node.js + Docker), plus `auth/registry` and the cloud auth (aws/azure/gcp) you actually use | Two real repos migrated |
 | 3 ✅ | Fix the input conventions from phase 2 pain points | Conventions written down and checked in CI |
 | 4 ✅ | Remaining languages (mostly copy-and-adapt), Docker, `auth/kerberos`, `auth/ldap`, `auth/oidc-exchange`, `auth/kubernetes` | All matrix cells that apply are filled (mobile native builds: added 2026-12-23) |
-| → v1 ✅ | Push; GitHub CI green; one real repo per language family migrated; tag `v1` | Tagged (`v1.0.0` to `v1.9.1`). Met: self-test on GitHub, the sandbox image path (OIDC, cosign). Not met: CodeQL / SARIF upload (private repo, see §13), one real repo per language family |
+| → v1 ✅ | Push; GitHub CI green; one real repo per language family migrated; tag `v1` | Tagged (`v1.0.0` to `v1.10.0`). Met: self-test on GitHub, the sandbox image path (OIDC, cosign). Not met: CodeQL / SARIF upload (private repo, see §13), one real repo per language family |
 | 5 ✅ | Optional standard pipelines (reusable workflows) per language | Each tested end to end under act (release as a dry run) |
 
 Not every cell of the 8 languages × 9 stages matrix applies (e.g. deploy for a Terraform module or library crate). Build only the cells someone needs.
@@ -319,7 +319,7 @@ There are no generated per-action READMEs: each `action.yml` description plus th
 - **Known gaps:** `release/goreleaser` only runs as a snapshot (a real run needs a pushed tag). The cloud kubeconfig methods (eks/aks/gke) and trusted publishing need real accounts and are lint-only. `auth/kerberos` and `auth/ldap` are Linux-only.
 
 **Phase 5 (done, 2026-12-17):** reusable workflows `.github/workflows/{node,go,rust,ruby,dotnet,terraform,docker}.yml`. Each stage is its own job, chained with `needs:` (version → lint → unit-test → integration-test → static-analysis → vuln-scan → package → release). Stage jobs get no secrets and no OIDC token; `release` publishes the artifact the `package` stage built. Every job after `version` runs on `!cancelled() && !failure()`: the default `success()` counts every ancestor, so one stage skipped by an input would otherwise skip the rest of the chain (package and release included). Docker passes the built image between stages as an artifact (`docker save`/`docker load`), so every stage tests the same image. This is the job-level isolation the phase 4 security review asked for. Decisions and findings:
-- **Self-reference is `zoro16/ci-steps/<path>@v1`.** A reusable workflow's `github` context belongs to the caller. The only way to find its own repo and SHA is OIDC claims, which would put `id-token: write` back into the build job. Forks rename the reference with one sed (README).
+- **Self-reference is `zoro16/ci-steps/<path>@v1`.** A reusable workflow's `github` context belongs to the caller. The only way to find its own repo and SHA is OIDC claims, which would put `id-token: write` back into the build job. Forks rename the reference with one sed (README). *Replaced on 2026-12-30 by `$/<path>`: see "Pinned pipelines" below.*
 - **Release actions gained prebuilt-artifact modes:** `release/npm` `package` (a tarball, no lifecycle scripts), `release/gem` `gem`, `release/nuget` `package-dir`, `release/crate` `verify: false`, and `release/github` `dry-run`.
 - **`version` `disable-normalization` now defaults to `auto`:** normalization is skipped only when the clone has no remote.
 - **Bugs the standard pipeline runs found in `vuln-scan/common`:**
@@ -566,3 +566,10 @@ Two follow-ups from the security review: a registry image is scanned on every pl
 - **`vuln-scan/dotnet` failed on any severity:** its jq threshold was an error. The script moved to `audit.sh`.
 - **`integration-test/aws-reaper` failed after a large sweep** (`| head -300` and SIGPIPE).
 - **README:** `ci.yml` and `cd.yml` take no `tag-prefix`.
+
+**Pinned pipelines (2026-12-30):** a caller that pinned a standard pipeline to a commit still ran whatever `v1` pointed at inside it, because the pipelines called their own actions as `zoro16/ci-steps/<path>@v1`. They use GitHub's `$/<path>` now (generally available since July 2026): this repository at the running commit.
+- **Proven on GitHub:** five test repositories called the pipelines by commit, and the job logs show every inner action and nested workflow at that commit. An image signed by a nested `docker.yml` still verifies when it is promoted.
+- **The self-test runs the standard pipelines on GitHub now,** from the commit under test. Before, they ran only under act. The first run found a bug: `mobile.yml` with `platforms: android` failed on pull requests over the default store `app-store`, though only a release uploads anything.
+- **Needs** runner 2.336.0, and github.com or ghe.com. GitHub Enterprise Server has no `$/`.
+- **Tools that don't know `$/` yet:** actionlint 1.7.12 (`lint/workflows` leaves out its two messages about it, also for callers) and act 0.2.99 (`test/act.sh` gives it a rewritten snapshot).
+- `test/conventions.sh` refuses `zoro16/ci-steps/...@v1` in a pipeline.

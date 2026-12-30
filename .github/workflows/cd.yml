@@ -224,7 +224,7 @@ on:
 
 jobs:
   image:
-    uses: zoro16/ci-steps/.github/workflows/docker.yml@v1
+    uses: $/.github/workflows/docker.yml
     permissions: {contents: write, actions: read, security-events: write, packages: write, id-token: write}  # the most docker.yml asks for (checked before the run starts)
     with:
       version-config: ${{ inputs.version-config }}
@@ -251,7 +251,7 @@ jobs:
 
   dev:
     needs: image
-    uses: zoro16/ci-steps/.github/workflows/deploy.yml@v1
+    uses: $/.github/workflows/deploy.yml
     permissions: {contents: read, id-token: write}  # the most deploy.yml asks for (checked before the run starts)
     with:
       environment: ${{ inputs.dev-environment }}
@@ -285,7 +285,7 @@ jobs:
   staging:
     needs: [image, dev]
     if: inputs.staging-overlay != ''
-    uses: zoro16/ci-steps/.github/workflows/deploy.yml@v1
+    uses: $/.github/workflows/deploy.yml
     permissions: {contents: read, id-token: write}  # the most deploy.yml asks for (checked before the run starts)
     with:
       environment: ${{ inputs.staging-environment }}
@@ -323,7 +323,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions: {}
     steps:
-      - uses: zoro16/ci-steps/notify/webhook@v1
+      - uses: $/notify/webhook
         with:
           webhooks: ${{ secrets.notify-webhooks }}
           jobs: ${{ toJSON(needs) }}

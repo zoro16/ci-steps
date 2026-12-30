@@ -81,20 +81,20 @@ jobs:
     outputs:
       deploy-id: ${{ steps.deploy.outputs.deploy-id }}
     steps:
-      - uses: zoro16/ci-steps/auth/gcp@v1
+      - uses: $/auth/gcp
         with:
           workload-identity-provider: ${{ inputs.workload-identity-provider }}
           service-account: ${{ inputs.service-account }}
           project-id: ${{ inputs.project }}
       - if: inputs.method == 'iap-ssh'
-        uses: zoro16/ci-steps/auth/gcp-ssh@v1
+        uses: $/auth/gcp-ssh
         with:
           project: ${{ inputs.project }}
           zone: ${{ inputs.zone }}
           instances: ${{ inputs.instances }}
           ttl: 30m
       - id: deploy
-        uses: zoro16/ci-steps/deploy/gce@v1
+        uses: $/deploy/gce
         with:
           project: ${{ inputs.project }}
           zone: ${{ inputs.zone }}
@@ -104,5 +104,5 @@ jobs:
           timeout: ${{ inputs.timeout }}
           method: ${{ inputs.method }}
           compose-dir: ${{ inputs.compose-dir }}
-      - uses: zoro16/ci-steps/auth/cleanup@v1
+      - uses: $/auth/cleanup
         if: always()

@@ -99,12 +99,12 @@ jobs:
       # Triggered by a release tag (GitHub Flow): the tag is the version, and it must be on main.
       - id: tag
         if: github.ref_type == 'tag'
-        uses: zoro16/ci-steps/version/tag@v1
+        uses: $/version/tag
         with:
           tag-prefix: ${{ inputs.tag-prefix }}
       - id: v
         if: github.ref_type != 'tag'
-        uses: zoro16/ci-steps/version@v1
+        uses: $/version
         with:
           config-file: ${{ inputs.version-config }}
 
@@ -118,10 +118,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: zoro16/ci-steps/setup/rust@v1
+      - uses: $/setup/rust
         with:
           working-directory: ${{ inputs.working-directory }}
-      - uses: zoro16/ci-steps/lint/rust@v1
+      - uses: $/lint/rust
         with:
           working-directory: ${{ inputs.working-directory }}
 
@@ -135,10 +135,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: zoro16/ci-steps/setup/rust@v1
+      - uses: $/setup/rust
         with:
           working-directory: ${{ inputs.working-directory }}
-      - uses: zoro16/ci-steps/unit-test/rust@v1
+      - uses: $/unit-test/rust
         with:
           working-directory: ${{ inputs.working-directory }}
 
@@ -152,10 +152,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: zoro16/ci-steps/setup/rust@v1
+      - uses: $/setup/rust
         with:
           working-directory: ${{ inputs.working-directory }}
-      - uses: zoro16/ci-steps/integration-test/rust@v1
+      - uses: $/integration-test/rust
         with:
           working-directory: ${{ inputs.working-directory }}
 
@@ -171,7 +171,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: zoro16/ci-steps/static-analysis/codeql@v1
+      - uses: $/static-analysis/codeql
         with:
           language: rust
           working-directory: ${{ inputs.working-directory }}
@@ -189,7 +189,7 @@ jobs:
         with:
           fetch-depth: 0  # the secret scan reads every commit, not only the newest
           persist-credentials: false
-      - uses: zoro16/ci-steps/vuln-scan/common@v1
+      - uses: $/vuln-scan/common
         with:
           working-directory: ${{ inputs.working-directory }}
           upload-sarif: ${{ inputs.codeql }}
@@ -212,11 +212,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: zoro16/ci-steps/setup/rust@v1
+      - uses: $/setup/rust
         with:
           working-directory: ${{ inputs.working-directory }}
       - name: verify the package builds at the release version (no token here)
-        uses: zoro16/ci-steps/release/crate@v1
+        uses: $/release/crate
         with:
           version: ${{ needs.version.outputs.semver }}
           working-directory: ${{ inputs.working-directory }}
@@ -237,11 +237,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: zoro16/ci-steps/setup/rust@v1
+      - uses: $/setup/rust
         with:
           working-directory: ${{ inputs.working-directory }}
           cache: 'false'  # the ci job runs build scripts and can write the cache
-      - uses: zoro16/ci-steps/release/crate@v1
+      - uses: $/release/crate
         with:
           version: ${{ needs.version.outputs.semver }}
           working-directory: ${{ inputs.working-directory }}
@@ -250,7 +250,7 @@ jobs:
           verify: 'false'
           dry-run: ${{ inputs.dry-run }}
       - id: gh
-        uses: zoro16/ci-steps/release/github@v1
+        uses: $/release/github
         with:
           tag-prefix: ${{ inputs.tag-prefix }}
           version: ${{ needs.version.outputs.semver }}
@@ -263,7 +263,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions: {}
     steps:
-      - uses: zoro16/ci-steps/notify/webhook@v1
+      - uses: $/notify/webhook
         with:
           webhooks: ${{ secrets.notify-webhooks }}
           jobs: ${{ toJSON(needs) }}

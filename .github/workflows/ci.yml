@@ -104,7 +104,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: zoro16/ci-steps/lint/workflows@v1
+      - uses: $/lint/workflows
         with:
           upload-sarif: ${{ inputs.codeql }}
       - if: always()
@@ -117,7 +117,7 @@ jobs:
   node:
     needs: check
     if: inputs.language == 'node'
-    uses: zoro16/ci-steps/.github/workflows/node.yml@v1
+    uses: $/.github/workflows/node.yml
     permissions: {contents: write, actions: read, security-events: write, id-token: write}  # the most node.yml asks for (checked before the run starts)
     with:
       version-config: ${{ inputs.version-config }}
@@ -129,7 +129,7 @@ jobs:
   go:
     needs: check
     if: inputs.language == 'go'
-    uses: zoro16/ci-steps/.github/workflows/go.yml@v1
+    uses: $/.github/workflows/go.yml
     permissions: {contents: write, actions: read, security-events: write}  # the most go.yml asks for (checked before the run starts)
     with:
       version-config: ${{ inputs.version-config }}
@@ -141,7 +141,7 @@ jobs:
   rust:
     needs: check
     if: inputs.language == 'rust'
-    uses: zoro16/ci-steps/.github/workflows/rust.yml@v1
+    uses: $/.github/workflows/rust.yml
     permissions: {contents: write, actions: read, security-events: write, id-token: write}  # the most rust.yml asks for (checked before the run starts)
     with:
       version-config: ${{ inputs.version-config }}
@@ -153,7 +153,7 @@ jobs:
   ruby:
     needs: check
     if: inputs.language == 'ruby'
-    uses: zoro16/ci-steps/.github/workflows/ruby.yml@v1
+    uses: $/.github/workflows/ruby.yml
     permissions: {contents: write, actions: read, security-events: write, id-token: write}  # the most ruby.yml asks for (checked before the run starts)
     with:
       version-config: ${{ inputs.version-config }}
@@ -165,7 +165,7 @@ jobs:
   dotnet:
     needs: check
     if: inputs.language == 'dotnet'
-    uses: zoro16/ci-steps/.github/workflows/dotnet.yml@v1
+    uses: $/.github/workflows/dotnet.yml
     permissions: {contents: write, actions: read, security-events: write, id-token: write}  # the most dotnet.yml asks for (checked before the run starts)
     with:
       version-config: ${{ inputs.version-config }}
@@ -177,7 +177,7 @@ jobs:
   terraform:
     needs: check
     if: inputs.language == 'terraform'
-    uses: zoro16/ci-steps/.github/workflows/terraform.yml@v1
+    uses: $/.github/workflows/terraform.yml
     permissions: {contents: write, actions: read, security-events: write}  # the most terraform.yml asks for (checked before the run starts)
     with:
       version-config: ${{ inputs.version-config }}
@@ -190,7 +190,7 @@ jobs:
   image:
     needs: [node, go, rust, ruby, dotnet, terraform]
     if: ${{ !cancelled() && !failure() && inputs.docker }}
-    uses: zoro16/ci-steps/.github/workflows/docker.yml@v1
+    uses: $/.github/workflows/docker.yml
     permissions: {contents: write, actions: read, security-events: write, packages: write, id-token: write}  # the most docker.yml asks for (checked before the run starts)
     with:
       version-config: ${{ inputs.version-config }}

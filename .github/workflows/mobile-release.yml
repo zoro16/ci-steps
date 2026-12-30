@@ -140,17 +140,17 @@ jobs:
       # A release tag must be <prefix><semver> on the branch CD builds on.
       - id: tag
         if: github.ref_type == 'tag'
-        uses: zoro16/ci-steps/version/tag@v1
+        uses: $/version/tag
         with:
           tag-prefix: ${{ inputs.tag-prefix }}
           ref: ${{ inputs.signed-ref }}
       - id: v
         if: github.ref_type != 'tag'
-        uses: zoro16/ci-steps/version@v1
+        uses: $/version
         with:
           config-file: ${{ inputs.version-config }}
       - id: n
-        uses: zoro16/ci-steps/version/build-number@v1
+        uses: $/version/build-number
         with:
           ref: ${{ inputs.signed-ref }}
           offset: ${{ inputs.build-number-offset }}
@@ -163,7 +163,7 @@ jobs:
     environment: ${{ inputs.environment }}
     permissions: {}
     steps:
-      - uses: zoro16/ci-steps/release/google-play@v1
+      - uses: $/release/google-play
         with:
           package-name: ${{ inputs.package-name }}
           version-code: ${{ needs.version.outputs.build-number }}
@@ -187,7 +187,7 @@ jobs:
         run: |
           [[ $SEMVER =~ ^([0-9]+\.[0-9]+\.[0-9]+) ]] || { echo "::error::not a semver: $SEMVER"; exit 1; }
           echo "version=${BASH_REMATCH[1]}" >>"$GITHUB_OUTPUT"
-      - uses: zoro16/ci-steps/release/app-store@v1
+      - uses: $/release/app-store
         with:
           mode: submit
           bundle-id: ${{ inputs.bundle-id }}
@@ -233,7 +233,7 @@ jobs:
           set -- "$d"/*-"$BUILD"*-signed."$FORMAT"
           [[ -f $1 ]] || { echo "::error::no signed .$FORMAT with build number $BUILD in $d"; ls -R "$RUNNER_TEMP/signed"; exit 1; }
           echo "file=$1" >>"$GITHUB_OUTPUT"
-      - uses: zoro16/ci-steps/release/appgallery@v1
+      - uses: $/release/appgallery
         with:
           package-name: ${{ inputs.package-name }}
           file: ${{ steps.file.outputs.file }}
@@ -249,7 +249,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: zoro16/ci-steps/release/github@v1
+      - uses: $/release/github
         with:
           tag-prefix: ${{ inputs.tag-prefix }}
           version: ${{ needs.version.outputs.semver }}
@@ -260,7 +260,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions: {}
     steps:
-      - uses: zoro16/ci-steps/notify/webhook@v1
+      - uses: $/notify/webhook
         with:
           webhooks: ${{ secrets.notify-webhooks }}
           jobs: ${{ toJSON(needs) }}

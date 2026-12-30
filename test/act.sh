@@ -30,23 +30,45 @@ if [[ -n $src ]]; then
   done
 fi
 
-# The standard pipelines call this repo's actions as zoro16/ci-steps/<path>@v1. act's --local-repository would
-# switch it to in-memory clones of every action (codeql-action alone exhausts RAM), so instead: snapshot the working
-# tree into a throwaway git repo tagged v1, and point act's offline cache entry for each such action at it.
+# act runs in a copy of the checkout, so nothing a job leaves behind (rewritten versions, root-owned files) reaches the
+# checkout. The copy is a clone, with the history the version checks read, plus the working tree as one more commit.
+copy=$cache/self-checkout
+if [[ -d $copy ]]; then docker run --rm -v "$cache:$cache" "$IMAGE" rm -rf "$copy"; fi  # the containers' root owns some of it
+git clone -q --no-hardlinks . "$copy"
+if url=$(git remote get-url origin 2>/dev/null); then git -C "$copy" remote set-url origin "$url"; fi  # act takes github.repository from it
+git -C "$copy" rm -rq --cached . && find "$copy" -mindepth 1 -maxdepth 1 -not -name .git -exec rm -rf {} +
+while IFS= read -r -d '' f; do
+  # Skips files deleted but not yet staged.
+  if [[ -e $f ]]; then mkdir -p "$copy/$(dirname "$f")" && cp -- "$f" "$copy/$f"; fi
+done < <(git ls-files -z --cached --others --exclude-standard)
+git -C "$copy" add -A
+git -C "$copy" -c user.name=act -c user.email=act@localhost commit -q --allow-empty -m "working tree"
+
+# act's --local-repository would switch it to in-memory clones of every action (codeql-action alone exhausts RAM), so
+# instead: a second copy, without history, tagged v1, and act's offline cache entry for each such action points at it.
 self=$cache/self-snapshot
 rm -rf "$self" && mkdir -p "$self"
-while IFS= read -r -d '' f; do
-  # Skips files deleted but not yet staged, and the top-level .gitignore: act deletes an action's .gitignore before
-  # copying it, and with every action pointing at this one snapshot, parallel jobs race on that delete.
-  if [[ -e $f && $f != .gitignore ]]; then mkdir -p "$self/$(dirname "$f")" && cp -- "$f" "$self/$f"; fi
-done < <(git ls-files -z --cached --others --exclude-standard)
+# Without the top-level .gitignore: act deletes an action's .gitignore before copying it, and with every action pointing
+# at this one snapshot, parallel jobs race on that delete.
+git -C "$copy" archive HEAD | tar -x -C "$self" && rm -f "$self/.gitignore"
+# The standard pipelines call this repo's actions as $/<path>, which act doesn't know yet (nektos/act#6189). So in the
+# snapshot they are zoro16/ci-steps/<path>@v1, and the jobs call the pipelines of the snapshot ($callers), not of the
+# copy: the copy stays as it is, for the jobs that check this repository's own files.
+# ponytail: delete when act resolves $/ itself.
+callers=$cache/self-callers
+rm -rf "$callers" && mkdir -p "$callers"
+for f in "$self"/.github/workflows/*.yml; do
+  sed -E 's#^([[:space:]]*(- )?uses: )\$/([^[:space:]]+)#\1zoro16/ci-steps/\3@v1#' "$f" >"$f.act" && mv "$f.act" "$f"
+done
+for f in "${WFS[@]}"; do
+  sed -E 's#^([[:space:]]*uses: )\./(\.github/workflows/[^[:space:]]+)#\1zoro16/ci-steps/\2@v1#' "$f" >"$callers/${f##*/}"
+done
 git -C "$self" init -q && git -C "$self" add -A
 git -C "$self" -c user.name=act -c user.email=act@localhost commit -qm snapshot && git -C "$self" tag v1
 while IFS= read -r path; do
   ln -sfn "$self" "$actions/zoro16-ci-steps-${path//\//-}@v1"
-done < <(grep -rhoE 'zoro16/ci-steps/[a-z/-]+@v1' .github/workflows | sed -E 's#zoro16/ci-steps/(.*)@v1#\1#' | sort -u)
-# Reusable workflows calling zoro16/ci-steps/.github/workflows/x.yml@v1 (ci.yml, cd.yml, release.yml) are cloned
-# per repository and ref, not per path.
+done < <(grep -rhoE 'zoro16/ci-steps/[a-z/-]+@v1' "$self/.github/workflows" | sed -E 's#zoro16/ci-steps/(.*)@v1#\1#' | sort -u)
+# Reusable workflows (ci.yml, cd.yml and release.yml call others) are cloned per repository and ref, not per path.
 ln -sfn "$self" "$actions/zoro16-ci-steps@v1"
 
 # act 0.2.99's artifact server speaks only the v4 artifact protocol: it rejects upload-artifact v7's mime_type field.
@@ -75,14 +97,11 @@ act_args=(push --bind --pull=false --action-offline-mode -P "ubuntu-latest=$IMAG
 jobs=("$@")
 [[ ${#jobs[@]} -gt 0 ]] || while IFS= read -r j; do jobs+=("$j"); done < <(for w in "${WFS[@]}"; do yq -r '.jobs | keys | .[]' "$w"; done)
 # Release steps rewrite versions in the fixtures (package.json, Cargo.toml, version.rb) and setup/build steps leave
-# ignored files (vendor/bundle, target, bin/obj, .terraform) owned by the container's root. After each job, restore
-# the fixture files the job changed (never ones you had already changed) and remove ignored files in test/fixtures.
+# ignored files (vendor/bundle, target, bin/obj, .terraform) owned by the container's root: put the copy's fixtures back
+# after each job, for the next one.
 tidy_fixtures() {
-  local f
-  while IFS= read -r f; do
-    grep -qxF "$f" <<<"$1" || git checkout -q -- "$f"
-  done < <(git diff --name-only -- test/fixtures)
-  docker run --rm -v "$PWD:$PWD" -w "$PWD" "$IMAGE" git -c safe.directory='*' clean -fdXq test/fixtures
+  docker run --rm -v "$copy:$copy" -w "$copy" "$IMAGE" \
+    bash -c "git -c safe.directory='*' checkout -q -- test/fixtures && git -c safe.directory='*' clean -fdXq test/fixtures"
 }
 
 failed=0
@@ -95,14 +114,13 @@ for job in ${jobs[@]+"${jobs[@]}"}; do
   for leg in "${legs[@]}"; do
     name=$job${leg:+-${leg#*:}}
     log=$cache/logs/$name.log
-    dirty=$(git diff --name-only -- test/fixtures)
-    if "$ACT" "${act_args[@]}" -W "$WF" -j "$job" ${leg:+--matrix "$leg"} >"$log" 2>&1; then
+    if (cd "$copy" && "$ACT" "${act_args[@]}" -W "$callers/${WF##*/}" -j "$job" ${leg:+--matrix "$leg"}) >"$log" 2>&1; then
       echo "ok    $name"
     else
       echo "FAIL  $name  (log: $log)"
       failed=1
     fi
-    tidy_fixtures "$dirty"
+    tidy_fixtures
   done
 done
 exit $failed

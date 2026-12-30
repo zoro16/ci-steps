@@ -145,9 +145,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: zoro16/ci-steps/setup/terraform@v1
+      - uses: $/setup/terraform
       - id: t
-        uses: zoro16/ci-steps/deploy/terraform-targets@v1
+        uses: $/deploy/terraform-targets
         with:
           plan-role: ${{ inputs.plan-role }}
           apply-role: ${{ inputs.apply-role }}
@@ -173,7 +173,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: zoro16/ci-steps/lint/workflows@v1
+      - uses: $/lint/workflows
         with:
           upload-sarif: ${{ inputs.codeql }}
       - if: always()
@@ -196,7 +196,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: zoro16/ci-steps/vuln-scan/common@v1
+      - uses: $/vuln-scan/common
         with:
           scanners: ${{ inputs.vuln-scanners }}
           upload-sarif: ${{ inputs.codeql }}
@@ -231,8 +231,8 @@ jobs:
         with:
           fetch-depth: 2 # a pull request's merge commit and its parents: the driver comes from the base
           persist-credentials: false
-      - uses: zoro16/ci-steps/setup/terraform@v1
-      - uses: zoro16/ci-steps/deploy/terraform@v1
+      - uses: $/setup/terraform
+      - uses: $/deploy/terraform
         with:
           target: ${{ matrix.target }}
           command: ${{ needs.check.outputs.command }}
@@ -269,8 +269,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: zoro16/ci-steps/setup/terraform@v1
-      - uses: zoro16/ci-steps/deploy/terraform@v1
+      - uses: $/setup/terraform
+      - uses: $/deploy/terraform
         with:
           target: ${{ matrix.target }}
           command: apply
@@ -308,7 +308,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions: {}
     steps:
-      - uses: zoro16/ci-steps/notify/webhook@v1
+      - uses: $/notify/webhook
         with:
           webhooks: ${{ secrets.notify-webhooks }}
           jobs: ${{ toJSON(needs) }}

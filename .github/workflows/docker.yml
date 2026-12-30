@@ -162,7 +162,7 @@ jobs:
             esac
           done
       - id: v
-        uses: zoro16/ci-steps/version@v1
+        uses: $/version
         with:
           config-file: ${{ inputs.version-config }}
 
@@ -181,7 +181,7 @@ jobs:
           CONTEXT: ${{ inputs.context }}
           FILE: ${{ inputs.file }}
         run: echo "path=${FILE:-$CONTEXT/Dockerfile}" >>"$GITHUB_OUTPUT"
-      - uses: zoro16/ci-steps/lint/docker@v1
+      - uses: $/lint/docker
         with:
           dockerfiles: ${{ steps.dockerfile.outputs.path }}
 
@@ -197,7 +197,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: zoro16/ci-steps/setup/docker@v1
+      - uses: $/setup/docker
       - id: secrets
         name: empty build secrets (the real ones are for the release job only)
         env:
@@ -214,7 +214,7 @@ jobs:
             echo EOF
           } >>"$GITHUB_OUTPUT"
       - id: build
-        uses: zoro16/ci-steps/build/docker@v1
+        uses: $/build/docker
         with:
           context: ${{ inputs.context }}
           file: ${{ inputs.file }}
@@ -247,7 +247,7 @@ jobs:
           name: docker-image
           path: ${{ runner.temp }}/image
       - run: docker load -i "$RUNNER_TEMP/image/image.tar"
-      - uses: zoro16/ci-steps/unit-test/docker@v1
+      - uses: $/unit-test/docker
         with:
           image: ${{ needs.build.outputs.image }}
           configs: ${{ inputs.structure-test-configs }}
@@ -267,7 +267,7 @@ jobs:
           name: docker-image
           path: ${{ runner.temp }}/image
       - run: docker load -i "$RUNNER_TEMP/image/image.tar"
-      - uses: zoro16/ci-steps/integration-test/docker@v1
+      - uses: $/integration-test/docker
         with:
           image: ${{ needs.build.outputs.image }}
           compose-file: ${{ inputs.compose-file }}
@@ -285,7 +285,7 @@ jobs:
           name: docker-image
           path: ${{ runner.temp }}/image
       - run: docker load -i "$RUNNER_TEMP/image/image.tar"
-      - uses: zoro16/ci-steps/static-analysis/docker@v1
+      - uses: $/static-analysis/docker
         with:
           image: ${{ needs.build.outputs.image }}
 
@@ -307,13 +307,13 @@ jobs:
           name: docker-image
           path: ${{ runner.temp }}/image
       - run: docker load -i "$RUNNER_TEMP/image/image.tar"
-      - uses: zoro16/ci-steps/vuln-scan/docker@v1
+      - uses: $/vuln-scan/docker
         with:
           image: ${{ needs.build.outputs.image }}
           upload-sarif: ${{ inputs.codeql }}
           licenses: ${{ contains(inputs.vuln-scanners, 'license') }}
           trivyignore: ${{ inputs.context }}/.trivyignore
-      - uses: zoro16/ci-steps/vuln-scan/common@v1
+      - uses: $/vuln-scan/common
         with:
           working-directory: ${{ inputs.context }}
           upload-sarif: ${{ inputs.codeql }}
@@ -342,14 +342,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: zoro16/ci-steps/setup/docker@v1
+      - uses: $/setup/docker
       - if: inputs.aws-role != ''
-        uses: zoro16/ci-steps/auth/aws@v1
+        uses: $/auth/aws
         with:
           role-to-assume: ${{ inputs.aws-role }}
           region: ${{ inputs.aws-region }}
       - if: inputs.gcp-workload-identity-provider != ''
-        uses: zoro16/ci-steps/auth/gcp@v1
+        uses: $/auth/gcp
         with:
           workload-identity-provider: ${{ inputs.gcp-workload-identity-provider }}
           service-account: ${{ inputs.gcp-service-account }}
@@ -376,13 +376,13 @@ jobs:
         env:
           IMAGE: ${{ inputs.image }}
         run: echo "host=${IMAGE%%/*}" >>"$GITHUB_OUTPUT"
-      - uses: zoro16/ci-steps/auth/registry@v1
+      - uses: $/auth/registry
         with:
           registry: ${{ steps.registry.outputs.host }}
           username: ${{ inputs.registry-username }}
           password: ${{ secrets.registry-password }}
       - id: push
-        uses: zoro16/ci-steps/release/docker@v1
+        uses: $/release/docker
         with:
           image: ${{ inputs.image }}
           version: ${{ needs.version.outputs.semver }}
@@ -400,13 +400,13 @@ jobs:
           trivyignore: ${{ inputs.context }}/.trivyignore
       - id: gh
         if: inputs.github-release
-        uses: zoro16/ci-steps/release/github@v1
+        uses: $/release/github
         with:
           tag-prefix: ${{ inputs.tag-prefix }}
           version: ${{ needs.version.outputs.semver }}
       - if: always()
         run: rm -rf "$RUNNER_TEMP/build-secrets"
-      - uses: zoro16/ci-steps/auth/cleanup@v1
+      - uses: $/auth/cleanup
         if: always()
 
   # Posts the outcome to chat; does nothing without secret notify-webhooks.
@@ -416,7 +416,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions: {}
     steps:
-      - uses: zoro16/ci-steps/notify/webhook@v1
+      - uses: $/notify/webhook
         with:
           webhooks: ${{ secrets.notify-webhooks }}
           jobs: ${{ toJSON(needs) }}

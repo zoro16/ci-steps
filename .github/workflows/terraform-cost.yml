@@ -58,7 +58,7 @@ jobs:
         with:
           persist-credentials: false
       - id: cost
-        uses: zoro16/ci-steps/cost/terraform@v1
+        uses: $/cost/terraform
         with:
           api-key: ${{ secrets.infracost-api-key }}
           working-directory: ${{ inputs.working-directory }}
