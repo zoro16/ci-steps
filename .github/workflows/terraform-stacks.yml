@@ -125,6 +125,7 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
     outputs:
@@ -165,6 +166,7 @@ jobs:
     needs: check
     if: github.event_name == 'pull_request' && !contains(inputs.skip, 'lint')
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       actions: read
@@ -187,6 +189,7 @@ jobs:
     needs: check
     if: github.event_name == 'pull_request' && !contains(inputs.skip, 'vuln-scan')
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       actions: read
@@ -289,6 +292,7 @@ jobs:
     needs: [check, lint, vuln-scan, plan, apply]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions: {}
     steps:
       - env:
@@ -302,10 +306,11 @@ jobs:
     needs: [check, plan, apply]
     if: >-
       ${{ always() && inputs.notify-on != 'never' && github.event_name != 'pull_request' && (
-        (needs.check.outputs.command == 'apply' && needs.apply.result != 'skipped' && (inputs.notify-on == 'always' || contains(needs.*.result, 'failure')))
-        || (needs.check.outputs.command == 'drift' && contains(needs.*.result, 'failure'))
+        (needs.check.outputs.command == 'apply' && needs.apply.result != 'skipped' && (inputs.notify-on == 'always' || contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')))
+        || (needs.check.outputs.command == 'drift' && (contains(needs.*.result, 'failure') || (!cancelled() && contains(needs.*.result, 'cancelled'))))
         || needs.check.result == 'failure') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions: {}
     steps:
       - uses: $/notify/webhook

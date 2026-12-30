@@ -52,8 +52,9 @@ echo "monthly cost: $total USD ($diff USD vs $BASE_REF)"
 if [[ $COMMENT == true && $(forge) != github ]]; then
   echo "::warning::infracost can't comment on Forgejo pull requests: the cost is in the job summary only"
 elif [[ $COMMENT == true ]]; then
+  token=(--github-token "$GH_TOKEN")  # argv: infracost takes it no other way
   "$bin" comment github --path "$out/diff.json" --repo "$GITHUB_REPOSITORY" --pull-request "$PR" \
-    --github-token "$GH_TOKEN" --github-api-url "${GITHUB_API_URL:-https://api.github.com}" --behavior update \
+    "${token[@]}" --github-api-url "${GITHUB_API_URL:-https://api.github.com}" --behavior update \
     || die "could not comment on pull request #$PR (needs pull-requests write)"
 fi
 

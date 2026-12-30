@@ -79,6 +79,7 @@ if asc MODE=submit RELEASE_TYPE=MANUAL >"$work/a3.log" 2>&1 && [[ $(state '.asc_
 expect_fail 'already WAITING_FOR_REVIEW' "app store: a second submission while one is in review" asc MODE=submit
 expect_fail 'has no build 1.4.0 (104)' "app store: submit a build that was never uploaded" asc MODE=submit BUILD_NUMBER=104
 expect_fail 'HTTP 401' "app store: a key the API doesn't know" asc MODE=submit KEY_ID=WRONGKEY1
+expect_fail 'rejected build 1.4.0 (66) before: INVALID' "app store: a re-run of a build Apple found invalid" asc MODE=upload BUILD_NUMBER=66 FILE="$work/app.ipa"
 expect_fail 'version must be X.Y.Z' "app store: a pre-release version" asc MODE=upload VERSION=1.4.0-beta.1 FILE="$work/app.ipa"
 
 # ================================================================ AppGallery

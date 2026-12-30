@@ -19,7 +19,10 @@ rc=0
 echo "::group::trivy ($SCANNERS, severity $SEVERITY)"
 # Installed dependencies (bundler's vendor/bundle, node_modules) carry their own lockfiles; the project's lockfile
 # already covers them, and scanning theirs reports the gems' development dependencies as if they were the project's.
-base=(fs . --cache-dir /cache --severity "$SEVERITY"
+# --config /dev/null: Trivy reads a trivy.yaml of the scanned repository, whose skip-files would hide findings without
+# a word. .trivyignore works, and what it hides is listed.
+if [[ -e $src/trivy.yaml ]]; then echo "::warning file=trivy.yaml::trivy.yaml is not used: a repository can't configure its own scan. Accept a finding in .trivyignore."; fi
+base=(fs . --config /dev/null --cache-dir /cache --severity "$SEVERITY"
   --skip-dirs .git --skip-dirs '**/vendor/bundle' --skip-dirs '**/node_modules')
 trivy_args=("${base[@]}" --scanners "$SCANNERS")
 [[ $IGNORE_UNFIXED == true ]] && trivy_args+=(--ignore-unfixed)

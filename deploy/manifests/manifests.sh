@@ -105,10 +105,11 @@ if [[ $MODE == push ]]; then
   done
 else
   ref=${TAG:-${DIGEST:7:12}}
-  branch="ci-steps/deploy/${OVERLAY//\//-}/${ref:-${NEW_NAME##*/}}"
+  # NAME too: a second image with the same tag would replace the first one's pull request.
+  branch="ci-steps/deploy/${OVERLAY//\//-}/${NAME//[^A-Za-z0-9._-]/-}-${ref:-${NEW_NAME##*/}}"
   if commit_change; then
     git push -q -f origin "HEAD:refs/heads/$branch"
-    api() { curl -fsS --proto '=https,http' -H "Authorization: Bearer $TOKEN" -H 'Accept: application/vnd.github+json' "$@"; }
+    api() { curl -fsS --proto '=https,http' -H @- -H 'Accept: application/vnd.github+json' "$@" <<<"Authorization: Bearer $TOKEN"; }
     body=$(jq -nc --arg t "$msg" --arg h "$branch" --arg b "$REF" \
       --arg run "${GITHUB_SERVER_URL:-}/${GITHUB_REPOSITORY:-}/actions/runs/${GITHUB_RUN_ID:-}" \
       '{title: $t, head: $h, base: $b, body: "Opened by ci-steps/deploy/manifests in \($run)."}')

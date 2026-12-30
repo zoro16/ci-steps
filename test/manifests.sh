@@ -55,6 +55,18 @@ c commit -qam latest && c push -q "$m" main
 if deploy "$overlay" api 1.0.0; then runs "a tag that isn't a version is replaced" 1.0.0; else fail "over latest: $(tail -2 "$work/log")"; fi
 if deploy "$overlay" new-image 1.0.0; then pass "an image the overlay doesn't have yet"; else fail "new image: $(tail -2 "$work/log")"; fi
 
+# Pull requests: two images with the same tag in one overlay are two pull requests. The fake API answers with the branch.
+# shellcheck disable=SC2016 # the fake's own variables
+printf '#!/bin/sh\nwhile [ "$1" != -d ]; do shift; done\nprintf %%s "$2" | jq "{html_url: .head}"\n' >"$work/bin/curl" && chmod +x "$work/bin/curl"
+rm "$work/bin/git"
+images() { git -C "$m" show "$1:$overlay/kustomization.yaml" | yq '[.images[] | .name + "=" + .newTag] | join(" ")'; }
+for n in api registry.example:5000/acme/worker; do
+  deploy "$overlay" "$n" 7.0.0 MODE=pr API=http://127.0.0.1:9 PATH="$work/bin:$PATH" || fail "pull request for $n: $(tail -3 "$work/log")"
+  sed -n 's/^pull-request-url=//p' "$work/out" | tail -1 >>"$work/prs"
+done
+if [[ $(sort -u "$work/prs" | wc -l) -eq 2 && $(images "$(head -1 "$work/prs")") == *api=7.0.0* && $(images "$(tail -1 "$work/prs")") == *acme/worker=7.0.0* ]]; then
+  pass "a pull request per image, also with the same tag"; else fail "pull requests: $(tr '\n' ' ' <"$work/prs")"; fi
+
 helm() { git -C "$m" show "main:$values" | yq .image.tag; }
 deploy "$values" image 2.0.1 || fail "helm: $(cat "$work/log")"
 if [[ $(helm) == 2.0.1@sha256:* ]]; then pass "a values file whose tag holds the digest"; else fail "helm tag: $(helm)"; fi

@@ -9,11 +9,11 @@ dir=$(state_dir)
 
 if [[ -f $dir/vault-tokens ]]; then
   while IFS=$'\x1f' read -r url ns ca token cert key; do
-    args=(-sS -o /dev/null -w '%{http_code}' --connect-timeout 10 -X POST -H "X-Vault-Token: $token")
+    args=(-sS -o /dev/null -w '%{http_code}' --connect-timeout 10 -X POST -H @-)  # the token, on stdin
     [[ -n $ns ]] && args+=(-H "X-Vault-Namespace: $ns")
     [[ -n $ca ]] && args+=(--cacert "$ca")
     [[ -z $cert ]] || args+=(--cert "$cert" --key "$key")
-    code=$(curl "${args[@]}" "$url/v1/auth/token/revoke-self") || code=000
+    code=$(curl "${args[@]}" "$url/v1/auth/token/revoke-self" <<<"X-Vault-Token: $token") || code=000
     if [[ $code == 204 ]]; then echo "Revoked token at $url"; else echo "::warning::could not revoke token at $url (HTTP $code)"; fi
   done <"$dir/vault-tokens"
 fi

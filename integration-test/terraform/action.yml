@@ -16,6 +16,7 @@ runs:
       env:
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
         COMMAND: ${{ inputs.command }}
+        COUNT_TESTS: terraform
         DEFAULT: |
           terraform init -backend=false -input=false -test-directory=tests/integration >/dev/null
           terraform test -test-directory=tests/integration

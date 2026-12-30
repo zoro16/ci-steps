@@ -31,11 +31,9 @@ runs:
         NODE_VERSION: ${{ inputs.node-version }}
       run: |
         source "$GITHUB_ACTION_PATH/../../lib/common.sh"
-        pm=$(node_pm)
-        echo "pm=$pm" >>"$GITHUB_OUTPUT"
-        for lock in package-lock.json npm-shrinkwrap.json pnpm-lock.yaml yarn.lock; do
-          if [[ -f $lock ]]; then echo "lockfile=$(pwd)/$lock" >>"$GITHUB_OUTPUT"; break; fi
-        done
+        lock=$(node_lockfile)
+        pm=$(node_pm "$lock")
+        { echo "pm=$pm"; echo "lockfile=$lock"; } >>"$GITHUB_OUTPUT"
         if [[ -z $NODE_VERSION ]]; then
           for f in .nvmrc .node-version; do
             if [[ -f $f ]]; then echo "version-file=$(pwd)/$f" >>"$GITHUB_OUTPUT"; exit 0; fi
@@ -61,7 +59,7 @@ runs:
       run: |
         set -euo pipefail
         if [[ -n $INSTALL_COMMAND ]]; then exec bash -euo pipefail -c "$INSTALL_COMMAND"; fi
-        if [[ $PM != npm ]]; then npm install -g --silent corepack@latest && corepack enable; fi
+        if [[ $PM != npm ]]; then npm install -g --silent corepack@0.37.0 && corepack enable; fi
         case $PM in
           npm) npm ci ;;
           pnpm) pnpm install --frozen-lockfile ;;

@@ -19,7 +19,16 @@ cd "${WORKING_DIRECTORY:-.}"
 for g in Gemfile ios/Gemfile; do
   if [[ -f $g ]] && grep -q cocoapods "$g"; then
     echo "+ bundle install ($g)"
-    (cd "$(dirname "$g")" && bundle config set --local path vendor/bundle && bundle install --jobs 4) || die "bundle install failed"
+    (
+      cd "$(dirname "$g")" && bundle config set --local path vendor/bundle || exit 1
+      # The locked versions, when there are some. A lockfile that doesn't fit (written on Linux only, or older than the
+      # Gemfile) is said, not refused: such projects built before.
+      if [[ -f Gemfile.lock ]]; then
+        if BUNDLE_FROZEN=true bundle install --jobs 4; then exit 0; fi
+        echo "::warning::$g.lock doesn't fit $g or this platform, so other versions may be installed: run 'bundle lock --add-platform arm64-darwin' and commit the lockfile"
+      fi
+      bundle install --jobs 4
+    ) || die "bundle install failed"
     break
   fi
 done

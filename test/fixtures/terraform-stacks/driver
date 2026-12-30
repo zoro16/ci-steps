@@ -19,6 +19,7 @@ case $cmd in
     if [[ -f $repo/stub/changed-fails ]] && grep -qxF "$job" "$repo/stub/changed-fails"; then echo "cannot list $job" >&2; exit 4; fi
     if $json; then targets "$job"; else targets "$job" | jq -r '.[].target'; fi ;;
   settings)
+    if [[ $1 == unknown/* ]]; then exit 0; fi
     jq -nc --arg t "$1" '{target: $t, runner: "[\"self-hosted\",\"runner-b\"]", region: "eu-west-1", kubectl: ""}' ;;
   validate) echo "validated $*" ;;
   plan|apply)
@@ -31,6 +32,8 @@ case $cmd in
     # shellcheck disable=SC2016 # backticks for Markdown
     printf '<!-- terraform %s -->\n**%s**: %s\n\nPlan `%s`\n' "$t" "$t" "$summary" "$id" >"$report"
     { echo "changed=$changed"; echo "summary=$summary"; echo "plan_id=$id"; } >>"$GITHUB_OUTPUT"
+    echo "files env=${GITHUB_ENV:-} path=${GITHUB_PATH:-} summary=${GITHUB_STEP_SUMMARY:-}" >>"$CALLS"
+    if [[ -f $repo/stub/late-failure ]]; then echo "failed after planning" >&2; exit 4; fi
     if [[ $cmd == apply && $changed == true && $want != "$id" ]]; then
       echo "error: the plan is not the reviewed one ($want), nothing was applied" >&2; exit 1
     fi ;;

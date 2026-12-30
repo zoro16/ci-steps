@@ -50,7 +50,9 @@ case $event in
     case $command in plan|apply|drift) ;; *) die "command must be plan, apply or drift, got '$command'" ;; esac
     if [[ -n $target ]]; then
       valid_target "$target" || die "target must be a plain name, got '$target'"
-      targets="[$(driver settings "$target")]"
+      settings=$(driver settings "$target") || die "$DRIVER settings $target failed"
+      targets=$(jq -sc . <<<"$settings") && [[ $(jq length <<<"$targets") == 1 ]] \
+        || die "$DRIVER settings $target must print one JSON object, got: '${settings:-nothing}'. Is there a target $target?"
     elif [[ $command == drift ]]; then
       targets=$(driver list --json --for drift)
     else

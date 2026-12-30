@@ -26,6 +26,8 @@ g() { git -C "$d/$1" -c user.name=t -c user.email=t@example.test "${@:2}"; }
 git init -q -b main "$d/up"
 g up commit -q --allow-empty -m one && g up tag v1.2.3 && g up tag api/v2.0.0 && g up tag -a -m notes v1.2.4
 g up checkout -q -b feature && g up commit -q --allow-empty -m two && g up tag v9.9.9 && g up tag release-1
+g up checkout -q -b merged main && g up commit -q --allow-empty -m wrong && g up tag v1.3.0-inside && g up commit -q --allow-empty -m fixed
+g up checkout -q main && g up merge -q --no-ff -m 'Merge pull request #1' merged && g up tag v1.3.0
 git clone -q "$d/up" "$d/co"
 check() { # tag prefix want(pass|fail) [semver] [ref_type]
   g co checkout -q "$1"; : >"$d/out"
@@ -39,6 +41,8 @@ check() { # tag prefix want(pass|fail) [semver] [ref_type]
 check v1.2.3 v pass 1.2.3
 check v1.2.4 v pass 1.2.4      # annotated tag
 check api/v2.0.0 api/v pass 2.0.0
+check v1.3.0 v pass 1.3.0      # a merge commit, and v1.2.3 above is behind it
+check v1.3.0-inside v fail     # a commit inside the merged pull request
 check v9.9.9 v fail            # only on a feature branch
 check release-1 v fail         # not <prefix><semver>
 check api/v2.0.0 v fail        # wrong prefix

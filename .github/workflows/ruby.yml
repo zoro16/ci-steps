@@ -5,7 +5,7 @@ name: ruby
 #     ruby:
 #       uses: zoro16/ci-steps/.github/workflows/ruby.yml@v1
 #       permissions: {contents: write, id-token: write, actions: read, security-events: write}
-#       with: {release: ${{ github.ref == 'refs/heads/main' }}, trusted-publisher-role: rg_oidc_akr_…}
+#       with: {release: ${{ github.ref_type == 'tag' }}, trusted-publisher-role: rg_oidc_akr_…}
 on:
   workflow_call:
     inputs:
@@ -33,7 +33,7 @@ on:
         type: string
         default: ''
       release:
-        description: Push the gem and create the GitHub release; typically github.ref == 'refs/heads/main'.
+        description: Push the gem and create the GitHub release; typically github.ref_type == 'tag' (a release tag on main).
         type: boolean
         default: false
       dry-run:
@@ -56,6 +56,10 @@ on:
         description: Git tag prefix, e.g. api/v in a monorepo; must match the tag-prefix in the GitVersion config.
         type: string
         default: v
+      timeout-minutes:
+        description: Limit for each job. A job that reaches it stops the run - nothing after it runs, nothing is released.
+        type: number
+        default: 120
     secrets:
       notify-webhooks:
         description: Webhook URLs for Slack, Teams, Google Chat, Discord or JSON, one per line (see notify/webhook). Empty = no messages.
@@ -73,11 +77,13 @@ on:
 
 # Each stage is its own job, chained with needs: version -> lint -> unit-test -> integration-test -> static-analysis -> vuln-scan -> package -> release.
 # Every job after version runs on !cancelled() && !failure(): the default (success()) would skip the whole rest of
-# the chain once any stage is skipped by an input, while failure() is true after any failure upstream.
+# the chain once any stage is skipped by an input, while failure() is true after any failure upstream. A job that hits
+# its time limit is neither: its result is cancelled. So each job needs every job before it, and none may be that.
 # No stage job gets a secret or an OIDC token.
 jobs:
   version:
     runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
       contents: read
     outputs:
@@ -109,9 +115,10 @@ jobs:
           config-file: ${{ inputs.version-config }}
 
   lint:
-    needs: version
-    if: ${{ !cancelled() && !failure() && !contains(inputs.skip, 'lint') }}
+    needs: [version]
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && !contains(inputs.skip, 'lint') }}
     runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
       contents: read
     steps:
@@ -126,9 +133,10 @@ jobs:
           working-directory: ${{ inputs.working-directory }}
 
   unit-test:
-    needs: lint
-    if: ${{ !cancelled() && !failure() && !contains(inputs.skip, 'unit-test') }}
+    needs: [version, lint]
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && !contains(inputs.skip, 'unit-test') }}
     runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
       contents: read
     steps:
@@ -143,9 +151,10 @@ jobs:
           working-directory: ${{ inputs.working-directory }}
 
   integration-test:
-    needs: unit-test
-    if: ${{ !cancelled() && !failure() && !contains(inputs.skip, 'integration-test') }}
+    needs: [version, lint, unit-test]
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && !contains(inputs.skip, 'integration-test') }}
     runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
       contents: read
     steps:
@@ -160,9 +169,10 @@ jobs:
           working-directory: ${{ inputs.working-directory }}
 
   static-analysis:
-    needs: integration-test
-    if: ${{ !cancelled() && !failure() && inputs.codeql && !contains(inputs.skip, 'static-analysis') }}
+    needs: [version, lint, unit-test, integration-test]
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && inputs.codeql && !contains(inputs.skip, 'static-analysis') }}
     runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
       contents: read
       actions: read
@@ -177,9 +187,10 @@ jobs:
           working-directory: ${{ inputs.working-directory }}
 
   vuln-scan:
-    needs: static-analysis
-    if: ${{ !cancelled() && !failure() && !contains(inputs.skip, 'vuln-scan') }}
+    needs: [version, lint, unit-test, integration-test, static-analysis]
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && !contains(inputs.skip, 'vuln-scan') }}
     runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
       contents: read
       actions: read
@@ -203,9 +214,10 @@ jobs:
           if-no-files-found: ignore
 
   package:
-    needs: [version, vuln-scan]
-    if: ${{ !cancelled() && !failure() && inputs.release }}
+    needs: [version, lint, unit-test, integration-test, static-analysis, vuln-scan]
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && inputs.release }}
     runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
       contents: read
     steps:
@@ -215,6 +227,7 @@ jobs:
       - uses: $/setup/ruby
         with:
           working-directory: ${{ inputs.working-directory }}
+          cache: 'false'  # what is built here is published
       - id: gem
         name: gem build at the release version
         uses: $/release/gem
@@ -229,9 +242,10 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [version, package]
-    if: ${{ !cancelled() && !failure() && inputs.release }}
+    needs: [version, lint, unit-test, integration-test, static-analysis, vuln-scan, package]
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && inputs.release }}
     runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     environment: ${{ inputs.environment }}
     permissions:
       contents: write
@@ -267,8 +281,9 @@ jobs:
   # Posts the outcome to chat; does nothing without secret notify-webhooks.
   notify:
     needs: [integration-test, lint, package, release, static-analysis, unit-test, version, vuln-scan]
-    if: ${{ always() && inputs.release && (inputs.notify-on == 'always' || (inputs.notify-on == 'failure' && contains(needs.*.result, 'failure'))) }}
+    if: ${{ always() && inputs.release && (inputs.notify-on == 'always' || (inputs.notify-on == 'failure' && (contains(needs.*.result, 'failure') || (!cancelled() && contains(needs.*.result, 'cancelled'))))) }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions: {}
     steps:
       - uses: $/notify/webhook

@@ -4,6 +4,8 @@
 # the parser. Best effort: it never fails the step, and writes nothing when it finds nothing.
 # Coverage reports, first found: Go's profile from unit-test/go, Istanbul's coverage-summary.json, lcov.info,
 # SimpleCov's .last_run.json, Cobertura XML (coverlet's coverage.cobertura.xml).
+# It warns when the runner passed without passing a test (a filter that matches nothing, all of them skipped): most
+# runners count that as success. COUNT_ONLY=true (integration tests, lib/run.sh) does only that.
 set -uo pipefail
 export LC_NUMERIC=C  # 75.0%, not 75٫0% on a runner with another locale
 log=${TEST_LOG:-}
@@ -53,6 +55,20 @@ case ${LANGUAGE:-} in
       t=$(n 'Executed [0-9]+'); f=$(n 'with [0-9]+ failures?'); s=$(n '[0-9]+ tests? skipped'); p=$((t - f - s))
     fi ;;
 esac
+
+# Runners that print no totals then: dotnet test with a filter, go test without -v.
+nothing=''
+if [[ -n $p ]]; then [[ $p != 0 || $f != 0 ]] || nothing=1
+else
+  case ${LANGUAGE:-} in
+    dotnet) if has 'No test (matches the given testcase filter|is available)' && ! has '(Passed|succeeded): +[0-9]'; then nothing=1; fi ;;
+    go)
+      ran=$(grep -E '^(ok|FAIL)[[:space:]]' <<<"$clean" | grep -v '\[no tests to run\]')
+      if [[ -z $ran ]] && has '\[no test(s to run| files)\]'; then nothing=1; fi ;;
+  esac
+fi
+[[ -z $nothing ]] || echo "::warning::no ${LANGUAGE:-} test passed or failed: this stage checked nothing${s:+ ($s skipped)}. Is the filter, tag or directory right? Without such tests, skip the stage."
+[[ ${COUNT_ONLY:-false} != true ]] || exit 0
 
 cov=''
 newer() { find . -maxdepth "$1" -name "$2" -newer "$start" -not -path '*/node_modules/*' -print -quit 2>/dev/null; }

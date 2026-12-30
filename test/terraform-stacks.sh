@@ -146,6 +146,8 @@ d=(terraform-targets/targets.sh GITHUB_EVENT_NAME=workflow_dispatch DEFAULT_RUNN
 if step "${d[@]}" GITHUB_REF=refs/heads/feature INPUT_COMMAND=plan INPUT_TARGET=apps/web/service/production \
   && [[ $(o targets | jq -c '.[0] | [.target, .runner, .region]') == '["apps/web/service/production","[\"self-hosted\",\"runner-b\"]","eu-west-1"]' ]]; then
   pass "workflow_dispatch plan: one target, with its settings"; else fail "dispatch plan: $(tail -2 "$work/log")"; fi
+no "a target the driver says nothing about fails" 'must print one JSON object, got: .nothing' "${d[@]}" GITHUB_REF=refs/heads/main INPUT_COMMAND=apply \
+  INPUT_TARGET=unknown/target INPUT_PLAN_ID=abc123
 no "workflow_dispatch apply off main fails" 'only on refs/heads/main' "${d[@]}" GITHUB_REF=refs/heads/feature INPUT_COMMAND=apply \
   INPUT_TARGET=apps/web/service/production INPUT_PLAN_ID=abc123
 no "workflow_dispatch apply without a plan id fails" 'needs the plan id' "${d[@]}" GITHUB_REF=refs/heads/main INPUT_COMMAND=apply \
@@ -172,6 +174,11 @@ if step "${run[@]}" COMMAND=plan TERRAFORM_ARGS='-parallelism=5' TF_VARS='TF_VAR
   && grep -q '^env TF_VAR_secret=s3cr3t ' "$CALLS" && grep -q '::add-mask::s3cr3t' "$work/log" && ! grep -q s3cr3t "$work/env" 2>/dev/null; then
   pass "plan: no state lock, extra args, TF_VAR_ values masked and only for the driver, outputs changed and plan-id"
 else fail "plan: $(tail -3 "$work/log"); $(cat "$work/out"); $(cat "$CALLS")"; fi
+if grep -qx 'files env= path= summary=' "$CALLS"; then pass "the driver gets none of the files that change later steps"; else fail "runner files: $(grep '^files' "$CALLS")"; fi
+touch "$repo/stub/late-failure"
+if step "${run[@]}" COMMAND=plan; then fail "a plan that failed late passed"
+elif [[ $(o plan-id) == '' ]]; then pass "a plan that fails after it wrote its id has no id"; else fail "failed plan: plan-id=$(o plan-id)"; fi
+rm "$repo/stub/late-failure"
 no "tf-vars that aren't TF_VAR_ fail" 'TF_VAR_<name>=<value>' "${run[@]}" COMMAND=plan TF_VARS='BASH_ENV=/tmp/x'
 no "drift with changes fails" 'differs from the code' "${run[@]}" COMMAND=drift GITHUB_EVENT_NAME=schedule GITHUB_REF=refs/heads/main
 echo "false e3b0c4" >"$repo/stub/plan"

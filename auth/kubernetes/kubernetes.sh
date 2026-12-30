@@ -23,14 +23,17 @@ case $METHOD in
   token)
     [[ -n $SERVER && -n $TOKEN ]] || die "method token needs server and token"
     mask "$TOKEN"
-    export KUBECONFIG=$kc
-    args=(--server="$SERVER")
-    if [[ -n $CA ]]; then printf '%s\n' "$CA" >"$kc.ca"; args+=(--certificate-authority="$kc.ca" --embed-certs); fi
-    kubectl config set-cluster ci "${args[@]}" >/dev/null
-    kubectl config set-credentials ci --token="$TOKEN" >/dev/null
-    kubectl config set-context ci --cluster=ci --user=ci >/dev/null
-    kubectl config use-context ci >/dev/null
-    rm -f "$kc.ca"
+    # Written here, not with kubectl config set-credentials --token: other users can read a program's arguments.
+    ca=''
+    if [[ -n $CA ]]; then
+      [[ $CA == *'-----BEGIN CERTIFICATE-----'* ]] || die "ca must be a PEM certificate"
+      ca=$(printf '%s\n' "$CA" | base64 | tr -d '\n')
+    fi
+    printf '%s' "$TOKEN" | jq -sR --arg server "$SERVER" --arg ca "$ca" '{
+      apiVersion: "v1", kind: "Config", "current-context": "ci",
+      clusters: [{name: "ci", cluster: ({server: $server} + (if $ca == "" then {} else {"certificate-authority-data": $ca} end))}],
+      users: [{name: "ci", user: {token: .}}],
+      contexts: [{name: "ci", context: {cluster: "ci", user: "ci"}}]}' >"$kc"
     ;;
   eks)
     [[ -n $CLUSTER && -n $REGION ]] || die "method eks needs cluster and region"

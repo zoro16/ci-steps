@@ -48,6 +48,10 @@ on:
         description: When to post to secret notify-webhooks. always, failure or never.
         type: string
         default: failure
+      trivyignore:
+        description: Trivy ignore file for the scan, used if it exists. With an image built from a sub-directory, that directory's (<context>/.trivyignore), as CD reads it.
+        type: string
+        default: .trivyignore
     secrets:
       registry-password:
         description: Registry password or token, for registries other than ECR / ghcr.io.
@@ -66,6 +70,7 @@ on:
 jobs:
   scan:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     permissions:
       contents: read # .trivyignore, latest release
       packages: read # ghcr.io
@@ -74,6 +79,7 @@ jobs:
     outputs:
       image: ${{ steps.ref.outputs.image }}
       unfixed: ${{ steps.scan.outputs.unfixed }}
+      scanned: ${{ steps.scan.outputs.sarif != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -89,9 +95,12 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           if [[ -z $TAG ]]; then
-            rel=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "$API/repos/$REPO/releases/latest" | jq -er .tag_name) \
-              || { echo "::error::no GitHub release in $REPO to take the version from: set tag"; exit 1; }
-            TAG=${rel#"$PREFIX"}
+            # The latest release, or in a monorepo, where that may be another project's, the newest with this prefix.
+            get() { curl -fsSL -H @<(printf 'Authorization: Bearer %s\n' "$GH_TOKEN") "$API/repos/$REPO/$1"; }
+            pick() { jq -r --arg p "$PREFIX" '[.] | flatten | [.[] | select((.draft or .prerelease) | not) | .tag_name | select(startswith($p)) | .[($p | length):] | select(test("^[0-9]+[.][0-9]+[.][0-9]+"))][0] // empty'; }
+            TAG=$(get releases/latest | pick) || TAG=''
+            [[ -n $TAG ]] || TAG=$(get 'releases?per_page=100' | pick) || TAG=''
+            [[ -n $TAG ]] || { echo "::error::no GitHub release ${PREFIX}X.Y.Z in $REPO to take the version from: set tag"; exit 1; }
           fi
           host=${IMAGE%%/*}
           # Public Docker Hub images need no login; every other registry does (auth/registry knows how).
@@ -113,17 +122,25 @@ jobs:
         with:
           image: ${{ steps.ref.outputs.image }}
           fail-on: ${{ inputs.fail-on }}
+          trivyignore: ${{ inputs.trivyignore }}
           licenses: 'false' # licences don't change after release; CI checked them
           source: registry # every platform, never a copy the runner's daemon may hold
           upload-sarif: ${{ inputs.codeql }}
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sarif-rescan
+          path: ${{ runner.temp }}/ci-steps-*/*.sarif
+          if-no-files-found: ignore
       - if: always()
         uses: $/auth/cleanup
 
   # Posts the outcome to chat; does nothing without secret notify-webhooks.
   notify:
     needs: scan
-    if: ${{ always() && (inputs.notify-on == 'always' || (inputs.notify-on == 'failure' && needs.scan.result == 'failure')) }}
+    if: ${{ always() && (inputs.notify-on == 'always' || (inputs.notify-on == 'failure' && (needs.scan.result == 'failure' || (!cancelled() && needs.scan.result == 'cancelled')))) }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions: {}
     steps:
       - uses: $/notify/webhook
@@ -132,5 +149,5 @@ jobs:
           jobs: ${{ toJSON(needs) }}
           title: ${{ github.repository }} vulnerability rescan of ${{ needs.scan.outputs.image || inputs.image }}
           details: >-
-            ${{ needs.scan.result == 'failure' && 'Fixable vulnerabilities found: rebuild with updated packages, or release a fix.' || 'No fixable vulnerabilities.' }}
+            ${{ needs.scan.result == 'success' && 'No fixable vulnerabilities.' || needs.scan.result == 'failure' && needs.scan.outputs.scanned == 'true' && 'Fixable vulnerabilities found: rebuild with updated packages, or release a fix.' || 'The image was not scanned: see the run.' }}
             ${{ needs.scan.outputs.unfixed != '' && format('{0} without a fix yet (see the run summary).', needs.scan.outputs.unfixed) || '' }}

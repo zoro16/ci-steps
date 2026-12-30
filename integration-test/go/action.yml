@@ -16,6 +16,7 @@ runs:
       env:
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
         COMMAND: ${{ inputs.command }}
+        COUNT_TESTS: go
         DEFAULT: |
           go test -race -tags=integration ./...
       run: '"$GITHUB_ACTION_PATH/../../lib/run.sh"'

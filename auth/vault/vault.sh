@@ -5,6 +5,9 @@ source "$(dirname "${BASH_SOURCE[0]}")/../../lib/common.sh"
 
 URL=${VAULT_URL:?url is required}
 URL=${URL%/}
+# A warning, not an error: http inside a cluster (http://vault.vault.svc:8200) is common.
+[[ $URL == https://* || $URL =~ ^http://(127\.0\.0\.1|localhost)(:[0-9]+)?(/.*)?$ ]] \
+  || echo "::warning::url is not https: the login and the secrets travel to $URL in clear text"
 METHOD=${METHOD:-jwt}
 MOUNT=${MOUNT:-$METHOD}
 curl_opts=(-sS --retry 3 --connect-timeout 10)
@@ -30,12 +33,18 @@ if [[ $METHOD == cert ]]; then
   curl_opts+=(--cert "$cert_file" --key "$key_file")
 fi
 
-# api VERB PATH [JSON_BODY] -> response body; dies with Vault's error message on non-2xx.
+# api VERB PATH [JSON_BODY] -> response body; dies with Vault's error message on non-2xx. Other users of the machine can
+# read a program's arguments: the token goes to curl on stdin and the body in a 0600 file.
 api() {
-  local args=("${curl_opts[@]}" -X "$1" -w '\n%{http_code}') out code
-  [[ -n ${token:-} ]] && args+=(-H "X-Vault-Token: $token")
-  [[ -n ${3:-} ]] && args+=(-H 'Content-Type: application/json' --data "$3")
-  out=$(curl "${args[@]}" "$URL/v1/$2") || die "cannot reach $URL"
+  local args=("${curl_opts[@]}" -X "$1" -w '\n%{http_code}') out code f='' rc=0
+  if [[ -n ${3:-} ]]; then
+    f=$(mktemp "$(state_dir)/vault-body.XXXXXX") && printf '%s' "$3" >"$f"
+    args+=(-H 'Content-Type: application/json' --data-binary "@$f")
+  fi
+  if [[ -n ${token:-} ]]; then out=$(curl "${args[@]}" -H @- "$URL/v1/$2" <<<"X-Vault-Token: $token") || rc=$?
+  else out=$(curl "${args[@]}" "$URL/v1/$2") || rc=$?; fi
+  [[ -z $f ]] || rm -f "$f"
+  [[ $rc == 0 ]] || die "cannot reach $URL"
   code=${out##*$'\n'}
   out=${out%$'\n'*}
   [[ $code == 2* ]] || die "$1 /v1/$2 -> HTTP $code: $(jq -c '.errors // .' <<<"$out" 2>/dev/null || echo "$out")"
@@ -47,15 +56,15 @@ login_path="auth/$MOUNT/login"
 case $METHOD in
   jwt)
     oidc_token "${AUDIENCE:-}"
-    body=$(jq -n --arg role "${ROLE:?role is required for jwt}" --arg jwt "$OIDC_TOKEN" '{role: $role, jwt: $jwt}') ;;
+    body=$(JWT=$OIDC_TOKEN jq -n --arg role "${ROLE:?role is required for jwt}" '{role: $role, jwt: env.JWT}') ;;
   kubernetes)
     body=$(jq -n --arg role "${ROLE:?role is required for kubernetes}" \
       --rawfile jwt "${K8S_TOKEN_PATH:-/var/run/secrets/kubernetes.io/serviceaccount/token}" '{role: $role, jwt: $jwt}') ;;
   approle)
-    body=$(jq -n --arg r "${ROLE_ID:?role-id is required for approle}" --arg s "${SECRET_ID:-}" '{role_id: $r, secret_id: $s}') ;;
+    body=$(SECRET_ID=${SECRET_ID:-} jq -n --arg r "${ROLE_ID:?role-id is required for approle}" '{role_id: $r, secret_id: env.SECRET_ID}') ;;
   ldap|userpass)
     login_path+="/${USERNAME:?username is required for $METHOD}"
-    body=$(jq -n --arg p "${PASSWORD:?password is required for $METHOD}" '{password: $p}') ;;
+    body=$(PASSWORD=${PASSWORD:?password is required for $METHOD} jq -n '{password: env.PASSWORD}') ;;
   cert)
     # With no role name, the server tries every role of the mount that trusts the certificate.
     body=$(jq -n --arg n "${ROLE:-}" 'if $n == "" then {} else {name: $n} end') ;;

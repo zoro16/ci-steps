@@ -20,11 +20,9 @@ if [[ -n ${KNOWN_HOSTS:-} ]]; then
 else
   server=${GITHUB_SERVER_URL:-https://github.com} api=${GITHUB_API_URL:-https://api.github.com}
   host=${server#*://} && host=${host%%/*}
-  auth=()
-  [[ -z ${GITHUB_TOKEN:-} ]] || auth=(-H "Authorization: Bearer $GITHUB_TOKEN")
   # Check the answer, not only curl's status: some curl builds (macOS 27's 8.14.1) exit 0 with -f --retry after a
   # refused connection or a 404.
-  meta=$(curl -fsS --proto '=https' --retry 3 --connect-timeout 10 ${auth[@]+"${auth[@]}"} "$api/meta") && [[ -n $meta ]] \
+  meta=$(curl -fsS --proto '=https' --retry 3 --connect-timeout 10 ${GITHUB_TOKEN:+-H @-} "$api/meta" <<<"Authorization: Bearer ${GITHUB_TOKEN:-}") && [[ -n $meta ]] \
     || die "could not read $host's host keys from $api/meta: set known-hosts"
   jq -r --arg h "$host" '(.ssh_keys // [])[] | "\($h) \(.)"' <<<"$meta" >"$known" || die "$api/meta isn't JSON: set known-hosts"
   [[ -s $known ]] || die "$api/meta lists no ssh_keys (not a GitHub server?): set known-hosts"

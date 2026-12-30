@@ -19,9 +19,9 @@ if [[ -n ${WHAT:-} && $f != github ]]; then
 elif [[ -n ${WHAT:-} ]]; then
   out=$(mktemp) try=1 delay=${RETRY_DELAY:-2}
   while :; do
-    status=$(curl -sS --max-time 20 -o "$out" -w '%{http_code}' -H "Authorization: Bearer ${GH_TOKEN:-}" \
+    status=$(curl -sS --max-time 20 -o "$out" -w '%{http_code}' -H @- \
       -H 'Accept: application/vnd.github+json' \
-      "${GITHUB_API_URL:-https://api.github.com}/repos/${GITHUB_REPOSITORY:?}/code-scanning/analyses?per_page=1") || status=000
+      "${GITHUB_API_URL:-https://api.github.com}/repos/${GITHUB_REPOSITORY:?}/code-scanning/analyses?per_page=1" <<<"Authorization: Bearer ${GH_TOKEN:-}") || status=000
     msg=$(jq -r '.message // empty' "$out" 2>/dev/null | tr '\n' ' ' | cut -c1-300) || msg=''
     case $status in
       # 404: code scanning is available and nothing has been uploaded yet (a public repository's first run).

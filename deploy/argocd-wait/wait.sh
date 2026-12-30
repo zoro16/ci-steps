@@ -3,6 +3,8 @@
 # fails early only when it was for this revision; an older failure, or one for a newer commit, waits for the timeout.
 # shellcheck source=lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../lib/common.sh"
+# shellcheck source=lib/auth.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../lib/auth.sh"
 set -euo pipefail
 : "${SERVER:?}" "${TOKEN:?}" "${APP:?}"
 
@@ -10,8 +12,7 @@ set -euo pipefail
 [[ -z $DIGEST || $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] || die "digest must be sha256:<64 hex digits>, not '$DIGEST'"
 [[ $APP =~ ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$ ]] || die "not an application name: '$APP'"
 [[ $TIMEOUT =~ ^[0-9]+$ ]] || die "timeout must be seconds, not '$TIMEOUT'"
-[[ $SERVER == https://* || $SERVER == http://127.0.0.1* || $SERVER == http://localhost* ]] \
-  || die "server must be https:// (the token would travel in clear): '$SERVER'"
+auth_url "$SERVER" server  # https only: the token would travel in clear
 mask "$TOKEN"
 
 url="${SERVER%/}/api/v1/applications/$APP"
@@ -22,7 +23,7 @@ while :; do
   # Every 30 s ask Argo CD to re-read the repository instead of waiting for its 3-minute poll.
   query=$q
   if ((n++ % 6 == 0)); then query+=${query:+&}refresh=normal; fi
-  code=$(curl -sS --proto '=https,http' -o "$body" -w '%{http_code}' -H "Authorization: Bearer $TOKEN" "$url${query:+?$query}" 2>&1) || true
+  code=$(curl -sS --proto '=https,http' -o "$body" -w '%{http_code}' -H @- "$url${query:+?$query}" 2>&1 <<<"Authorization: Bearer $TOKEN") || true
   # These won't fix themselves: a wrong token, an account without applications get, a wrong application name.
   case $code in 401|403|404) die "$APP: Argo CD answered $code ($(head -c 300 "$body")): check the token, its RBAC (applications, get) and the application name" ;; esac
   if [[ $code == 200 ]]; then

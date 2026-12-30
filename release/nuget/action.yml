@@ -71,7 +71,7 @@ runs:
         while IFS= read -r p; do
           if [[ $DRY_RUN == true ]]; then echo "dry run, not pushing $p"; continue; fi
           args=(nuget push "$p" --source "$SOURCE" --skip-duplicate)
-          [[ -n $API_KEY ]] && args+=(--api-key "$API_KEY")
+          [[ -n $API_KEY ]] && args+=(--api-key "$API_KEY")  # argv: dotnet takes it no other way on Linux and macOS
           dotnet "${args[@]}"
         done <<<"$PACKAGES"
         echo "### NuGet $(wc -l <<<"$PACKAGES") package(s)$([[ $DRY_RUN == true ]] && echo ' — dry run')" >>"$GITHUB_STEP_SUMMARY"

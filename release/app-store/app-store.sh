@@ -65,6 +65,9 @@ wait_valid() {
 if [[ $MODE == upload ]]; then
   [[ -f ${FILE:-} && $FILE == *.ipa ]] || die "mode upload needs file, a .ipa"
   find_build
+  case $build_state in FAILED|INVALID)
+    die "App Store Connect rejected build $VERSION ($BUILD_NUMBER) before: $build_state - see the email Apple sent. It takes no second upload with the same number: raise build-number." ;;
+  esac
   if [[ -n $build ]]; then
     echo "App Store Connect already has $VERSION ($BUILD_NUMBER) (a re-run?): not uploading again"
   elif [[ ${UPLOADER:-api} == altool ]]; then

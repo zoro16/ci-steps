@@ -53,6 +53,7 @@ runs:
           workloads+=$(jq -r "$objs | select(.kind | test(\"^(Deployment|StatefulSet|DaemonSet)$\"))
             | \"\\(.metadata.namespace // \"\")\\t\\(.kind)/\\(.metadata.name)\"" <<<"$json")$'\n'
         done <<<"$MANIFESTS"
+        [[ -n ${applied//$'\n'/} ]] || die "manifests is empty: nothing was applied"
         { echo 'applied<<EOF'; printf '%s' "$applied"; echo EOF; } >>"$GITHUB_OUTPUT"
         if [[ $WAIT == true ]]; then
           while IFS=$'\t' read -r wns obj; do

@@ -9,7 +9,7 @@ name: deploy-gce
 #       permissions: {contents: read, id-token: write}
 #       with:
 #         environment: dev
-#         image: ${{ needs.image.outputs.image }}@${{ needs.image.outputs.digest }}
+#         image: ghcr.io/acme/app@${{ needs.image.outputs.digest }}   # digest: an output of docker.yml
 #         workload-identity-provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
 #         service-account: ${{ vars.GCP_NONPROD_DEPLOY_SA }}
 #         project: my-nonprod-project
@@ -74,6 +74,7 @@ permissions:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     environment: ${{ inputs.environment }}
     permissions:
       contents: read

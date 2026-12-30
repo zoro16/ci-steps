@@ -23,8 +23,8 @@ if [[ -n ${VERSION:-} ]]; then
   want=${BASH_REMATCH[1]}
   : "${GITHUB_REPOSITORY:?}" "${GH_TOKEN:?token is required to check the version CD built}"
   get() {
-    curl_ok --retry 2 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
-      "${GITHUB_API_URL:-https://api.github.com}/repos/$GITHUB_REPOSITORY/actions/$1"
+    curl_ok --retry 2 -H @- -H 'Accept: application/vnd.github+json' \
+      "${GITHUB_API_URL:-https://api.github.com}/repos/$GITHUB_REPOSITORY/actions/$1" <<<"Authorization: Bearer $GH_TOKEN"
   }
   runs=$(get "runs?head_sha=$commit&per_page=100") || die "can't list the workflow runs of $commit (the job needs actions: read)"
   built=''

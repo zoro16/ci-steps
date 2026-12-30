@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016 # backquotes in dotnet's own messages
 # lib/test-summary.sh against canned runner output and coverage reports: each case is LANGUAGE, log text, expected line.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -38,5 +39,30 @@ JUNIT_DIR=$t/w/results check android 'BUILD FAILED' "unit tests: 2 passed, 2 fai
 check ios $'Test Suite \'All tests\' started\nExecuted 5 tests, with 1 failure (0 unexpected) in 0.012 (0.020) seconds\nExecuted 7 tests, with 2 failures (0 unexpected) in 0.1 (0.2) seconds' \
   "unit tests: 5 passed, 2 failed, 0 skipped; $none"
 check node 'no summary here' ''
+# No test ran: a warning, on top of the summary if there is one.
+empty() { # language, log, yes|no
+  (source lib/common.sh && mark_start "$t/log.start") && printf '%s\n' "$2" >"$t/log"
+  got=$(LANGUAGE=$1 TEST_LOG=$t/log WORKING_DIRECTORY=$t/w RUNNER_TEMP=$t COUNT_ONLY=true lib/test-summary.sh)
+  if [[ $3 == yes && $got == '::warning::'*'checked nothing'* && $(wc -l <<<"$got") -eq 1 ]] || [[ $3 == no && -z $got ]]; then :
+  else echo "✗ $1, no tests ($3): got '$got' for: $2"; fails=$((fails + 1)); fi
+}
+empty terraform 'Success! 0 passed, 0 failed.' yes
+empty terraform 'Success! 2 passed, 0 failed.' no
+empty ruby $'All examples were filtered out\n\n0 examples, 0 failures' yes
+empty ruby '3 examples, 0 failures, 3 pending' yes
+empty ruby '3 examples, 0 failures' no
+empty rust 'test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out' yes
+empty dotnet 'No test matches the given testcase filter `Category=Integration` in /w/bin/A.Tests.dll' yes
+empty dotnet $'No test matches the given testcase filter `Category=Integration` in /w/bin/A.Tests.dll\nPassed!  - Failed:     0, Passed:     2, Skipped:     0, Total:     2' no
+empty go $'?   \texample.com/a\t[no test files]\nok  \texample.com/b\t0.004s [no tests to run]' yes
+empty go $'?   \texample.com/a\t[no test files]\nok  \texample.com/b\t0.004s' no
+empty node $'ℹ tests 0\nℹ pass 0\nℹ fail 0' yes
+empty node 'a command of the team: all good' no
+# lib/run.sh keeps the command's status and output, and warns only about a run that passed.
+runs() { (cd "$t" && env RUNNER_TEMP="$t" COUNT_TESTS=terraform WORKING_DIRECTORY=w COMMAND="$1" "$BASH" "$OLDPWD/lib/run.sh" 2>&1); }
+if got=$(runs 'echo "Success! 0 passed, 0 failed."') && [[ $got == *'Success! 0 passed'*'::warning::'* ]]; then :; else echo "✗ run.sh, no tests: $got"; fails=$((fails + 1)); fi
+if got=$(runs 'echo "0 passed, 0 failed."; exit 3'); then echo "✗ run.sh hid a failure"; fails=$((fails + 1))
+elif rc=$?; [[ $rc != 3 || $got == *warning* ]]; then echo "✗ run.sh: exit $rc: $got"; fails=$((fails + 1)); fi
+if ls "$t"/ci-steps-tests.* >/dev/null 2>&1; then echo "✗ run.sh left its log"; fails=$((fails + 1)); fi
 [[ $fails == 0 ]] && echo "test-summary: ok"
 exit "$fails"

@@ -11,3 +11,4 @@ jobs:
     with:
       language: node
       working-directory: .       # where the project lives
+      # skip: integration-test   # without a test:integration script in package.json (here and in release.yml)

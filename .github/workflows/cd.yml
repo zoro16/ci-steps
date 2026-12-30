@@ -192,6 +192,10 @@ on:
         description: GitVersion config file, e.g. services/api/GitVersion.yml for one project of a monorepo. Empty = GitVersion.yml at the root.
         type: string
         default: ''
+      timeout-minutes:
+        description: Limit for each job. A job that reaches it stops the run - nothing after it runs, nothing is released.
+        type: number
+        default: 120
     secrets:
       notify-webhooks:
         description: Webhook URLs for Slack, Teams, Google Chat, Discord or JSON, one per line (see notify/webhook). Empty = no messages.
@@ -227,6 +231,7 @@ jobs:
     uses: $/.github/workflows/docker.yml
     permissions: {contents: write, actions: read, security-events: write, packages: write, id-token: write}  # the most docker.yml asks for (checked before the run starts)
     with:
+      timeout-minutes: ${{ inputs.timeout-minutes }}
       version-config: ${{ inputs.version-config }}
       image: ${{ inputs.image }}
       context: ${{ inputs.context }}
@@ -319,8 +324,9 @@ jobs:
   # Posts the outcome to chat; does nothing without secret notify-webhooks.
   notify:
     needs: [dev, image, staging]
-    if: ${{ always() && (inputs.notify-on == 'always' || (inputs.notify-on == 'failure' && contains(needs.*.result, 'failure'))) }}
+    if: ${{ always() && (inputs.notify-on == 'always' || (inputs.notify-on == 'failure' && (contains(needs.*.result, 'failure') || (!cancelled() && contains(needs.*.result, 'cancelled'))))) }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions: {}
     steps:
       - uses: $/notify/webhook

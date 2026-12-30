@@ -20,7 +20,7 @@ urlenc() { jq -rn --arg v "$1" '$v | @uri'; }
 # ok: the call succeeded and AppGallery's ret.code is 0.
 ok() { [[ $(jq -r '.ret.code // empty' <<<"$API_BODY" 2>/dev/null) == 0 ]]; }
 
-api POST "$api/api/oauth2/v1/token" "$(jq -cn --arg id "$CLIENT_ID" --arg s "$CLIENT_SECRET" '{grant_type: "client_credentials", client_id: $id, client_secret: $s}')" \
+api POST "$api/api/oauth2/v1/token" "$(CLIENT_SECRET=$CLIENT_SECRET jq -cn --arg id "$CLIENT_ID" '{grant_type: "client_credentials", client_id: $id, client_secret: env.CLIENT_SECRET}')" \
   || die "token: $(api_error)"
 token=$(jq -er .access_token <<<"$API_BODY") || die "token: $(api_error)"
 mask "$token"
@@ -41,10 +41,9 @@ name=$(basename "$FILE") size=$(file_size "$FILE") sha=$(file_sha256 "$FILE")
   || die "upload URL: $(api_error)"
 url=$(jq -er .urlInfo.url <<<"$API_BODY") object=$(jq -er .urlInfo.objectId <<<"$API_BODY") || die "upload URL: no url / objectId"
 method=$(jq -r '.urlInfo.method // "PUT"' <<<"$API_BODY")
-put_headers=()
-while IFS= read -r h; do [[ -n $h ]] && put_headers+=(-H "$h"); done < <(jq -r '.urlInfo.headers // {} | to_entries[] | "\(.key): \(.value)"' <<<"$API_BODY")
+put_headers=$(jq -r '.urlInfo.headers // {} | to_entries[] | "\(.key): \(.value)"' <<<"$API_BODY")
 echo "uploading $name ($size bytes)"
-status=$(curl -sS -o /dev/null -w '%{http_code}' -X "$method" ${put_headers[@]+"${put_headers[@]}"} --data-binary "@$FILE" "$url") \
+status=$(curl -sS -o /dev/null -w '%{http_code}' -X "$method" ${put_headers:+-H @-} --data-binary "@$FILE" "$url" <<<"$put_headers") \
   || die "upload of $name failed"
 [[ $status =~ ^2 ]] || die "upload of $name: HTTP $status"
 

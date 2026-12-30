@@ -46,13 +46,16 @@ runs:
         source "$GITHUB_ACTION_PATH/../../lib/common.sh"
         [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]] || die "not a semver: '$VERSION'"
         sel=(); if [[ -n $PACKAGE ]]; then sel=(-p "$PACKAGE"); fi
-        # cargo has no "set version" command: rewrite the first [package] version line.
+        # cargo has no "set version" command: rewrite the version line of [package].
         manifest=$(cargo metadata --no-deps --format-version 1 | jq -r --arg p "$PACKAGE" \
           '.packages[] | select($p == "" or .name == $p) | .manifest_path' | head -1)
         [[ -n $manifest ]] || die "no package ${PACKAGE:-in $(pwd)}"
-        grep -qE '^version\.workspace *= *true' "$manifest" && die "$manifest inherits its version from the workspace; set it there"
-        rewrite "$manifest" awk -v v="$VERSION" '!done && /^version *= *"[^"]*"/ { sub(/"[^"]*"/, "\"" v "\""); done = 1 } { print }'
-        name=$(cargo metadata --no-deps --format-version 1 | jq -r --arg m "$manifest" '.packages[] | select(.manifest_path == $m) | .name')
+        grep -qE '^version *(\. *workspace *= *true|= *\{[^}]*workspace *= *true)' "$manifest" && die "$manifest inherits its version from the workspace; set it there"
+        rewrite "$manifest" awk -v v="$VERSION" '/^[ \t]*\[/ { pkg = ($0 ~ /^[ \t]*\[ *package *\]/) }
+          pkg && !done && /^[ \t]*version *= *["\047]/ { sub(/["\047][^"\047]*["\047]/, "\"" v "\""); done = 1 } { print }'
+        # Whatever the file looks like, cargo has the last word on what would be published.
+        read -r name now < <(cargo metadata --no-deps --format-version 1 | jq -r --arg m "$manifest" '.packages[] | select(.manifest_path == $m) | "\(.name) \(.version)"') || true
+        [[ ${now:-} == "$VERSION" ]] || die "could not set the version in $manifest: cargo still reads ${now:-nothing}, not $VERSION"
         # Build scripts and proc-macros run here. Hide the registry token, the OIDC request vars and the runner
         # command files from them. That is not isolation: they still share this job (filesystem, toolchain).
         # With untrusted build dependencies, package in one job and publish in another (see README).

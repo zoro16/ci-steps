@@ -58,9 +58,11 @@ while IFS= read -r line; do
       *) kind=json ;;
     esac
   fi
-  # The URL is the credential: never print it, only its position and kind.
-  if payload "$kind" | curl -fsS -o /dev/null --retry 3 --retry-all-errors --max-time 30 \
-    -H 'Content-Type: application/json' --data-binary @- -- "$hook" 2>/dev/null; then
+  # The URL is the credential: never print it, only its position and kind, and give it to curl on stdin, as a config
+  # line (in which \ and " are escaped).
+  hook=${hook//\\/%5C} hook=${hook//\"/%22}
+  if curl -fsS -o /dev/null --retry 3 --retry-all-errors --max-time 30 \
+    -H 'Content-Type: application/json' --data-binary "$(payload "$kind")" -K - 2>/dev/null <<<"url = \"$hook\""; then
     sent=$((sent + 1))
   else
     echo "::warning::webhook $n ($kind) did not accept the message"
