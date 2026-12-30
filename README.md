@@ -2,7 +2,7 @@
 
 Reusable GitHub Actions **composite actions**, one per CI step (they run on Forgejo Actions too, see [Forgejo](#forgejo)). You choose which steps run and in what order. See [PLAN.md](PLAN.md) for the full roadmap.
 
-> **Status: released as `v1`** (`v1.0.0` to `v1.10.0`; `v1` follows the newest). Names, inputs and outputs are fixed for `v1`: `test/compat.sh` fails CI on any breaking change against the last release, and `self-release.yml` moves `v1` only to a commit whose self-test run passed. Pin `@v1`, or a commit SHA with its version as a comment (`@<sha> # v1.6.0`) and let Dependabot or Renovate bump it.
+> **Status: released as `v1`** (`v1.0.0` to `v1.11.0`; `v1` follows the newest). Names, inputs and outputs are fixed for `v1`: `test/compat.sh` fails CI on any breaking change against the last release, and `self-release.yml` moves `v1` only to a commit whose self-test run passed. Pin `@v1`, or a commit SHA with its version as a comment (`@<sha> # v1.6.0`) and let Dependabot or Renovate bump it.
 >
 > **What has been tested where:**
 > - **The self-test, on GitHub-hosted runners and under [nektos/act](https://github.com/nektos/act):** every action except the cloud logins, against real servers where it matters: OpenBao, Vault, OpenLDAP, an MIT KDC, Keycloak, k3s, Argo CD, Flux, a registry and a NuGet feed.
@@ -131,7 +131,7 @@ jobs:
       - uses: zoro16/ci-steps/vuln-scan/common@v1
       # … lint / test steps in any order …
       - uses: zoro16/ci-steps/release/github@v1
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main'   # or on a release tag: see "Releases"
         with:
           version: ${{ steps.v.outputs.semver }}
 
@@ -191,7 +191,7 @@ jobs:
     permissions: {contents: write, id-token: write, actions: read, security-events: write}
     with:
       working-directory: packages/api
-      release: ${{ github.ref == 'refs/heads/main' }}
+      release: ${{ github.ref_type == 'tag' }}   # on: {pull_request: {}, push: {tags: ['v*']}}: a release is a tag on main
       environment: release            # optional; required reviewers on it need Enterprise in private repos
     secrets:
       npm-token: ${{ secrets.NPM_TOKEN }}   # omit for trusted publishing
@@ -206,7 +206,7 @@ version → lint → unit-test → integration-test → static-analysis → vuln
 - **Stage jobs** (`contents: read`; `security-events: write` only for the static-analysis and vuln-scan stages, which upload SARIF): each checks out, runs setup and its stage. They get no secrets and no OIDC token, so dependencies and build scripts can't reach publish credentials. `skip: lint, integration-test` (any of `lint`, `unit-test`, `integration-test`, `static-analysis`, `vuln-scan`; an unknown name fails the run) turns stages off; like `codeql: false`, a skipped stage shows as skipped and the chain carries on. Per language: `package` builds the release artifact (npm tarball, `.gem`, `.nupkg`, verified crate) and only runs with `release: true`; Go and Terraform have no `package` stage, Terraform has no `static-analysis` stage, and Docker adds `build` after `lint`, which saves the image as an artifact so every later stage tests that exact image.
 - **`release`** (only with `release: true`, `contents: write` + `id-token: write`, optional `environment`): publishes the artifact the `package` stage built, without installing or building anything, then creates the tag and GitHub release. Exceptions: GoReleaser and Docker build inside the release job (Dockerfile `RUN` steps execute in BuildKit, not on the runner).
 
-Trade-off: every stage job checks out and runs setup again (dependency installs come from cache), so a run uses more runner minutes than one job would.
+Trade-off: every stage job checks out and runs setup again (installs come from a cache with npm, Go, Cargo, Bundler and Gradle, and with NuGet when there are lock files; pnpm and yarn install from the registry each time), so a run uses more runner minutes than one job would.
 
 Release jobs restore no caches, because the stage jobs run dependency code and could have poisoned them. `dry-run: true` runs the release job without publishing. A different order, extra services or cloud auth for integration tests means using the actions directly. The pipelines call this repo's actions, and each other, as `$/<path>`: this repository at the commit the pipeline itself runs from. So `node.yml@<sha>` runs that commit throughout, and `node.yml@v1` runs what `v1` points at.
 - **Self-hosted runners** need version 2.336.0 (July 2026) or newer. Runners that update themselves have it.
@@ -270,6 +270,9 @@ calculation:
 ```
 
 and pass `version-config: services/api/GitVersion.yml` and `tag-prefix: api/v` to the workflow (the language pipelines, `docker.yml`, `release.yml`, `promote.yml` and `mobile-release.yml` take both; `ci.yml`, `cd.yml` and `mobile.yml` make no releases, so they take only `version-config`), with `on: … paths: ['services/api/**']` so each project's pipeline runs only for its changes. A commit that touches only `services/web` leaves the API's version alone (the self-test checks exactly that). GoReleaser reads tags itself and isn't monorepo-aware.
+
+- **Images:** CD tags an image with the source tree it was built from, which is the whole repository's. So put a project's release tag on a commit its own CD ran on (the last one that changed the project). On a later commit, of another project, `release.yml` finds no image and says so.
+- **`.trivyignore`:** CD reads the one in the image's build context. Pass the same file to `release.yml`, `promote.yml` and `rescan.yml` as `trivyignore: services/api/.trivyignore`.
 
 ### Build arguments and secrets
 
@@ -481,7 +484,7 @@ Secrets reach only the job that uses them. The keystore goes to a signing job th
 
 What each store needs:
 - **Google Play:** a service account with release permissions in Play Console, and its JSON key. The API can't create an app, so upload the first build by hand.
-- **AppGallery:** an AppGallery Connect API client (client ID and secret). If the app uses Google Play services, give it a `huawei` product flavor that uses HMS and set `huawei-flavor`. AAB uploads need AppGallery's app signing; otherwise set `appgallery-format: apk`.
+- **AppGallery:** an AppGallery Connect API client (client ID and secret). If the app uses Google Play services, give it a `huawei` product flavor that uses HMS and set `huawei-flavor`. If that flavor has its own applicationId, give it to `mobile-release.yml` as `appgallery-package-name`. AAB uploads need AppGallery's app signing; otherwise set `appgallery-format: apk`.
 - **App Store:** an App Store Connect API key (key ID, issuer ID, `.p8`). For manual signing, also a distribution certificate (`.p12`) and the provisioning profiles. iOS jobs need a macOS runner; `runs-on-macos` picks it.
 
 Status: the Android actions ran locally on a fixture app (AGP 9 and 8). The store uploads ran against stubs of the three APIs. `build/ios`, `unit-test/ios` and the emulator haven't run yet, so expect fixes on an app's first iOS build.
@@ -530,6 +533,10 @@ Different role names aren't enough on their own; what counts is what each role c
 
 Otherwise nothing is applied, and the run says to plan and apply by hand. This works on every GitHub plan. Require the `result` check and an approval in the branch protection of `branch`, and add CODEOWNERS for production settings. When two merged pull requests change the same target before it is applied, the later plan contains both changes. It is refused, and the target is applied by hand.
 
+**What a reviewer can rely on.** The plan comment helps to read a change; it proves nothing. The pull request's own code runs while the plan is made (providers, `external` data sources), in the job that writes the comment, so it can make the comment say anything. Review the code. What protects you is the second plan, made on `branch` from the merged code: it must have the same id, or nothing is applied.
+
+**Self-hosted runners.** Plans of pull requests and applies must not share a machine that keeps its state between jobs: what a pull request's code leaves there runs again next to the apply role. Use runners that serve one job each (GitHub-hosted ones do). ci-steps keeps the driver away from the job's environment files, but that doesn't separate two jobs on one machine.
+
 **The driver** runs from the repository root, with `TF_REPO` set to it. On a pull request it is the base branch's copy (`driver-from-pr: true` runs the pull request's own), so the pull request can't change the script that lists the targets, computes the plan ids and writes the comments:
 
 | Command | Must |
@@ -542,7 +549,7 @@ Otherwise nothing is applied, and the run says to plan and apply by hand. This w
 | `plan TARGET --report FILE -- ARGS` | plan; write a Markdown report to FILE, and `changed=true\|false`, `summary=…` and `plan_id=…` to `GITHUB_OUTPUT` |
 | `apply TARGET --plan-id ID --report FILE -- ARGS` | plan again, and apply only if the plan's id is still ID; the same outputs |
 
-A plan id is a fingerprint of the plan's changes, so the same changes give the same id. No plan file is kept between the plan and the apply: it holds secrets in plain text, and the apply plans again anyway. `tf-vars` (`TF_VAR_<name>=<value>` lines) reaches only the driver. For production, pin the workflow by commit (`terraform-stacks.yml@<sha> # v1.10.0`); the actions it calls are of that same commit, as in every standard pipeline. GitHub only: the plan comments and reviews have no Forgejo version yet.
+A plan id is a fingerprint of the plan's changes, so the same changes give the same id. No plan file is kept between the plan and the apply: it holds secrets in plain text, and the apply plans again anyway. `tf-vars` (`TF_VAR_<name>=<value>` lines) reaches only the driver. For production, pin the workflow by commit (`terraform-stacks.yml@<sha> # v1.11.0`); the actions it calls are of that same commit, as in every standard pipeline. GitHub only: the plan comments and reviews have no Forgejo version yet.
 
 Status: tested against a stub driver and stubs of the GitHub API, OIDC and STS, and locally against a real driver with a stub `terraform`. It hasn't signed in to AWS yet.
 
@@ -587,7 +594,7 @@ jobs:
 
 Code scanning (CodeQL, and SARIF uploaded by any scanner) is free on public repositories. Private repositories need GitHub Code Security, part of GitHub Advanced Security and paid per active committer. Nothing has to be set for either case:
 - **The check.** Each action that would use code scanning asks the repository's code scanning API whether it is available. If GitHub gives no answer (an outage, a rate limit), it asks again. After four tries a public repository runs CodeQL anyway; a private one skips it for that run, with a warning, and never fails for it.
-- **Where it isn't:** CodeQL and the SARIF upload are skipped with a warning. CodeQL's licence doesn't cover private code without Code Security, so it isn't run at all. The other scanners still run and still fail the build. Their findings appear on the run page as a table and as file and line annotations on the pull request, and the standard pipelines keep every SARIF file as a `sarif-<language>` artifact (`sarif-docker`, `sarif-mobile`), which you can import into a self-hosted tool such as DefectDojo.
+- **Where it isn't:** CodeQL and the SARIF upload are skipped with a warning. CodeQL's licence doesn't cover private code without Code Security, so it isn't run at all. The other scanners still run and still fail the build. Their findings appear on the run page as a table and as file and line annotations on the pull request, and the standard pipelines keep every SARIF file as a `sarif-<language>` artifact (`sarif-docker`, `sarif-mobile`, `sarif-mobile-lint`, `sarif-rescan`), which you can import into a self-hosted tool such as DefectDojo.
 - **Public repositories,** and private ones with Code Security, keep uploading.
 
 `codeql: false` skips CodeQL and uploads without the check. On .NET, Ruby and Rust it also saves the runner of the static-analysis job, whose only tool is CodeQL.
@@ -600,6 +607,18 @@ Every pipeline with a `vuln-scan` stage searches the whole git history for secre
 2. Accept the old commit: add the line the error message gives (`<commit>:<file>:<rule>:<line>`) to `.gitleaksignore` at the repository root.
 
 As a step, `vuln-scan/common` needs `actions/checkout` with `fetch-depth: 0`, or `history: false` to scan only the files as they are now.
+
+### Files that change what a scan reports
+
+A pull request can edit the files a scanner reads from the repository. Put them in CODEOWNERS, so that the people who own security review them:
+- `.trivyignore`, `.gitleaks.toml`, `.gitleaksignore`: accepted findings. The table lists what `.trivyignore` hides.
+- `.hadolint.yaml`, `.github/zizmor.yml` and the linters' own files: rules turned off.
+- `GitVersion.yml`: which version a commit gets.
+- `trivy.yaml` is not read. It can skip whole directories without a trace, so `vuln-scan/common` ignores it, with a warning. Use `.trivyignore` and the action's inputs.
+
+### Time limits
+
+Every job of a standard pipeline stops after two hours (`timeout-minutes`), instead of GitHub's six. A job that reaches its limit ends the run: nothing after it runs, and nothing is released. Chat messages report it like a failure.
 
 ### Checking your own workflows
 
@@ -640,7 +659,8 @@ The composite actions run on **Forgejo Actions** (and Gitea's), tested so far ag
 - **Secrets never go into outputs.** They are masked env vars, and `auth/cleanup` blanks them.
 - **No `${{ }}` inside `run:`.** Values reach scripts through `env:`, which prevents script injection.
 - **Standard pipelines call this repo's actions as `$/<path>`,** and callers write `zoro16/ci-steps/<path>@v1`. The conventions check verifies this, that the path exists, that only declared inputs are passed and that required ones are set.
-- **Everything is pinned.** Third-party actions use full commit SHAs and container images use digests. Downloaded binaries are checksum-verified on every run.
+- **Everything is pinned.** Third-party actions use full commit SHAs and container images use digests. Downloaded binaries are checksum-verified on every run. The npm tools actions install (corepack, npm itself) have exact versions, without a checksum of our own.
+- **Secrets stay off command lines,** which other users of a machine can read: they go to programs on stdin, in the environment or in files only the job's user can read. The exceptions take them no other way: `dotnet nuget push`, Infracost's comment and macOS's `security`. `test/conventions.sh` checks it.
 - **Few third-party actions.** [`.github/allowed-actions.txt`](.github/allowed-actions.txt) lists every action ci-steps may call, with its owner and the reason it stays: GitHub's own, and the vendor's where a script can't do the job. `test/allowed-actions.sh` fails CI on any other `uses:`, and on a listed action nothing uses any more. Logins are ci-steps' own scripts on `lib/auth.sh`: each exchanges the job's OIDC token with the provider (AWS STS, Google STS and IAM, GKE, Entra ID through `az`, nuget.org, RubyGems, crates.io), retries throttling and outages, and on a refusal says which of the token's claims (`sub`, `aud`, `environment`) the trust policy saw.
 - **One way to download a tool.** [`lib/tools.txt`](lib/tools.txt) holds each tool's default version, URL and SHA-256 for each platform (linux and darwin, amd64 and arm64, and musl where the vendor builds for it): jq, kubectl, Terraform, Infracost, container-structure-test, rustup-init, cosign, GitVersion, GoReleaser, Buildx, bundletool and the Android command-line tools. `tool_fetch`/`tool_install` (`lib/common.sh`) download into the cache once and check the sum on every run. A version input that isn't pinned is checked against the checksums the vendor publishes (or GitHub's digest of the release asset), with a notice; a range (`7.x`, `~> v2`, `latest`) takes the newest pinned version. `test/tools.sh` checks every pin against the vendor's published checksums, and `test/tools.sh print NAME VERSION` writes the lines for a new version.
 - **Portable bash.** Scripts need bash 3.2, not 4 or 5, and only the POSIX options of the tools they call, so they run on macOS and on BusyBox (Alpine) as on Ubuntu. `lib/common.sh` has the helpers in their place: `read_lines` (for `mapfile`), `rewrite` (for `sed -i`), `version_sort` (for `sort -V`), `sha256_of`. `test/portable.sh` fails CI on bash 4 features and GNU-only flags in scripts and `run:` steps; a line that only runs on Ubuntu says so with a `# portable:` comment.
@@ -681,6 +701,7 @@ CI (`.github/workflows/self-test.yml`) runs:
 - `auth/kubernetes` and `deploy/kubernetes` against k3s (kubeconfig and service-account token logins, a rollout, RBAC scoping, cleanup);
 - GitVersion, and vuln-scan against generated bad fixtures (the gates must fail);
 - `release/github` against a stub `gh` (`test/release-github.sh`) and a stub of Forgejo's API (`test/forgejo.sh`, which also covers the jq download);
+- what must not pass unnoticed (`test/guards.sh`): empty inputs, missing lockfiles, a `trivy.yaml` in the scanned repository, secrets among a program's arguments, a release tag of another commit;
 - `setup/rust` when `rustup` fails, and `vuln-scan/dotnet`'s severity threshold (`test/toolchains.sh`);
 - the Terraform stacks actions against a stub driver and stubs of the GitHub API, OIDC and STS (`test/terraform-stacks.sh`): the same role for plan and apply refused, an apply role that trusts pull requests caught, the targets of each event, the base branch's driver on pull requests, and the reviewed-plan checks (author's approval, approval of an older commit, read-only approvers, approvers who wrote or pushed a commit, comments written by people, an older plan);
 - the store build number on histories of 3 to 1,000 commits and the version CD recorded (`test/build-number.sh`), `release/npm`'s visibility and provenance against a fake npm (`test/npm-publish.sh`), and `deploy/manifests` refusing an older version, also when the newer one lands mid-push (`test/manifests.sh`);

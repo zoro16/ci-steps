@@ -83,13 +83,14 @@ elif [[ $(forge) == github ]]; then
 else
   # Forgejo / Gitea: POST /repos/{owner}/{repo}/releases creates the tag at target_commitish too.
   api=${API_URL:?github.api_url is empty}; repo=${GH_REPO:?}
-  auth=(-H "Authorization: token ${GH_TOKEN:?token is empty}")
+  : "${GH_TOKEN:?token is empty}"
+  api_curl() { curl -sS -H @- "$@" <<<"Authorization: token $GH_TOKEN"; }  # the token on stdin, not as an argument
   out=$(mktemp) want=$TARGET
-  status=$(curl -sS -o "$out" -w '%{http_code}' "${auth[@]}" "$api/repos/$repo/tags/$tag") || die "can't reach $api"
+  status=$(api_curl -o "$out" -w '%{http_code}' "$api/repos/$repo/tags/$tag") || die "can't reach $api"
   if [[ $status == 200 ]]; then
     tagged=$(jq -r '[.id, .commit.sha] | map(strings) | join(" ")' "$out")
     if ! [[ $want =~ $sha_re ]]; then
-      curl -sS -o "$out" "${auth[@]}" "$api/repos/$repo/commits?limit=1&sha=$(jq -rn --arg r "$TARGET" '$r | @uri')" || die "can't reach $api"
+      api_curl -o "$out" "$api/repos/$repo/commits?limit=1&sha=$(jq -rn --arg r "$TARGET" '$r | @uri')" || die "can't reach $api"
       want=$(jq -r '.[0].sha // empty' "$out" 2>/dev/null) || want=''
       [[ -n $want ]] || die "target '$TARGET' is not a commit or branch of $repo"
     fi
@@ -98,7 +99,7 @@ else
   elif [[ $status != 404 ]]; then
     die "looking up tag $tag: HTTP $status $(jq -r '.message // empty' "$out" 2>/dev/null)"
   fi
-  status=$(curl -sS -o "$out" -w '%{http_code}' "${auth[@]}" "$api/repos/$repo/releases/tags/$tag") || die "can't reach $api"
+  status=$(api_curl -o "$out" -w '%{http_code}' "$api/repos/$repo/releases/tags/$tag") || die "can't reach $api"
   if [[ $status == 200 ]]; then
     url=$(jq -r .html_url "$out")
     echo "::notice::release $tag already exists, skipping"
@@ -107,7 +108,7 @@ else
     collect_assets
     body=$(jq -cn --arg t "$tag" --arg c "$TARGET" --argjson d "${DRAFT:-false}" --argjson p "$pre" \
       '{tag_name: $t, target_commitish: $c, name: $t, body: "", draft: $d, prerelease: $p}')
-    status=$(curl -sS -o "$out" -w '%{http_code}' -X POST "${auth[@]}" -H 'Content-Type: application/json' --data-binary "$body" "$api/repos/$repo/releases") \
+    status=$(api_curl -o "$out" -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data-binary "$body" "$api/repos/$repo/releases") \
       || die "can't reach $api"
     [[ $status == 201 ]] || die "creating release $tag: HTTP $status $(jq -r '.message // empty' "$out" 2>/dev/null)"
     url=$(jq -r .html_url "$out") id=$(jq -r .id "$out")
@@ -116,7 +117,7 @@ else
     for a in ${assets[@]+"${assets[@]}"}; do
       name=$(basename "$a")
       ln -sfn "$(cd "$(dirname "$a")" && pwd)/$name" "$link"
-      status=$(curl -sS -o "$out" -w '%{http_code}' -X POST "${auth[@]}" -F "attachment=@$link" \
+      status=$(api_curl -o "$out" -w '%{http_code}' -X POST -F "attachment=@$link" \
         "$api/repos/$repo/releases/$id/assets?name=$(jq -rn --arg n "$name" '$n | @uri')") || die "can't upload $name"
       [[ $status == 201 ]] || die "uploading $name: HTTP $status $(jq -r '.message // empty' "$out" 2>/dev/null)"
       echo "attached $name"

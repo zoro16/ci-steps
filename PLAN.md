@@ -98,7 +98,7 @@ Usage looks like `uses: zoro16/ci-steps/lint/go@v1`. Each language gets its own 
 | `auth/oidc-exchange` | **SSO IdPs.** RFC 8693 token exchange, or `client_credentials` | `curl` + `jq` | Access token from Okta / Entra ID / Keycloak / Auth0 / Dex / Authentik |
 | `auth/kerberos` | **Active Directory.** `kinit -kt` with a keytab (base64 input), plus generated `krb5.conf` | `krb5-user` | Kerberos ticket for SQL Server, SMB, WinRM, AD-joined APIs |
 | `auth/ldap` | **OpenLDAP / AD.** LDAPS bind to verify the service-account creds, then export them | `ldapsearch` | `LDAP_BIND_DN` / `LDAP_BIND_PASSWORD` env (masked) |
-| `auth/registry` | Container registries: GHCR, ECR, ACR, GAR, Docker Hub, Harbor, Quay. Package registries: npm, NuGet, RubyGems, crates.io, Go private modules (`GOPRIVATE` + netrc) | `docker/login-action`, cloud-specific helpers; **trusted publishing via OIDC** where the registry supports it | Logged-in docker config, `.npmrc`, `nuget.config`, `~/.gem/credentials`, cargo token |
+| `auth/registry` | Container registries: GHCR, ECR, ACR, GAR, Docker Hub, Harbor, Quay. Package registries need no login step: each release action signs in itself (trusted publishing, or a token). Private packages for builds: not built yet | `docker login`, with the session of `auth/aws`, `auth/azure` or `auth/gcp`; the job token for GHCR | Logged-in docker config |
 | `auth/kubernetes` | kubeconfig from cloud (EKS/AKS/GKE), Vault, or a raw input | `azure/k8s-set-context`, cloud CLIs | `KUBECONFIG` |
 | `auth/ssh` | Deploy keys or a user key for private git deps; a deploy key named after its repository serves that one only | ci-steps' own (`ssh-agent`, GitHub's host keys from its API) | Loaded agent, pinned `known_hosts`, git URL rewrites |
 | `auth/command` | **Escape hatch.** Runs any user command that prints JSON `{"ENV_NAME": "value", …}` | bash + `jq` | Every value masked, then exported. Covers 1Password CLI, Doppler, Infisical, Bitwarden, AWS SSO helpers, custom scripts |
@@ -125,17 +125,17 @@ CI jobs have no browser, so interactive SSO (a SAML or OIDC login page) cannot r
 - Runs the GitVersion release binary from `lib/tools.txt` (`version/gitversion.sh`), as `gittools/actions` ran it: same arguments, outputs and env vars.
 - Needs the full history (`fetch-depth: 0`). The action fails with a clear message when the clone is shallow.
 - Outputs: `semver`, `major-minor-patch`, `full-semver`, `major`, `prerelease-label`, `informational-version`, `sha`, … (GitVersion's values, kebab-case names)
-- `apply: true` lands in phase 2, together with the language actions it writes into.
-- With `apply: true` it writes the version into the project:
+- There is no `apply` input: each release action writes the version where it is used.
+- Where the version ends up:
 
 | Language | Applied to |
 |---|---|
-| Ruby | `lib/**/version.rb` (pattern input) |
-| Node | `npm version --no-git-tag-version` |
-| C# | `-p:Version=` property, or GitVersion.MsBuild |
+| Ruby | `lib/**/version.rb` (`release/gem`) |
+| Node | `npm version --no-git-tag-version` (`release/npm`) |
+| C# | `-p:Version=` (`release/nuget`) |
 | React Native | `versionName`/`versionCode` (Android) and `CFBundleShortVersionString`/`CFBundleVersion` (iOS). The build number is the commit count or `github.run_number` |
-| Rust | `cargo set-version` |
-| Go | Nothing written; `-ldflags "-X main.version=…"` is injected at build |
+| Rust | `Cargo.toml` (`release/crate`) |
+| Go | Nothing written; GoReleaser injects the tag |
 | Terraform module | Nothing written; git tag only |
 | Docker | Image tags (`1.2.3`, `1.2`, `1`, `sha-abc123`) and OCI labels `org.opencontainers.image.version` / `.revision` |
 
@@ -145,14 +145,14 @@ CI jobs have no browser, so interactive SSO (a SAML or OIDC login page) cannot r
 
 | | Lint | Unit | Integration | Static analysis | Vuln scan | Release |
 |---|---|---|---|---|---|---|
-| **Ruby** | rubocop | rspec / minitest | rspec `--tag integration` | brakeman (Rails), CodeQL | bundler-audit | `gem push` (trusted publishing) |
-| **Node** | eslint, prettier `--check` | jest / vitest | same runner, integration config | `tsc --noEmit`, CodeQL | `npm audit`, osv-scanner | `npm publish --provenance` (trusted publishing) |
-| **C#** | `dotnet format --verify-no-changes` | `dotnet test --filter Category!=Integration` | `--filter Category=Integration` | Roslyn analyzers (`TreatWarningsAsErrors`), CodeQL, optional Sonar | `dotnet list package --vulnerable --include-transitive` | `dotnet pack` + `nuget push` |
+| **Ruby** | rubocop (from the Gemfile) | rspec / minitest | rspec `--tag integration` | CodeQL | Trivy (`vuln-scan/common`) | `gem push` (trusted publishing) |
+| **Node** | the project's `lint` script | the project's `test` script | its `test:integration` script | `tsc --noEmit`, CodeQL | npm / pnpm / yarn audit | `npm publish --provenance` (trusted publishing) |
+| **C#** | `dotnet format --verify-no-changes` | `dotnet test --filter Category!=Integration` | `--filter Category=Integration` | CodeQL | `dotnet list package --vulnerable --include-transitive` | `dotnet pack` + `nuget push` |
 | **Mobile** (React Native / Expo, Capacitor, Cordova, native) | the Node actions + Android Lint (SARIF) | jest / vitest + JVM unit tests + XCTest | emulator + Detox / Maestro / `connectedAndroidTest` (iOS needs macOS, opt-in) | `tsc`, CodeQL | `npm audit`, Trivy | Play Edits API, AppGallery Publishing API, App Store Connect API (no fastlane, no EAS) |
-| **Terraform module** | `fmt -check`, `validate`, tflint | `terraform test` with mock providers | `terraform test` / Terratest against a sandbox account | checkov, trivy config | trivy config | git tag + GitHub release |
-| **Rust** | `cargo fmt --check`, `clippy -D warnings` | `cargo test --lib` | `cargo test --test '*'` | clippy pedantic, CodeQL | cargo-audit, cargo-deny | `cargo publish` (trusted publishing) |
-| **Go** | golangci-lint | `go test -short ./...` | `go test -tags integration ./...` | `go vet`, staticcheck (via golangci-lint), CodeQL | govulncheck | goreleaser |
-| **Docker** | hadolint | container-structure-test | `docker compose up --wait` + smoke tests | dockle, hadolint (strict) | trivy image / grype, plus SBOM via syft | buildx multi-arch push, cosign keyless signing, SBOM + provenance attestations |
+| **Terraform module** | `fmt -check`, `validate` (tflint through `command`) | `terraform test` with mock providers | `terraform test` on `tests/integration` | – | Trivy config | git tag + GitHub release |
+| **Rust** | `cargo fmt --check`, `clippy -D warnings` | `cargo test --lib --bins` | `cargo test --test '*'` | CodeQL | Trivy (`vuln-scan/common`) | `cargo publish` (trusted publishing) |
+| **Go** | gofmt, `go vet` (golangci-lint through `command`) | `go test -race ./...` | `go test -race -tags=integration ./...` | staticcheck, CodeQL | govulncheck | GoReleaser |
+| **Docker** | hadolint | container-structure-test | `docker compose up --wait` + a smoke test | dockle | Trivy | multi-platform push, scan by digest, cosign keyless signing, SBOM + provenance attestations |
 
 All languages also get `vuln-scan/common` (Trivy fs + gitleaks).
 
@@ -174,9 +174,9 @@ All languages also get `vuln-scan/common` (Trivy fs + gitleaks).
 Deploy targets vary too much to cover every case. Ship only these and add others on demand:
 
 - `deploy/container`: deploy an image, pinned by digest, to ECS / Cloud Run / Container Apps, selected with `platform`, and wait for the new version with all the traffic. Built 2026-12-29.
-- `deploy/kubernetes`: `kubectl apply` / `helm upgrade --install` / kustomize, using `auth/kubernetes`.
+- `deploy/kubernetes`: `kubectl apply` of manifests or a kustomization, using `auth/kubernetes`. For Helm, run `helm upgrade --install --wait` yourself.
 - `deploy/terraform`: `plan` (posted as a PR comment), then `apply` of only the reviewed plan, with a different role. This is for root modules; reusable modules don't deploy. Built 2026-12-27 around the repository's own driver script, see below.
-- `deploy/react-native`: Fastlane beta lanes (TestFlight / Play internal).
+- Mobile apps: the `release/*` store actions and `mobile.yml`, not a deploy action.
 
 `release/github` creates the tag and GitHub release from GitVersion output, with generated notes. The registry-specific release actions (gem, npm, nuget, crate, goreleaser, app-store, docker) run after it.
 
@@ -184,62 +184,7 @@ Deploy targets vary too much to cover every case. Ship only these and add others
 
 ## 8. Example caller workflow
 
-```yaml
-name: ci
-on: [push, pull_request]
-
-permissions:
-  contents: write
-  id-token: write          # OIDC for auth/* and cosign
-  security-events: write   # SARIF upload
-
-jobs:
-  ci:
-    runs-on: ubuntu-latest
-    environment: ${{ github.ref == 'refs/heads/main' && 'prod' || '' }}
-    services:              # composite actions can't declare services
-      postgres: { image: postgres:16, env: { POSTGRES_PASSWORD: test }, ports: ["5432:5432"] }
-    steps:
-      - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
-
-      - id: secrets
-        uses: zoro16/ci-steps/auth/vault@v1
-        with:
-          url: https://bao.internal.example.com   # Vault or OpenBao
-          method: jwt
-          role: ci-${{ github.event.repository.name }}
-          secrets: |
-            secret/data/ci/sonar token | SONAR_TOKEN
-
-      - uses: zoro16/ci-steps/auth/aws@v1
-        with: { role-to-assume: arn:aws:iam::123456789012:role/ci-deploy, region: eu-west-1 }
-
-      - id: v
-        uses: zoro16/ci-steps/version@v1
-
-      - uses: zoro16/ci-steps/setup/go@v1
-      - uses: zoro16/ci-steps/vuln-scan/common@v1   # order is the caller's choice
-      - uses: zoro16/ci-steps/lint/go@v1
-      - uses: zoro16/ci-steps/unit-test/go@v1
-      - uses: zoro16/ci-steps/integration-test/go@v1
-      - uses: zoro16/ci-steps/static-analysis/go@v1
-
-      - uses: zoro16/ci-steps/setup/docker@v1
-      - id: img
-        uses: zoro16/ci-steps/release/docker@v1
-        if: github.ref == 'refs/heads/main'
-        with:
-          image: 123456789012.dkr.ecr.eu-west-1.amazonaws.com/api
-          version: ${{ steps.v.outputs.semver }}
-
-      - uses: zoro16/ci-steps/release/github@v1
-        if: github.ref == 'refs/heads/main'
-        with: { version: ${{ steps.v.outputs.semver }}, token: ${{ github.token }} }
-
-      - uses: zoro16/ci-steps/auth/cleanup@v1
-        if: always()
-```
+Callers copy from [`examples/`](examples/), which CI lints and runs. The README's [Example](README.md#example) lists steps by hand, for pipelines the standard ones don't fit.
 
 ---
 
@@ -277,7 +222,7 @@ jobs:
 | 2 ✅ | Full stage set for the **two most-used languages** (Node.js + Docker), plus `auth/registry` and the cloud auth (aws/azure/gcp) you actually use | Two real repos migrated |
 | 3 ✅ | Fix the input conventions from phase 2 pain points | Conventions written down and checked in CI |
 | 4 ✅ | Remaining languages (mostly copy-and-adapt), Docker, `auth/kerberos`, `auth/ldap`, `auth/oidc-exchange`, `auth/kubernetes` | All matrix cells that apply are filled (mobile native builds: added 2026-12-23) |
-| → v1 ✅ | Push; GitHub CI green; one real repo per language family migrated; tag `v1` | Tagged (`v1.0.0` to `v1.10.0`). Met: self-test on GitHub, the sandbox image path (OIDC, cosign). Not met: CodeQL / SARIF upload (private repo, see §13), one real repo per language family |
+| → v1 ✅ | Push; GitHub CI green; one real repo per language family migrated; tag `v1` | Tagged (`v1.0.0` to `v1.11.0`). Met: self-test on GitHub, the sandbox image path (OIDC, cosign). Not met: CodeQL / SARIF upload (private repo, see §13), one real repo per language family |
 | 5 ✅ | Optional standard pipelines (reusable workflows) per language | Each tested end to end under act (release as a dry run) |
 
 Not every cell of the 8 languages × 9 stages matrix applies (e.g. deploy for a Terraform module or library crate). Build only the cells someone needs.
@@ -337,7 +282,7 @@ There are no generated per-action READMEs: each `action.yml` description plus th
 
 **After phase 5 (2026-12-17): CI / CD / release split.** Driven by the common setup: CI on pull requests, CD on merge to `main` (image to ECR, deploy dev then staging by updating a Kustomize overlay in a separate manifests repository, applied to EKS by the workflow or by Argo CD / Flux), release on merge to `production` (promote, deploy production through a pull request in the manifests repository).
 - **`skip` input** on every language workflow (lint, unit-test, integration-test, static-analysis, vuln-scan) replaces the `integration-test` boolean. Unknown names fail the run.
-- **`deploy/manifests`** (new action, fails closed: only an empty diff counts as "nothing to deploy"): sets `images[]` (newName / newTag / digest) in an overlay with yq. A new tag without a digest drops an old digest, which would otherwise win. `mode: push` retries on a rejected push by redoing the edit on the new head; `mode: pr` force-pushes `ci-steps/deploy/<overlay>/<tag>` and opens a pull request, reusing an open one on re-runs. Auth uses an `extraheader` from the environment, as actions/checkout does.
+- **`deploy/manifests`** (new action, fails closed: only an empty diff counts as "nothing to deploy"): sets `images[]` (newName / newTag / digest) in an overlay with yq. A new tag without a digest drops an old digest, which would otherwise win. `mode: push` retries on a rejected push by redoing the edit on the new head; `mode: pr` force-pushes `ci-steps/deploy/<overlay>/<name>-<tag>` and opens a pull request, reusing an open one on re-runs. Auth uses an `extraheader` from the environment, as actions/checkout does.
 - **`release/docker-promote`** (new action) and the `tree-<git tree>` tag `release/docker` now pushes: production finds the image built from its exact content. A tree survives merge, squash and fast-forward; a commit only on the release branch doesn't, so the promotion fails instead of shipping an untested image. `docker buildx imagetools create` with one source keeps the digest; the action checks this after tagging. Promotion first verifies the cosign keyless signature (issuer GitHub, workflow repository = this repo, workflow ref = `refs/heads/main`); `verify: false` is the explicit opt-out. Tested fail-closed on an unsigned image; the signed path needs Sigstore and runs only on GitHub.
 - **`deploy.yml`** (one environment: update the manifests, optional apply to EKS, GitHub App or token for the manifests repo) and **`promote.yml`** (production: version, promote, GitHub release). `docker.yml` gained `github-release` (off for CD pushes from main) and `aws-role` / `aws-region` for ECR.
 - **Tested under act:** `deploy/manifests` push, idempotent re-run, a lost push race (outside act), PR mode against a mock of GitHub's pulls API (including the 422 re-run path), path escape refused; `deploy.yml` end to end; promotion against a local registry (digest unchanged, unknown tree fails); `skip` on the Ruby standard pipeline.
@@ -350,7 +295,7 @@ There are no generated per-action READMEs: each `action.yml` description plus th
 - **No `post:` in composite actions.** Cleanup is the caller's job (`auth/cleanup` with `if: always()`). Document this in every auth action's README.
 - **OIDC `sub` claim format.** Customizing it (`gh api repos/.../actions/oidc/customization/sub`) changes what trust policies must match. Pick one format org-wide early.
 - **OpenBao compatibility.** Resolved in phase 1: `auth/vault` calls the shared HTTP API directly. `test/auth.sh` passes against OpenBao 2.6/2.7 and Vault 2.2, and CI runs it against both on every PR.
-- **iOS** needs macOS runners (about 10× the cost). Opt-in: `mobile.yml` builds iOS only when `platforms` includes it, and on `runs-on-macos`.
+- **iOS** needs macOS runners (about 10× the cost). `mobile.yml` builds both platforms by default; `platforms: android` leaves iOS out. The Mac is `runs-on-macos`.
 - **Code scanning on private repositories** needs GitHub Code Security (part of GHAS, per active committer), which the team's plan doesn't include. `lib/forge.sh` asks the code scanning API once per action, so CodeQL and uploads are skipped where it's missing. The gates stay, and findings go to the job summary, annotations and a `sarif-*` artifact.
 - **Forgejo** resolves `owner/repo@ref` against its own `DEFAULT_ACTIONS_URL`, ignores `permissions:`, has no code scanning or environments, and refuses `actions/upload-artifact` v4+. Only the composite actions are supported there.
 - **Terraform integration tests** need a sandbox cloud account plus `auth/<cloud>` and must destroy after the run. A cancelled run leaks: `integration-test/aws-reaper` (2026-12-29) sweeps an AWS sandbox on a schedule. GCP and Azure sandboxes have no reaper yet.
@@ -573,3 +518,11 @@ Two follow-ups from the security review: a registry image is scanned on every pl
 - **Needs** runner 2.336.0, and github.com or ghe.com. GitHub Enterprise Server has no `$/`.
 - **Tools that don't know `$/` yet:** actionlint 1.7.12 (`lint/workflows` leaves out its two messages about it, also for callers) and act 0.2.99 (`test/act.sh` gives it a rewritten snapshot).
 - `test/conventions.sh` refuses `zoro16/ci-steps/...@v1` in a pipeline.
+
+**Smaller findings (2026-12-30):** 29 results of the last review, each reproduced first. The scripts have tests that fail on the old code (`test/guards.sh` is new).
+- **A job that hit its time limit counted as passed.** GitHub calls it `cancelled`, and `!cancelled() && !failure()` lets the jobs after it run, the release included (seen on GitHub). Every job now needs every job before it and refuses a cancelled one, and `test/conventions.sh` checks both. Jobs stop after two hours (`timeout-minutes`).
+- **Passed without checking:** a committed `trivy.yaml` could hide every finding from `vuln-scan/common`; `vuln-scan/node` audited nothing in a workspace without its own lockfile; a driver that printed no settings applied nothing; `deploy/kubernetes` with no manifests; `release/crate` published the old version for some spellings of it; an App Store build Apple had refused counted as uploaded. A test stage in which no test ran now warns.
+- **Wrong result:** `deploy/manifests` pull requests of two images shared a branch; a failed Terraform plan could count as reviewed; `version/tag` took commits from inside a merged pull request; GitHub chose the commit of a GoReleaser tag; AppGallery got the Play build's package name; `rescan.yml` in a monorepo took another project's release, and called every failure a vulnerability; `promote.yml` and `rescan.yml` didn't read a sub-directory's `.trivyignore`.
+- **Hardening:** secrets no longer appear among a program's arguments; the Terraform driver doesn't get the job's environment files; corepack and npm are installed at exact versions; the packages of `dotnet.yml` and `ruby.yml` are built without a cache; `auth/vault` warns about plain http.
+- **`test/act.sh lint` works again:** a stopped ssh-agent stays a zombie in act's container and counted as running, and `test/compat.sh` mounted a directory the Docker host doesn't have.
+- **Callers may notice:** `trivy.yaml` is ignored; a release tag must be on a commit `main` itself was at; the pull request branches of `deploy/manifests` have new names; jobs end after two hours.

@@ -16,6 +16,7 @@ runs:
       env:
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
         COMMAND: ${{ inputs.command }}
+        COUNT_TESTS: dotnet
         DEFAULT: |
           dotnet test --no-restore --filter 'Category=Integration'
       run: '"$GITHUB_ACTION_PATH/../../lib/run.sh"'

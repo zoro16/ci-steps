@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Sourced by the fake aws, gcloud and az of test/container.sh: log the call (FAKE/calls); after the update, count the
 # polls and stop a runaway loop (FAKE/runaway makes the fake sleep fail, which ends the script under test).
 echo "$*" >>"$FAKE/calls"

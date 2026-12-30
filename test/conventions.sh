@@ -122,6 +122,26 @@ done < <(jq -r '.[] | .file as $f | (.doc.jobs // {}) | to_entries[] | .key as $
   | select(any($s[]; (.uses // "" | startswith("actions/checkout@")) and (.with["fetch-depth"] | tostring) == "0") | not)
   | [$f, $j] | join("\u001f")' <<<"$wfjson")
 
+# Other users of a machine can read a program's arguments: a token goes to curl on stdin (-H @-) or in a 0600 file.
+# "argv: " in a comment on the line says why it can't be avoided.
+argv_re='-H "(Authorization|X-[A-Za-z-]*(Token|Key)|PRIVATE-TOKEN):|--(token|password|api-key|github-token)[= ]"?\$|--arg [a-z]+ "\$\{?[A-Z_]*(TOKEN|SECRET|PASSWORD)'
+# shellcheck disable=SC2016 # a literal $KEY_ID: an App Store key id is no secret
+while IFS=: read -r f line _; do bad "$f" "line $line: a secret as a program's argument: pass it on stdin or in a 0600 file"
+done < <(git ls-files -- '*.sh' '*action.yml' '.github/workflows/*.yml' | grep -vE '^test/|/self-test\.yml$' | xargs grep -nE -e "$argv_re" /dev/null | grep -vE 'argv: |--api-key "\$KEY_ID"')
+
+# A job that hits its time limit is "cancelled", which !cancelled() && !failure() lets through (cancelled() is about the
+# run). So a job that runs on those must need every job before it, not only the last one, and refuse a cancelled one.
+# And every job has a limit: GitHub's own is six hours.
+while IFS=$'\x1f' read -r wf job why; do bad "$wf" "job $job: $why"; done < <(jq -r '
+  def need($jobs; $k): ($jobs[$k].needs // []) | if type == "string" then [.] else . end;
+  .[] | .file as $f | select($f | startswith(".github/workflows/") and (contains("/self-") | not)) | (.doc.jobs // {}) as $jobs
+  | $jobs | to_entries[] | .key as $k | (.value.if // "" | tostring) as $if
+  | (([$k | recurse(need($jobs; .)[])] | unique) - [$k] - need($jobs; $k)) as $missing
+  | (if ($if | contains("!failure()")) and ($missing | length) > 0 then "needs must list every job before it, also \($missing | join(", "))" else empty end),
+    (if ($if | contains("!failure()")) and ($if | contains("!contains(needs.*.result, \u0027cancelled\u0027)") | not) then "add !contains(needs.*.result, \u0027cancelled\u0027) to its condition" else empty end),
+    (if .value.steps and (.value["timeout-minutes"] | not) then "no timeout-minutes" else empty end)
+  | [$f, $k, .] | join("\u001f")' <<<"$wfjson")
+
 # Actions run their scripts as commands ("$GITHUB_ACTION_PATH/login.sh"): a shell script must be executable in git.
 shell_re='^#!.*(/|env +)(ba)?sh( |$)'
 while IFS= read -r f; do

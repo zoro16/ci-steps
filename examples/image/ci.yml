@@ -9,7 +9,8 @@ jobs:
     with:
       language: ruby
       docker: true
-      skip: integration-test     # any of lint, unit-test, integration-test, static-analysis, vuln-scan
+      # skip: integration-test   # any of lint, unit-test, integration-test, static-analysis, vuln-scan; it skips the
+      #                          # stage for the language and for the image (compose-file below), so only skip it for both
       # structure-test-configs: container-structure-test.yaml   # optional image unit tests
       # compose-file: compose.yaml                               # optional image integration test (uses $IMAGE)
       # integration-command: curl -fsS http://127.0.0.1:8080/health

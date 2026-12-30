@@ -9,7 +9,9 @@ name: mobile
 #       uses: zoro16/ci-steps/.github/workflows/mobile.yml@v1
 #       permissions: {contents: read, actions: read, security-events: write}
 #       with: {release: ${{ github.ref == 'refs/heads/main' }}, stores: 'google-play,appgallery,app-store'}
-#       secrets: inherit
+#       secrets:   # one by one (examples/mobile/cd.yml has them all): inherit can't match names with a hyphen
+#         android-keystore: ${{ secrets.ANDROID_KEYSTORE }}
+#         play-service-account-json: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
 # Secrets reach only the job that needs each: the Android keystore a sign job that checks out no code and runs no
 # build, each store's key its upload job. iOS can't work that way (Xcode signs while it builds), so the iOS build
 # job holds the signing secrets on CD; on pull requests (release false) it gets none and builds for the simulator.
@@ -117,6 +119,10 @@ on:
         description: When to post to secret notify-webhooks (with release true). always, failure or never.
         type: string
         default: always
+      timeout-minutes:
+        description: Limit for each job. A job that reaches it stops the run - nothing after it runs, nothing is released.
+        type: number
+        default: 120
     secrets:
       android-keystore:
         description: Upload keystore, base64 (JKS or PKCS12).
@@ -170,10 +176,11 @@ on:
 
 # Chain: version -> lint -> unit-test -> integration-test -> static-analysis -> vuln-scan -> android / ios builds
 # -> (release) android-sign -> google-play / appgallery, and ios -> testflight. Jobs after version run on
-# !cancelled() && !failure() so a skipped stage doesn't skip the rest (see node.yml).
+# !cancelled() && !failure() so a skipped stage doesn't skip the rest, and need every job before them (see node.yml).
 jobs:
   version:
     runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
       contents: read
     outputs:
@@ -229,9 +236,10 @@ jobs:
           retention-days: 90
 
   lint:
-    needs: version
-    if: ${{ !cancelled() && !failure() && !contains(inputs.skip, 'lint') }}
+    needs: [version]
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && !contains(inputs.skip, 'lint') }}
     runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
       contents: read
       security-events: write
@@ -258,11 +266,19 @@ jobs:
           framework: ${{ inputs.framework }}
           gradle-args: ${{ inputs.gradle-args }}
           upload-sarif: ${{ inputs.codeql }}
+      # Without code scanning (codeql: false) the report is kept as an artifact, as the later stages' are.
+      - if: always() && contains(inputs.platforms, 'android')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sarif-mobile-lint
+          path: ${{ runner.temp }}/ci-steps-*/*.sarif
+          if-no-files-found: ignore
 
   unit-test:
     needs: [version, lint]
-    if: ${{ !cancelled() && !failure() && !contains(inputs.skip, 'unit-test') }}
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && !contains(inputs.skip, 'unit-test') }}
     runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
       contents: read
     steps:
@@ -290,8 +306,9 @@ jobs:
 
   ios-unit-test:
     needs: [version, lint]
-    if: ${{ !cancelled() && !failure() && !contains(inputs.skip, 'unit-test') && inputs.ios-unit-tests && contains(inputs.platforms, 'ios') }}
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && !contains(inputs.skip, 'unit-test') && inputs.ios-unit-tests && contains(inputs.platforms, 'ios') }}
     runs-on: ${{ inputs.runs-on-macos }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
       contents: read
     steps:
@@ -313,9 +330,10 @@ jobs:
           scheme: ${{ inputs.ios-scheme }}
 
   integration-test:
-    needs: [version, unit-test, ios-unit-test]
-    if: ${{ !cancelled() && !failure() && !contains(inputs.skip, 'integration-test') && inputs.e2e-command != '' && contains(inputs.platforms, 'android') }}
+    needs: [version, lint, unit-test, ios-unit-test]
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && !contains(inputs.skip, 'integration-test') && inputs.e2e-command != '' && contains(inputs.platforms, 'android') }}
     runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
       contents: read
     steps:
@@ -335,9 +353,10 @@ jobs:
           command: ${{ inputs.e2e-command }}
 
   static-analysis:
-    needs: [version, integration-test]
-    if: ${{ !cancelled() && !failure() && !contains(inputs.skip, 'static-analysis') && needs.version.outputs.js == 'true' }}
+    needs: [version, lint, unit-test, ios-unit-test, integration-test]
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && !contains(inputs.skip, 'static-analysis') && needs.version.outputs.js == 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
       contents: read
       actions: read
@@ -355,9 +374,10 @@ jobs:
           codeql: ${{ inputs.codeql }}
 
   vuln-scan:
-    needs: [version, static-analysis]
-    if: ${{ !cancelled() && !failure() && !contains(inputs.skip, 'vuln-scan') }}
+    needs: [version, lint, unit-test, ios-unit-test, integration-test, static-analysis]
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && !contains(inputs.skip, 'vuln-scan') }}
     runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
       contents: read
       actions: read
@@ -390,14 +410,16 @@ jobs:
 
   # Unsigned: Gradle's own signature (React Native's debug key) is replaced in android-sign.
   android:
-    needs: [version, vuln-scan]
-    if: ${{ !cancelled() && !failure() && contains(inputs.platforms, 'android') }}
+    needs: [version, lint, unit-test, ios-unit-test, integration-test, static-analysis, vuln-scan]
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && contains(inputs.platforms, 'android') }}
     runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
       contents: read
     outputs:
       version-code: ${{ steps.play.outputs.version-code }}
       application-id: ${{ steps.play.outputs.application-id }}
+      huawei-application-id: ${{ steps.huawei.outputs.application-id || steps.play.outputs.application-id }}  # a flavor can have its own
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -448,9 +470,10 @@ jobs:
           if-no-files-found: error
 
   ios:
-    needs: [version, vuln-scan]
-    if: ${{ !cancelled() && !failure() && contains(inputs.platforms, 'ios') }}
+    needs: [version, lint, unit-test, ios-unit-test, integration-test, static-analysis, vuln-scan]
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && contains(inputs.platforms, 'ios') }}
     runs-on: ${{ inputs.runs-on-macos }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     environment: ${{ inputs.release && inputs.environment || '' }}
     permissions:
       contents: read
@@ -501,9 +524,10 @@ jobs:
 
   # The only job that sees the Android key: no checkout, no build, no dependencies.
   android-sign:
-    needs: android
-    if: ${{ !cancelled() && !failure() && inputs.release && (contains(inputs.stores, 'google-play') || contains(inputs.stores, 'appgallery')) }}
+    needs: [version, lint, unit-test, ios-unit-test, integration-test, static-analysis, vuln-scan, android]
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && inputs.release && (contains(inputs.stores, 'google-play') || contains(inputs.stores, 'appgallery')) }}
     runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     environment: ${{ inputs.environment }}
     permissions: {}
     steps:
@@ -533,9 +557,10 @@ jobs:
           retention-days: 90  # mobile-release.yml uploads the AppGallery file again from here
 
   google-play:
-    needs: [android, android-sign]
-    if: ${{ !cancelled() && !failure() && inputs.release && contains(inputs.stores, 'google-play') }}
+    needs: [version, lint, unit-test, ios-unit-test, integration-test, static-analysis, vuln-scan, android, android-sign]
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && inputs.release && contains(inputs.stores, 'google-play') }}
     runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     environment: ${{ inputs.environment }}
     permissions: {}
     steps:
@@ -556,9 +581,10 @@ jobs:
           service-account-json: ${{ secrets.play-service-account-json }}
 
   appgallery:
-    needs: [android, android-sign]
-    if: ${{ !cancelled() && !failure() && inputs.release && contains(inputs.stores, 'appgallery') }}
+    needs: [version, lint, unit-test, ios-unit-test, integration-test, static-analysis, vuln-scan, android, android-sign]
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && inputs.release && contains(inputs.stores, 'appgallery') }}
     runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     environment: ${{ inputs.environment }}
     permissions: {}
     steps:
@@ -576,15 +602,16 @@ jobs:
           echo "file=$1" >>"$GITHUB_OUTPUT"
       - uses: $/release/appgallery
         with:
-          package-name: ${{ needs.android.outputs.application-id }}
+          package-name: ${{ needs.android.outputs.huawei-application-id }}
           file: ${{ steps.file.outputs.file }}
           client-id: ${{ secrets.appgallery-client-id }}
           client-secret: ${{ secrets.appgallery-client-secret }}
 
   testflight:
-    needs: ios
-    if: ${{ !cancelled() && !failure() && inputs.release && contains(inputs.stores, 'app-store') }}
+    needs: [version, lint, unit-test, ios-unit-test, integration-test, static-analysis, vuln-scan, ios]
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && inputs.release && contains(inputs.stores, 'app-store') }}
     runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     environment: ${{ inputs.environment }}
     permissions: {}
     steps:
@@ -611,8 +638,9 @@ jobs:
 
   notify:
     needs: [version, lint, unit-test, ios-unit-test, integration-test, static-analysis, vuln-scan, android, ios, android-sign, google-play, appgallery, testflight]
-    if: ${{ always() && inputs.release && (inputs.notify-on == 'always' || (inputs.notify-on == 'failure' && contains(needs.*.result, 'failure'))) }}
+    if: ${{ always() && inputs.release && (inputs.notify-on == 'always' || (inputs.notify-on == 'failure' && (contains(needs.*.result, 'failure') || (!cancelled() && contains(needs.*.result, 'cancelled'))))) }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions: {}
     steps:
       - uses: $/notify/webhook

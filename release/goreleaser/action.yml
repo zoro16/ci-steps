@@ -1,7 +1,7 @@
 name: ci-steps/release/goreleaser
 description: >
   Build and publish Go binaries with GoReleaser (.goreleaser.yaml). GoReleaser reads the version from the git tag, so
-  create the tag first (release/github) or set snapshot. Run setup/go first.
+  create the tag first, on GitHub too (else GitHub creates it on the default branch's newest commit), or set snapshot. Run setup/go first.
 inputs:
   working-directory:
     description: Directory containing .goreleaser.yaml.

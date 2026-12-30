@@ -25,7 +25,7 @@ if [[ -n ${TOKEN:-} ]]; then
   export NPM_CONFIG_USERCONFIG=$npmrc NODE_AUTH_TOKEN=$TOKEN
 elif [[ ${DRY_RUN:-false} != true ]]; then
   # Trusted publishing needs npm >= 11.5.1.
-  [[ $(printf '%s\n' 11.5.1 "$(npm -v)" | sort -t. -k1,1n -k2,2n -k3,3n | head -1) == 11.5.1 ]] || npm install -g --silent npm@^11.5.1
+  [[ $(printf '%s\n' 11.5.1 "$(npm -v)" | sort -t. -k1,1n -k2,2n -k3,3n | head -1) == 11.5.1 ]] || npm install -g --silent npm@11.21.3
 fi
 
 # Who can see the package. npm's --access also changes a package that exists, so it is passed only when someone chose

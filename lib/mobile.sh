@@ -49,16 +49,17 @@ web_build() {
 }
 
 # mobile_prepare PLATFORM FRAMEWORK WEB_BUILD: make the native project for PLATFORM (android | ios) buildable. Needs the
-# JS dependencies installed (setup/node) or, for Flutter, setup/flutter.
+# JS dependencies installed (setup/node) or, for Flutter, setup/flutter. npx --no-install: the project's own version of
+# the tool, or an error, never whatever the registry has today.
 mobile_prepare() {
   local platform=$1 framework=$2 dir
   if [[ $platform == android ]]; then dir=$(android_dir "$framework"); else dir=$(ios_dir "$framework"); fi
   case $framework in
-    capacitor) web_build "$3"; echo "+ npx cap sync $platform"; npx cap sync "$platform" ;;
-    cordova) web_build "$3"; echo "+ npx cordova prepare $platform"; npx cordova prepare "$platform" ;;
+    capacitor) web_build "$3"; echo "+ npx cap sync $platform"; npx --no-install cap sync "$platform" ;;
+    cordova) web_build "$3"; echo "+ npx cordova prepare $platform"; npx --no-install cordova prepare "$platform" ;;
     expo)
       if [[ ! -d $platform ]]; then
-        echo "+ npx expo prebuild --platform $platform --no-install"; npx expo prebuild --platform "$platform" --no-install
+        echo "+ npx expo prebuild --platform $platform --no-install"; npx --no-install expo prebuild --platform "$platform" --no-install
       fi ;;
     flutter)
       # Writes android/local.properties (flutter.sdk) and the iOS Generated.xcconfig the native builds read.

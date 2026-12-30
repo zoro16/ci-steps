@@ -16,6 +16,7 @@ runs:
       env:
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
         COMMAND: ${{ inputs.command }}
+        COUNT_TESTS: rust
         DEFAULT: |
           cargo test --workspace --locked --test '*'
       run: '"$GITHUB_ACTION_PATH/../../lib/run.sh"'

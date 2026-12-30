@@ -11,13 +11,14 @@ source "$(dirname "${BASH_SOURCE[0]}")/../../lib/common.sh"
 mask "$CLIENT_SECRET"
 mask "$SUBJECT_TOKEN"
 
+uri() { printf '%s' "$1" | jq -sRr @uri; }
 # Form fields go to curl through a 0600 file, so no secret appears in the process list.
 form="$(state_dir)/oauth-form"
 (umask 077; : >"$form")
 field() {
   local sep=''
   [[ ! -s $form ]] || sep='&'
-  if [[ -n $2 ]]; then printf '%s%s=%s' "$sep" "$1" "$(jq -rn --arg v "$2" '$v|@uri')" >>"$form"; fi
+  if [[ -n $2 ]]; then printf '%s%s=%s' "$sep" "$1" "$(uri "$2")" >>"$form"; fi
 }
 
 case $GRANT_TYPE in
@@ -40,8 +41,7 @@ case $CLIENT_AUTH in
   secret-basic)
     [[ -n $CLIENT_SECRET ]] || die "client-auth secret-basic needs client-secret"
     # RFC 6749 2.3.1: form-encode id and secret before base64. Passed as a header file, not argv.
-    printf 'Authorization: Basic %s\n' "$(printf '%s:%s' "$(jq -rn --arg v "$CLIENT_ID" '$v|@uri')" \
-      "$(jq -rn --arg v "$CLIENT_SECRET" '$v|@uri')" | base64 | tr -d '\n')" >"$form.hdr"
+    printf 'Authorization: Basic %s\n' "$(printf '%s:%s' "$(uri "$CLIENT_ID")" "$(uri "$CLIENT_SECRET")" | base64 | tr -d '\n')" >"$form.hdr"
     auth=(-H "@$form.hdr")
     ;;
   secret-post)

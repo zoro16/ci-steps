@@ -16,6 +16,7 @@ runs:
       env:
         WORKING_DIRECTORY: ${{ inputs.working-directory }}
         COMMAND: ${{ inputs.command }}
+        COUNT_TESTS: ruby
         DEFAULT: |
           if [[ -d spec ]]; then bundle exec rspec --tag integration; else bundle exec rake test:integration; fi
       run: '"$GITHUB_ACTION_PATH/../../lib/run.sh"'

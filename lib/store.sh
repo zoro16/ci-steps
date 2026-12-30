@@ -42,17 +42,20 @@ key_file() {
 
 # api METHOD URL [BODY [CONTENT_TYPE]]: a request with the headers in API_HEADERS (array). Sets API_BODY (the response)
 # and HTTP_STATUS, in this shell (call it directly, not in $(...)). Returns 1 on curl errors and statuses >= 300.
-# BODY @FILE sends a file. Retries connection failures and 429 / 5xx (curl --retry).
+# BODY @FILE sends a file. Retries connection failures and 429 / 5xx (curl --retry). Headers and body can hold secrets:
+# they go to curl on stdin and in a 0600 file, not as arguments.
 API_HEADERS=() API_BODY='' HTTP_STATUS=''
 api() {
-  local method=$1 url=$2 body=${3-} type=${4:-application/json} out h
+  local method=$1 url=$2 body=${3-} type=${4:-application/json} out sent=''
   out=$(mktemp)
   local args=(-sS -o "$out" -w '%{http_code}' -X "$method" --retry 3 --retry-connrefused)
-  for h in ${API_HEADERS[@]+"${API_HEADERS[@]}"}; do args+=(-H "$h"); done
+  if [[ -n $body && $body != @* ]]; then sent=$(mktemp) && printf '%s' "$body" >"$sent" && body=@$sent; fi
   if [[ -n $body ]]; then args+=(-H "Content-Type: $type" --data-binary "$body"); fi
   API_BODY=''
-  HTTP_STATUS=$(curl "${args[@]}" "$url") || HTTP_STATUS=000
-  API_BODY=$(cat "$out"); rm -f "$out"
+  if [[ ${#API_HEADERS[@]} -gt 0 ]]; then
+    HTTP_STATUS=$(curl "${args[@]}" -H @- "$url" <<<"$(printf '%s\n' "${API_HEADERS[@]}")") || HTTP_STATUS=000
+  else HTTP_STATUS=$(curl "${args[@]}" "$url") || HTTP_STATUS=000; fi
+  API_BODY=$(cat "$out"); rm -f "$out" ${sent:+"$sent"}
   [[ $HTTP_STATUS =~ ^2[0-9][0-9]$ ]]
 }
 # api_error [BODY]: the error message of a Google, Apple or Huawei error response (default API_BODY), with the status.

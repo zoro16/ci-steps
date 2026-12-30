@@ -24,7 +24,8 @@ runs:
       run: |
         source "$GITHUB_ACTION_PATH/../../lib/common.sh"
         [[ $LEVEL =~ ^(low|moderate|high|critical)$ ]] || die "fail-on must be low|moderate|high|critical"
-        case $(node_pm) in
+        pm=$(node_pm)
+        case $pm in
           npm) args=(npm audit --audit-level="$LEVEL"); [[ $PROD == true ]] && args+=(--omit=dev) ;;
           pnpm) args=(pnpm audit --audit-level "$LEVEL"); [[ $PROD == true ]] && args+=(--prod) ;;
           yarn) args=(yarn audit --level "$LEVEL"); [[ $PROD == true ]] && args+=(--groups dependencies) ;;

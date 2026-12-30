@@ -16,7 +16,8 @@ BASE = f"http://127.0.0.1:{PORT}"
 lock = threading.Lock()
 S = {  # state
     "play_edits": {}, "play_bundles": {}, "play_tracks": {}, "play_next_code": int(os.environ.get("STUB_PLAY_CODE", "103")),
-    "asc_uploads": {}, "asc_files": {}, "asc_builds": {}, "asc_versions": {}, "asc_submissions": {}, "asc_groups": {"g1": "Internal QA"},
+    "asc_uploads": {}, "asc_files": {},
+    "asc_builds": {"b66": {"version": "1.4.0", "build": "66", "state": "INVALID", "polls": 0}}, "asc_versions": {}, "asc_submissions": {}, "asc_groups": {"g1": "Internal QA"},
     "agc_objects": {}, "agc_pkgs": {}, "agc_submit_tries": 0, "agc_submitted": [],
 }
 

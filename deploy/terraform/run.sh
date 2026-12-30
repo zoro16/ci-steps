@@ -35,13 +35,16 @@ args+=(${extra[@]+"${extra[@]}"} -no-color)
 out=$(mktemp)
 echo "+ ${DRIVER:?} ${args[*]}"
 set +e
-GITHUB_OUTPUT=$out "$DRIVER_PATH" "${args[@]}"
+# The plan runs the pull request's code (providers, external data sources): it gets none of the files that change the
+# steps after this one. That is no isolation, the job is the same: README, "Terraform stacks".
+env -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_STEP_SUMMARY -u GITHUB_STATE GITHUB_OUTPUT="$out" "$DRIVER_PATH" "${args[@]}"
 rc=$?
 set -e
 value() { sed -n "s/^$1=//p" "$out" | tail -1; }
 changed=$(value changed) summary=$(value summary) id=$(value plan_id)
 rm -f "$out"
-valid_plan_id "$id" || id=
+# No id of a failed plan: it would go into the comment and count as reviewed. A refused apply shows the new plan's id.
+if ! valid_plan_id "$id" || [[ $COMMAND != apply && $rc != 0 ]]; then id=; fi
 [[ $changed == true || $changed == false ]] || changed=
 { echo "changed=$changed"; echo "plan-id=$id"; } >>"${GITHUB_OUTPUT:?}"
 d="ci_steps_$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"

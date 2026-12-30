@@ -75,6 +75,10 @@ on:
         description: BuildKit secret ids the Dockerfile mounts, as id=projects/<p>/secrets/<name> lines (docker.yml); pull-request builds get empty files.
         type: string
         default: ''
+      timeout-minutes:
+        description: Limit for each job. A job that reaches it stops the run - nothing after it runs, nothing is released.
+        type: number
+        default: 120
     outputs:
       semver:
         description: Version built.
@@ -83,6 +87,7 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions: {}
     steps:
       - env:
@@ -99,6 +104,7 @@ jobs:
   workflows:
     if: inputs.workflow-lint
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions: {contents: read, actions: read, security-events: write}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -120,6 +126,7 @@ jobs:
     uses: $/.github/workflows/node.yml
     permissions: {contents: write, actions: read, security-events: write, id-token: write}  # the most node.yml asks for (checked before the run starts)
     with:
+      timeout-minutes: ${{ inputs.timeout-minutes }}
       version-config: ${{ inputs.version-config }}
       working-directory: ${{ inputs.working-directory }}
       skip: ${{ inputs.skip }}
@@ -132,6 +139,7 @@ jobs:
     uses: $/.github/workflows/go.yml
     permissions: {contents: write, actions: read, security-events: write}  # the most go.yml asks for (checked before the run starts)
     with:
+      timeout-minutes: ${{ inputs.timeout-minutes }}
       version-config: ${{ inputs.version-config }}
       working-directory: ${{ inputs.working-directory }}
       skip: ${{ inputs.skip }}
@@ -144,6 +152,7 @@ jobs:
     uses: $/.github/workflows/rust.yml
     permissions: {contents: write, actions: read, security-events: write, id-token: write}  # the most rust.yml asks for (checked before the run starts)
     with:
+      timeout-minutes: ${{ inputs.timeout-minutes }}
       version-config: ${{ inputs.version-config }}
       working-directory: ${{ inputs.working-directory }}
       skip: ${{ inputs.skip }}
@@ -156,6 +165,7 @@ jobs:
     uses: $/.github/workflows/ruby.yml
     permissions: {contents: write, actions: read, security-events: write, id-token: write}  # the most ruby.yml asks for (checked before the run starts)
     with:
+      timeout-minutes: ${{ inputs.timeout-minutes }}
       version-config: ${{ inputs.version-config }}
       working-directory: ${{ inputs.working-directory }}
       skip: ${{ inputs.skip }}
@@ -168,6 +178,7 @@ jobs:
     uses: $/.github/workflows/dotnet.yml
     permissions: {contents: write, actions: read, security-events: write, id-token: write}  # the most dotnet.yml asks for (checked before the run starts)
     with:
+      timeout-minutes: ${{ inputs.timeout-minutes }}
       version-config: ${{ inputs.version-config }}
       working-directory: ${{ inputs.working-directory }}
       skip: ${{ inputs.skip }}
@@ -180,6 +191,7 @@ jobs:
     uses: $/.github/workflows/terraform.yml
     permissions: {contents: write, actions: read, security-events: write}  # the most terraform.yml asks for (checked before the run starts)
     with:
+      timeout-minutes: ${{ inputs.timeout-minutes }}
       version-config: ${{ inputs.version-config }}
       working-directory: ${{ inputs.working-directory }}
       skip: ${{ inputs.skip || 'integration-test' }}  # terraform.yml's default: integration tests usually need cloud credentials
@@ -188,11 +200,12 @@ jobs:
 
   # After the language's stages (chained), so a broken build doesn't also spend an image build.
   image:
-    needs: [node, go, rust, ruby, dotnet, terraform]
-    if: ${{ !cancelled() && !failure() && inputs.docker }}
+    needs: [check, node, go, rust, ruby, dotnet, terraform]
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && inputs.docker }}
     uses: $/.github/workflows/docker.yml
     permissions: {contents: write, actions: read, security-events: write, packages: write, id-token: write}  # the most docker.yml asks for (checked before the run starts)
     with:
+      timeout-minutes: ${{ inputs.timeout-minutes }}
       version-config: ${{ inputs.version-config }}
       image: ci-steps/pull-request  # never pushed: release is off
       context: ${{ inputs.context }}

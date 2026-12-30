@@ -50,11 +50,12 @@ valid_target() { [[ $1 =~ ^[A-Za-z0-9_][A-Za-z0-9_./-]*$ && $1 != *..* && ${#1} 
 valid_plan_id() { [[ $1 =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; }
 
 # gh_api METHOD PATH [curl args...]: GitHub REST call with GH_TOKEN; the response body on stdout, fails unless 2xx.
+# The token goes in through a file descriptor (bash 3.2 closes <(...) in nested functions), since stdin can be the body.
 gh_api() {
   local method=$1 path=$2; shift 2
-  curl_ok --retry 2 -X "$method" -H "Authorization: Bearer ${GH_TOKEN:?}" -H 'Accept: application/vnd.github+json' \
+  curl_ok --retry 2 -X "$method" -H @/dev/fd/3 -H 'Accept: application/vnd.github+json' \
     -H 'X-GitHub-Api-Version: 2022-11-28' \
-    -H 'Content-Type: application/json' "$@" "${GITHUB_API_URL:-https://api.github.com}$path"
+    -H 'Content-Type: application/json' "$@" "${GITHUB_API_URL:-https://api.github.com}$path" 3<<<"Authorization: Bearer ${GH_TOKEN:?}"
 }
 
 # gh_list PATH: every item of a paged GitHub list (100 a page) as one JSON array. Fails if any page does (explicitly:

@@ -83,6 +83,8 @@ jobs:
         run: test/npm-publish.sh
       - name: deploy/manifests never replaces a newer version by an older one
         run: test/manifests.sh
+      - name: inputs and files that must not pass unnoticed (against fakes)
+        run: test/guards.sh
       - name: releases on GitHub (against a fake gh)
         run: test/release-github.sh
       - name: setup/rust and vuln-scan/dotnet (against fake rustup and dotnet)
@@ -1166,7 +1168,7 @@ jobs:
               apk add --no-cache jq curl git python3 openssl yq-go libstdc++ openssh-client-default openssh-keygen >/dev/null \
                 && git config --global --add safe.directory /w || exit 1
               rc=0
-              for t in portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins flux-wait deploy-checks ssh oci container reaper curl-ok build-number npm-publish manifests release-github toolchains; do
+              for t in guards portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins flux-wait deploy-checks ssh oci container reaper curl-ok build-number npm-publish manifests release-github toolchains; do
                 echo "::group::test/$t.sh"
                 bash "test/$t.sh" || { rc=1; echo "::error::test/$t.sh failed on bash 3.2 with BusyBox"; }
                 echo "::endgroup::"
@@ -1204,7 +1206,7 @@ jobs:
           # The scripts start with "#!/usr/bin/env bash": put /bin/bash ahead of Homebrew's bash 5.
           mkdir -p "$RUNNER_TEMP/bash-3.2" && ln -sf /bin/bash "$RUNNER_TEMP/bash-3.2/bash" && export PATH="$RUNNER_TEMP/bash-3.2:$PATH"
           rc=0
-          for t in portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins flux-wait deploy-checks ssh oci container reaper curl-ok build-number npm-publish manifests release-github toolchains; do
+          for t in guards portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins flux-wait deploy-checks ssh oci container reaper curl-ok build-number npm-publish manifests release-github toolchains; do
             echo "::group::test/$t.sh"
             /bin/bash "test/$t.sh" || { rc=1; echo "::error::test/$t.sh failed on macOS bash 3.2"; }
             echo "::endgroup::"
@@ -1603,10 +1605,10 @@ jobs:
           [[ $(git --git-dir="$MANIFESTS" log -1 --format=%H main -- apps/api/overlays/dev) == "$COMMIT" ]] || fail "commit output is not the dev overlay's commit on main"
           [[ $CHANGED == true && $AGAIN == false ]] || fail "changed: first $CHANGED, again $AGAIN"
           ! show main production | grep -q images || fail "mode pr must not touch main"
-          show ci-steps/deploy/apps-api-overlays-production/1.2.3 production | grep -q "$D1" || fail "pull request branch lacks the digest"
+          show ci-steps/deploy/apps-api-overlays-production/api-1.2.3 production | grep -q "$D1" || fail "pull request branch lacks the digest"
           [[ $PR == https://github.example/o/manifests/pull/1 && $PR_AGAIN == "$PR" ]] || fail "pull request urls: $PR / $PR_AGAIN"
           jq -se 'length == 2 and all(.path == "/repos/o/manifests/pulls" and .auth == "Bearer test-token"
-            and .body.base == "main" and .body.head == "ci-steps/deploy/apps-api-overlays-production/1.2.3")' \
+            and .body.base == "main" and .body.head == "ci-steps/deploy/apps-api-overlays-production/api-1.2.3")' \
             "$RUNNER_TEMP/pulls.jsonl" >/dev/null || fail "pull request API calls: $(cat "$RUNNER_TEMP/pulls.jsonl")"
           [[ $ESCAPE == failure ]] || fail "an overlay outside the repository must be refused"
           values() { git --git-dir="$MANIFESTS" show "main:apps/chart/$1" | yq -r "$2 | [.repository, .tag, .digest // \"-\", .pullPolicy // \"-\"] | join(\" \")"; }

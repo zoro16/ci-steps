@@ -12,7 +12,8 @@ name: mobile-release
 #       uses: zoro16/ci-steps/.github/workflows/mobile-release.yml@v1
 #       permissions: {contents: write, actions: read}
 #       with: {package-name: com.example.app, bundle-id: com.example.app, stores: 'google-play,appgallery,app-store'}
-#       secrets: inherit
+#       secrets:   # one by one (examples/mobile/release.yml has them all): inherit can't match names with a hyphen
+#         play-service-account-json: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
 # The version is the tag's (tag trigger: it must be <tag-prefix><semver> on main) or GitVersion's on the branch, and
 # must be the X.Y.Z CD built (CFBundleShortVersionString / versionName are fixed in the binary): otherwise it stops
 # before any store. Protect the tags (a ruleset on refs/tags/v*) so only release managers create them.
@@ -25,6 +26,10 @@ on:
         default: google-play,app-store
       package-name:
         description: Android applicationId (google-play, appgallery).
+        type: string
+        default: ''
+      appgallery-package-name:
+        description: The applicationId on AppGallery, when the Huawei flavor has its own (an applicationIdSuffix). Empty = package-name.
         type: string
         default: ''
       bundle-id:
@@ -113,6 +118,7 @@ jobs:
   # Every store waits for this job: a version CD didn't build stops here, before any of them has released anything.
   version:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       actions: read  # the version CD recorded
@@ -129,10 +135,12 @@ jobs:
         env:
           STORES: ${{ inputs.stores }}
           PACKAGE_NAME: ${{ inputs.package-name }}
+          APPGALLERY_PACKAGE_NAME: ${{ inputs.appgallery-package-name || inputs.package-name }}
           BUNDLE_ID: ${{ inputs.bundle-id }}
         run: |
           for s in ${STORES//,/ }; do
-            case $s in google-play|appgallery) [[ -n $PACKAGE_NAME ]] || { echo "::error::store $s needs package-name"; exit 1; } ;;
+            case $s in google-play) [[ -n $PACKAGE_NAME ]] || { echo "::error::store $s needs package-name"; exit 1; } ;;
+              appgallery) [[ -n $APPGALLERY_PACKAGE_NAME ]] || { echo "::error::store $s needs package-name or appgallery-package-name"; exit 1; } ;;
               app-store) [[ -n $BUNDLE_ID ]] || { echo "::error::store app-store needs bundle-id"; exit 1; } ;;
               *) echo "::error::stores: unknown store '$s' (google-play, appgallery, app-store)"; exit 1 ;;
             esac
@@ -160,6 +168,7 @@ jobs:
     needs: version
     if: contains(inputs.stores, 'google-play')
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     environment: ${{ inputs.environment }}
     permissions: {}
     steps:
@@ -178,6 +187,7 @@ jobs:
     needs: version
     if: contains(inputs.stores, 'app-store')
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     environment: ${{ inputs.environment }}
     permissions: {}
     steps:
@@ -202,6 +212,7 @@ jobs:
     needs: version
     if: contains(inputs.stores, 'appgallery')
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     environment: ${{ inputs.environment }}
     permissions:
       actions: read  # the signed build of the CD run
@@ -235,7 +246,7 @@ jobs:
           echo "file=$1" >>"$GITHUB_OUTPUT"
       - uses: $/release/appgallery
         with:
-          package-name: ${{ inputs.package-name }}
+          package-name: ${{ inputs.appgallery-package-name || inputs.package-name }}
           file: ${{ steps.file.outputs.file }}
           submit: 'true'
           remark: Release ${{ needs.version.outputs.semver }}
@@ -244,8 +255,9 @@ jobs:
 
   github-release:
     needs: [version, google-play, app-store, appgallery]
-    if: ${{ !cancelled() && !failure() && inputs.github-release }}
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && inputs.github-release }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
@@ -256,8 +268,9 @@ jobs:
 
   notify:
     needs: [version, google-play, app-store, appgallery, github-release]
-    if: ${{ always() && (inputs.notify-on == 'always' || (inputs.notify-on == 'failure' && contains(needs.*.result, 'failure'))) }}
+    if: ${{ always() && (inputs.notify-on == 'always' || (inputs.notify-on == 'failure' && (contains(needs.*.result, 'failure') || (!cancelled() && contains(needs.*.result, 'cancelled'))))) }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions: {}
     steps:
       - uses: $/notify/webhook

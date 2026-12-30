@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Only the container images pinned as name:tag@sha256:digest inside scripts and workflow steps (scanners, linters, test servers). Dependabot (.github/dependabot.yml) bumps the actions.",
+  "description": "Only the container images pinned as name:tag@sha256:digest inside scripts and workflow steps (scanners, linters, test servers) and the npm tools actions install. Dependabot (.github/dependabot.yml) bumps the actions.",
   "enabledManagers": ["custom.regex"],
   "minimumReleaseAge": "7 days",
   "customManagers": [
@@ -17,6 +17,13 @@
       "matchStrings": ["(?<depName>tonistiigi/binfmt):(?<currentValue>qemu-v[0-9][0-9.]*)@(?<currentDigest>sha256:[a-f0-9]{64})"],
       "datasourceTemplate": "docker",
       "versioningTemplate": "regex:^qemu-v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "npm tools installed globally: corepack (setup/node), npm itself (release/npm).",
+      "managerFilePatterns": ["/(^|/)[^/]+\\.sh$/", "/(^|/)action\\.yml$/"],
+      "matchStrings": ["npm install -g --silent (?<depName>[a-z][a-z0-9-]*)@(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)"],
+      "datasourceTemplate": "npm"
     }
   ],
   "packageRules": [

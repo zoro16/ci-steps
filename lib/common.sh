@@ -27,7 +27,7 @@ mark_start() {
 mask() {
   local line
   while IFS= read -r line; do
-    [[ -n $line ]] && echo "::add-mask::$line"
+    [[ -n $line ]] && echo "::add-mask::${line//%/%25}"  # the runner decodes %25, %0A and %0D in a command
   done <<<"$1"
   return 0
 }
@@ -43,7 +43,9 @@ state_dir() {
 # -p), ps elsewhere (macOS prints the whole path).
 proc_name() {
   [[ $1 =~ ^[0-9]+$ ]] || return 0
-  if [[ -r /proc/$1/comm ]]; then cat "/proc/$1/comm" 2>/dev/null || true
+  if [[ -r /proc/$1/comm ]]; then
+    # A zombie has ended; it only waits for a parent that never asks (a container whose first process doesn't).
+    grep -q '^State:[[:space:]]*Z' "/proc/$1/status" 2>/dev/null || cat "/proc/$1/comm" 2>/dev/null || true
   elif [[ ! -d /proc/self ]]; then ps -p "$1" -o comm= 2>/dev/null || true
   fi
 }
@@ -166,14 +168,32 @@ oidc_token() {
   mask "$OIDC_TOKEN"
 }
 
-# node_pm: print npm | pnpm | yarn | yarn-berry for the current directory, from its lockfile.
+# node_lockfile: print the path of the lockfile that covers the current directory: its own, or the one of the workspace
+# it belongs to. A lockfile further up that isn't a workspace's says nothing about this package.
+node_lockfile() {
+  local d=$PWD f
+  while :; do
+    if [[ $d == "$PWD" || -f $d/pnpm-workspace.yaml ]] || jq -e '.workspaces' "$d/package.json" >/dev/null 2>&1; then
+      for f in pnpm-lock.yaml yarn.lock package-lock.json npm-shrinkwrap.json; do
+        if [[ -f $d/$f ]]; then echo "$d/$f"; return; fi
+      done
+    fi
+    if [[ $d == / || -e $d/.git || $d == "${GITHUB_WORKSPACE:-}" ]]; then break; fi
+    d=$(dirname "$d")
+  done
+  die "no lockfile in $PWD, nor in a workspace above it: commit package-lock.json, pnpm-lock.yaml or yarn.lock"
+}
+
+# node_pm [LOCKFILE]: print npm | pnpm | yarn | yarn-berry for the current directory, from its lockfile. Assign it
+# (pm=$(node_pm)): in case $(node_pm) a missing lockfile goes unnoticed.
 node_pm() {
-  if [[ -f pnpm-lock.yaml ]]; then echo pnpm
-  elif [[ -f yarn.lock && -f .yarnrc.yml ]]; then echo yarn-berry
-  elif [[ -f yarn.lock ]]; then echo yarn
-  elif [[ -f package-lock.json || -f npm-shrinkwrap.json ]]; then echo npm
-  else die "no lockfile in $(pwd): commit package-lock.json, pnpm-lock.yaml or yarn.lock"
-  fi
+  local f
+  f=${1:-$(node_lockfile)} || exit 1
+  case ${f##*/} in
+    pnpm-lock.yaml) echo pnpm ;;
+    yarn.lock) if [[ -f ${f%/*}/.yarnrc.yml ]]; then echo yarn-berry; else echo yarn; fi ;;
+    *) echo npm ;;
+  esac
 }
 
 # Pinned scanner images (shared by vuln-scan/*).
@@ -426,7 +446,7 @@ version_tags() {
 
 # tree_tag: tag naming the source tree of HEAD. A merge, squash or fast-forward of main into a release branch keeps
 # the tree, so release/docker-promote finds the image CD built for exactly this content.
-tree_tag() { echo "tree-$(git rev-parse 'HEAD^{tree}')"; }
+tree_tag() { local t; t=$(git rev-parse 'HEAD^{tree}') && echo "tree-$t"; }
 
 # Report the vulnerabilities in a Trivy JSON report (run without --ignore-unfixed) that have no fixed version: the
 # gate's ignore-unfixed keeps them from failing the build, so list them per package as a warning, in the log and in

@@ -6,7 +6,7 @@ name: promote
 #   jobs:
 #     release:
 #       uses: zoro16/ci-steps/.github/workflows/promote.yml@v1
-#       permissions: {contents: write, id-token: write}
+#       permissions: {contents: write, packages: write, id-token: write}
 #       with: {image: 123456789012.dkr.ecr.eu-west-1.amazonaws.com/api, aws-role: ..., aws-region: eu-west-1}
 #     production:
 #       needs: release
@@ -76,6 +76,10 @@ on:
         description: Git tag prefix, e.g. api/v in a monorepo; must match the tag-prefix in the GitVersion config.
         type: string
         default: v
+      trivyignore:
+        description: Trivy ignore file for the scan, used if it exists. With an image built from a sub-directory, that directory's (<context>/.trivyignore), as CD reads it.
+        type: string
+        default: .trivyignore
     secrets:
       registry-password:
         description: Registry password or token, for registries other than ECR / ghcr.io.
@@ -94,6 +98,7 @@ on:
 jobs:
   version:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     outputs:
@@ -120,6 +125,7 @@ jobs:
   promote:
     needs: version
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     environment: ${{ inputs.environment }}
     permissions:
       contents: write # git tag and GitHub release
@@ -158,6 +164,7 @@ jobs:
           signed-ref: ${{ inputs.signed-ref }}
           certificate-identity-regexp: ${{ inputs.certificate-identity-regexp }}
           scan: ${{ inputs.scan }}
+          trivyignore: ${{ inputs.trivyignore }}
       - id: gh
         if: inputs.github-release
         uses: $/release/github

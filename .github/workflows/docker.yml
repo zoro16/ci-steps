@@ -6,7 +6,7 @@ name: docker
 #     image:
 #       uses: zoro16/ci-steps/.github/workflows/docker.yml@v1
 #       permissions: {contents: write, packages: write, id-token: write, actions: read, security-events: write}
-#       with: {image: 'ghcr.io/${{ github.repository }}', release: ${{ github.ref == 'refs/heads/main' }}}
+#       with: {image: 'ghcr.io/${{ github.repository }}', release: ${{ github.ref_type == 'tag' }}}
 on:
   workflow_call:
     inputs:
@@ -118,6 +118,10 @@ on:
         description: Git tag prefix, e.g. api/v in a monorepo; must match the tag-prefix in the GitVersion config.
         type: string
         default: v
+      timeout-minutes:
+        description: Limit for each job. A job that reaches it stops the run - nothing after it runs, nothing is released.
+        type: number
+        default: 120
     secrets:
       notify-webhooks:
         description: Webhook URLs for Slack, Teams, Google Chat, Discord or JSON, one per line (see notify/webhook). Empty = no messages.
@@ -138,11 +142,13 @@ on:
 
 # Each stage is its own job, chained with needs: version -> lint -> build -> unit-test -> integration-test -> static-analysis -> vuln-scan -> release.
 # Every job after version runs on !cancelled() && !failure(): the default (success()) would skip the whole rest of
-# the chain once any stage is skipped by an input, while failure() is true after any failure upstream.
+# the chain once any stage is skipped by an input, while failure() is true after any failure upstream. A job that hits
+# its time limit is neither: its result is cancelled. So each job needs every job before it, and none may be that.
 # No stage job gets a secret or an OIDC token.
 jobs:
   version:
     runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
       contents: read
     outputs:
@@ -167,9 +173,10 @@ jobs:
           config-file: ${{ inputs.version-config }}
 
   lint:
-    needs: version
-    if: ${{ !cancelled() && !failure() && !contains(inputs.skip, 'lint') }}
+    needs: [version]
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && !contains(inputs.skip, 'lint') }}
     runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
       contents: read
     steps:
@@ -186,9 +193,10 @@ jobs:
           dockerfiles: ${{ steps.dockerfile.outputs.path }}
 
   build:
-    needs: lint
-    if: ${{ !cancelled() && !failure() }}
+    needs: [version, lint]
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
       contents: read
     outputs:
@@ -233,9 +241,10 @@ jobs:
           if-no-files-found: error
 
   unit-test:
-    needs: build
-    if: ${{ !cancelled() && !failure() && inputs.structure-test-configs != '' && !contains(inputs.skip, 'unit-test') }}
+    needs: [version, lint, build]
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && inputs.structure-test-configs != '' && !contains(inputs.skip, 'unit-test') }}
     runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
       contents: read
     steps:
@@ -253,9 +262,10 @@ jobs:
           configs: ${{ inputs.structure-test-configs }}
 
   integration-test:
-    needs: [build, unit-test]
-    if: ${{ !cancelled() && !failure() && inputs.compose-file != '' && !contains(inputs.skip, 'integration-test') }}
+    needs: [version, lint, build, unit-test]
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && inputs.compose-file != '' && !contains(inputs.skip, 'integration-test') }}
     runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
       contents: read
     steps:
@@ -274,9 +284,10 @@ jobs:
           command: ${{ inputs.integration-command }}
 
   static-analysis:
-    needs: [build, integration-test]
-    if: ${{ !cancelled() && !failure() && !contains(inputs.skip, 'static-analysis') }}
+    needs: [version, lint, build, unit-test, integration-test]
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && !contains(inputs.skip, 'static-analysis') }}
     runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
       contents: read
     steps:
@@ -290,9 +301,10 @@ jobs:
           image: ${{ needs.build.outputs.image }}
 
   vuln-scan:
-    needs: [build, static-analysis]
-    if: ${{ !cancelled() && !failure() && !contains(inputs.skip, 'vuln-scan') }}
+    needs: [version, lint, build, unit-test, integration-test, static-analysis]
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && !contains(inputs.skip, 'vuln-scan') }}
     runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
       contents: read
       actions: read
@@ -327,9 +339,10 @@ jobs:
           if-no-files-found: ignore
 
   release:
-    needs: [version, vuln-scan]
-    if: ${{ !cancelled() && !failure() && inputs.release }}
+    needs: [version, lint, build, unit-test, integration-test, static-analysis, vuln-scan]
+    if: ${{ !cancelled() && !failure() && !contains(needs.*.result, 'cancelled') && inputs.release }}
     runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     environment: ${{ inputs.environment }}
     permissions:
       contents: write
@@ -412,8 +425,9 @@ jobs:
   # Posts the outcome to chat; does nothing without secret notify-webhooks.
   notify:
     needs: [build, integration-test, lint, release, static-analysis, unit-test, version, vuln-scan]
-    if: ${{ always() && inputs.release && (inputs.notify-on == 'always' || (inputs.notify-on == 'failure' && contains(needs.*.result, 'failure'))) }}
+    if: ${{ always() && inputs.release && (inputs.notify-on == 'always' || (inputs.notify-on == 'failure' && (contains(needs.*.result, 'failure') || (!cancelled() && contains(needs.*.result, 'cancelled'))))) }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions: {}
     steps:
       - uses: $/notify/webhook

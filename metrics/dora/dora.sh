@@ -14,7 +14,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/../../lib/common.sh"
 [[ ${DAYS:-} =~ ^[1-9][0-9]*$ ]] || die "days must be a positive whole number, got '${DAYS:-}'"
 API=${API_URL:-${GITHUB_API_URL:-https://api.github.com}}
 since=$(jq -rn --argjson d "$DAYS" 'now - $d * 86400 | floor | todate')
-get() { curl_ok -L --retry 3 -H "Authorization: Bearer $TOKEN" -H 'Accept: application/vnd.github+json' "$API/repos/$REPO/$1"; }
+get() { curl_ok -L --retry 3 -H @- -H 'Accept: application/vnd.github+json' "$API/repos/$REPO/$1" <<<"Authorization: Bearer $TOKEN"; }
 
 all='[]'
 for env in ${ENVIRONMENTS//,/ }; do
