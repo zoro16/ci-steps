@@ -193,6 +193,23 @@ cache_dir() {
   mkdir -p "$d" && printf '%s' "$d"
 }
 
+# curl_ok CURL-ARGS...: the response body on stdout; fails unless the final status is 2xx. For API calls that retry:
+# some curl builds (macOS 27's 8.14.1) exit 0 with -f --retry after a refused connection or a 404, so curl's exit
+# status alone can report a failed call as done. The body of a failed response is not shown.
+curl_ok() {
+  local out status rc=0
+  out=$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/curl-ok.XXXXXX") || return 1
+  status=$(curl -sS -o "$out" -w '%{http_code}' "$@") || rc=$?
+  if [[ $rc != 0 || ! $status =~ ^2[0-9][0-9]$ ]]; then
+    rm -f "$out"
+    echo "request failed: HTTP status ${status:-none}, curl exit $rc" >&2
+    return 1
+  fi
+  cat "$out" || rc=1
+  rm -f "$out"
+  return "$rc"
+}
+
 # fetch URL SHA256 DEST: download once into DEST, verify the checksum on every run (a tampered cached copy is caught too).
 fetch() {
   local url=$1 sum=$2 dest=$3

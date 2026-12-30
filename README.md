@@ -2,7 +2,7 @@
 
 Reusable GitHub Actions **composite actions**, one per CI step (they run on Forgejo Actions too, see [Forgejo](#forgejo)). You choose which steps run and in what order. See [PLAN.md](PLAN.md) for the full roadmap.
 
-> **Status: released as `v1`** (`v1.0.0` to `v1.8.0`; `v1` follows the newest). Names, inputs and outputs are fixed for `v1`: `test/compat.sh` fails CI on any breaking change against the last release, and `self-release.yml` moves `v1` only to a commit whose self-test run passed. Pin `@v1`, or a commit SHA with its version as a comment (`@<sha> # v1.6.0`) and let Dependabot or Renovate bump it.
+> **Status: released as `v1`** (`v1.0.0` to `v1.8.1`; `v1` follows the newest). Names, inputs and outputs are fixed for `v1`: `test/compat.sh` fails CI on any breaking change against the last release, and `self-release.yml` moves `v1` only to a commit whose self-test run passed. Pin `@v1`, or a commit SHA with its version as a comment (`@<sha> # v1.6.0`) and let Dependabot or Renovate bump it.
 >
 > **What has been tested where:**
 > - **The self-test, on GitHub-hosted runners and under [nektos/act](https://github.com/nektos/act):** every action except the cloud logins, against real servers where it matters: OpenBao, Vault, OpenLDAP, an MIT KDC, Keycloak, k3s, Argo CD, Flux, a registry and a NuGet feed.
@@ -280,11 +280,28 @@ and pass `version-config: services/api/GitVersion.yml` and `tag-prefix: api/v` t
 
 VM setup (once): docker with compose, `jq`, the compose file with `image: ${IMAGE_DEVELOPMENT:-…}` per service, `/etc/ci-steps/agent.env` (`examples/gce-vm/agent.env`), `examples/gce-vm/install-agent.sh`, metadata `enable-guest-attributes=TRUE`, and the VM's service account allowed to read the registry. Because the VM pulls and the agent only accepts your registry, someone who can write the metadata still can't run an arbitrary image. Tested against a mock of the metadata server and GCE API (`deploy-gce` in the self-test), not yet on a real VM.
 
+### The `sub` claim: two formats
+
+Cloud trust policies match the `sub` claim of GitHub's OIDC token, and a repository's tokens have one of [two formats](https://docs.github.com/en/actions/reference/security/oidc):
+
+| Format | `sub` | Repositories |
+|---|---|---|
+| Immutable | `repo:acme@123456/infra@456789:ref:refs/heads/main` (owner id, repository id) | created, renamed or transferred after 2026-07-15, or opted in |
+| By name | `repo:acme/infra:ref:refs/heads/main` | older ones that haven't opted in |
+
+A policy written for one format doesn't match the other, so the sign-in is refused. Renaming or transferring an older repository changes its format: update its policies at the same time. To see which one a repository uses:
+
+```sh
+gh api repos/OWNER/REPO/actions/oidc/customization/sub   # use_immutable_subject, and sub_claim_prefix: how sub starts
+```
+
+Write the exact prefix, not a wildcard for the ids (`repo:acme*/infra*:…` also matches other owners and repositories). The `repository` claim is `acme/infra` in both formats, so the Vault role above needs no change.
+
 ### GCP: Workload Identity per environment, IAP SSH, Terraform cost
 
 Two ways into GCP from a workflow, both keyless:
 
-- **`auth/gcp`**: GitHub OIDC → Workload Identity → a service account (impersonation). Lock the provider to your organisation (`attribute_condition = "assertion.repository_owner_id == '<numeric id>'"`; the numeric id survives an org rename) and bind each service account to one repository **and GitHub Environment** (`principal://…/subject/repo:<org>/<repo>:environment:<env>`). Only jobs that run in that environment can impersonate it, so pull requests and other branches can't; protect the environment (required reviewers, deployment branches). Every ci-steps job that authenticates takes `environment` (`docker.yml`'s release job, `deploy-gce.yml`, `deploy.yml`).
+- **`auth/gcp`**: GitHub OIDC → Workload Identity → a service account (impersonation). Lock the provider to your organisation (`attribute_condition = "assertion.repository_owner_id == '<numeric id>'"`; the numeric id survives an org rename) and bind each service account to one repository **and GitHub Environment** (`principal://…/subject/repo:<org>@<org id>/<repo>@<repo id>:environment:<env>`, or `repo:<org>/<repo>:environment:<env>`: [two formats](#the-sub-claim-two-formats)). Only jobs that run in that environment can impersonate it, so pull requests and other branches can't; protect the environment (required reviewers, deployment branches). Every ci-steps job that authenticates takes `environment` (`docker.yml`'s release job, `deploy-gce.yml`, `deploy.yml`).
 - **`auth/gcp-ssh`** (after `auth/gcp`): SSH to VMs through **IAP with OS Login** as that service account. A fresh key is registered with OS Login for `ttl` and removed by `auth/cleanup`; host keys come from the VM's guest attributes. The service account needs `roles/iap.tunnelResourceAccessor` and `roles/compute.osAdminLogin` on the VMs it deploys to (not project-wide), `roles/compute.viewer`, and `roles/iam.serviceAccountUser` on each VM's own service account. `deploy-gce.yml` with `method: iap-ssh` and `compose-dir` deploys this way, with nothing installed on the VM; `method: agent` (below) needs `compute.instances.setMetadata` instead of SSH.
 
 ### SSH keys for private git dependencies
@@ -477,18 +494,18 @@ Status: the Android actions ran locally on a fixture app (AGP 9 and 8). The stor
 - Plans and drift checks sign in with `plan-role`. Only the apply job uses `apply-role`, only on `branch`, never for a pull request, and only with a plan id.
 - Every run that can't apply (pull requests, other branches) first asks AWS STS for `apply-role` with its own OIDC token. If STS hands it out, the run fails, because the apply role's trust policy would let a pull request change infrastructure.
 
-That last check exists because the workflow isn't the boundary: on a pull request, GitHub runs the workflow files of the pull request, which can be edited to call STS directly. Only the trust policies stop that, so they must say:
+That last check exists because the workflow isn't the boundary: on a pull request, GitHub runs the workflow files of the pull request, which can be edited to call STS directly. Only the trust policies stop that, so they must say (the repository's prefix in `sub` comes in [two formats](#the-sub-claim-two-formats)):
 
 ```jsonc
 // plan role: pull requests and every branch (plans, drift checks)
 "Condition": {
   "StringEquals": {"token.actions.githubusercontent.com:aud": "sts.amazonaws.com"},
-  "StringLike": {"token.actions.githubusercontent.com:sub": ["repo:acme/infra:pull_request", "repo:acme/infra:ref:refs/heads/*"]}
+  "StringLike": {"token.actions.githubusercontent.com:sub": ["repo:acme@123456/infra@456789:pull_request", "repo:acme@123456/infra@456789:ref:refs/heads/*"]}
 }
 // apply role: main only
 "Condition": {
   "StringEquals": {"token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-                   "token.actions.githubusercontent.com:sub": "repo:acme/infra:ref:refs/heads/main"}
+                   "token.actions.githubusercontent.com:sub": "repo:acme@123456/infra@456789:ref:refs/heads/main"}
 }
 ```
 
@@ -517,7 +534,7 @@ Otherwise nothing is applied, and the run says to plan and apply by hand. This w
 | `plan TARGET --report FILE -- ARGS` | plan; write a Markdown report to FILE, and `changed=true\|false`, `summary=…` and `plan_id=…` to `GITHUB_OUTPUT` |
 | `apply TARGET --plan-id ID --report FILE -- ARGS` | plan again, and apply only if the plan's id is still ID; the same outputs |
 
-A plan id is a fingerprint of the plan's changes, so the same changes give the same id. No plan file is kept between the plan and the apply: it holds secrets in plain text, and the apply plans again anyway. `tf-vars` (`TF_VAR_<name>=<value>` lines) reaches only the driver. For production, pin the workflow by commit (`terraform-stacks.yml@<sha> # v1.8.0`); the actions it calls follow `@v1`, as in every standard pipeline. GitHub only: the plan comments and reviews have no Forgejo version yet.
+A plan id is a fingerprint of the plan's changes, so the same changes give the same id. No plan file is kept between the plan and the apply: it holds secrets in plain text, and the apply plans again anyway. `tf-vars` (`TF_VAR_<name>=<value>` lines) reaches only the driver. For production, pin the workflow by commit (`terraform-stacks.yml@<sha> # v1.8.1`); the actions it calls follow `@v1`, as in every standard pipeline. GitHub only: the plan comments and reviews have no Forgejo version yet.
 
 Status: tested against a stub driver and stubs of the GitHub API, OIDC and STS, and locally against a real driver with a stub `terraform`. It hasn't signed in to AWS yet.
 

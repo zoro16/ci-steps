@@ -223,6 +223,14 @@ no "a failed last plan applies nothing" 'last plan of .* failed' "${r[@]}"
 many=$(for i in $(seq 1 150); do printf '{"id": %s, "user": {"login": "bob"}, "body": "lgtm", "updated_at": "2026-12-27T08:00:00Z"},' "$((100 + i))"; done)
 state "{\"comments\": {\"7\": [$many $(bot 5 "$T" "$head" abc123)]}}"
 if step "${r[@]}" && [[ $(o plan-id) == abc123 ]]; then pass "the plan comment is found past the first page"; else fail "paging: $(tail -2 "$work/log")"; fi
+# macOS's curl can exit 0 with --retry after a refused connection: only the status, 000, tells.
+mkdir -p "$work/badcurl"
+# shellcheck disable=SC2016 # the fake's own variables
+printf '#!/bin/sh\nfor a; do [ "$a" != -w ] || printf 000; done\nexit 0\n' >"$work/badcurl/curl" && chmod +x "$work/badcurl/curl"
+no "a plan comment that never arrived fails, though curl exits 0" "can't read the comments of #7" "${c[@]}" "PATH=$work/badcurl:$PATH"
+if step terraform/comment.sh "${main_env[@]}" MODE=apply PR_NUMBER=7 REPORT="$work/report.md" "PATH=$work/badcurl:$PATH" \
+  && grep -q "::warning::can't comment the apply result" "$work/log"; then pass "an apply comment that never arrived warns, though curl exits 0"
+else fail "apply comment with a silent curl failure: $(tail -3 "$work/log")"; fi
 if step terraform/comment.sh "${main_env[@]}" MODE=apply PR_NUMBER=7 REPORT="$work/report.md" \
   && [[ $(get '.comments["7"] | map(select(.body | startswith("<!-- ci-steps:terraform-apply target="))) | length') == 1 ]]; then
   pass "apply: its result is a new comment on the merged pull request"; else fail "apply comment: $(tail -2 "$work/log")"; fi

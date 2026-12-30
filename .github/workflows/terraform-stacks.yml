@@ -42,7 +42,8 @@ on:
       apply-role:
         description: >-
           IAM role ARN for applies, a different role from plan-role, trusted only for branch
-          (token.actions.githubusercontent.com:sub = repo:<owner>/<repo>:ref:refs/heads/<branch>).
+          (token.actions.githubusercontent.com:sub = repo:<owner>@<owner id>/<repo>@<repo id>:ref:refs/heads/<branch>, or
+          repo:<owner>/<repo>:ref:refs/heads/<branch> for repositories without immutable subjects).
         type: string
         required: true
       aws-region:

@@ -49,21 +49,22 @@ resolve_driver() {
 valid_target() { [[ $1 =~ ^[A-Za-z0-9_][A-Za-z0-9_./-]*$ && $1 != *..* && ${#1} -le 200 ]]; }
 valid_plan_id() { [[ $1 =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; }
 
-# gh_api METHOD PATH [curl args...]: GitHub REST call with GH_TOKEN; the response body on stdout, fails on HTTP errors.
+# gh_api METHOD PATH [curl args...]: GitHub REST call with GH_TOKEN; the response body on stdout, fails unless 2xx.
 gh_api() {
   local method=$1 path=$2; shift 2
-  curl -fsS --retry 2 -X "$method" -H "Authorization: Bearer ${GH_TOKEN:?}" -H 'Accept: application/vnd.github+json' \
+  curl_ok --retry 2 -X "$method" -H "Authorization: Bearer ${GH_TOKEN:?}" -H 'Accept: application/vnd.github+json' \
     -H 'X-GitHub-Api-Version: 2022-11-28' \
     -H 'Content-Type: application/json' "$@" "${GITHUB_API_URL:-https://api.github.com}$path"
 }
 
-# gh_list PATH: every item of a paged GitHub list (100 a page) as one JSON array.
+# gh_list PATH: every item of a paged GitHub list (100 a page) as one JSON array. Fails if any page does (explicitly:
+# set -e is off in a function called with "|| die").
 gh_list() {
   local path=$1 page=1 sep='?' all='[]' got
   [[ $path == *\?* ]] && sep='&'
   while :; do
-    got=$(gh_api GET "$path${sep}per_page=100&page=$page")
-    all=$(jq -c --argjson a "$all" '$a + .' <<<"$got")
+    got=$(gh_api GET "$path${sep}per_page=100&page=$page") || return 1
+    all=$(jq -cs '.[0] + .[1]' <<<"$all $got") || return 1 # stdin: an argument is capped at 128 KiB on Linux
     [[ $(jq length <<<"$got") -eq 100 ]] || break
     page=$((page + 1))
   done
