@@ -6,11 +6,14 @@ Reusable GitHub Actions **composite actions**, one per CI step (they run on Forg
 >
 > **What has been tested where:**
 > - **The self-test, on GitHub-hosted runners and under [nektos/act](https://github.com/nektos/act):** every action except the cloud logins, against real servers where it matters: OpenBao, Vault, OpenLDAP, an MIT KDC, Keycloak, k3s, Argo CD, Flux, a registry and a NuGet feed.
-> - **Live on GitHub, in a sandbox repository (2026-12-20):** the image path end to end. `ci.yml`; `cd.yml` (ghcr.io, cosign keyless signing with GitHub OIDC, overlays pushed to a manifests repository); `release.yml` (signature checked against `main` and the tree, the same digest promoted, a GitHub release, the production pull request). Also Helm values synced by a real Argo CD, and DORA metrics.
+> - **Live on GitHub, in private test repositories (2026-12-30):** `ci.yml` and the release workflow of every language, a monorepo, and every action called from outside as `zoro16/ci-steps/<action>`. Real publishing to GitHub Packages (npm, RubyGems, NuGet) and a real GoReleaser release; the other registries as dry runs.
+>   - **Images:** `cd.yml` to dev and staging (ghcr.io, cosign keyless signing with GitHub OIDC, overlays pushed to a manifests repository), an older run refused after a newer deploy, `release.yml` (the same digest promoted, a GitHub release, the production pull request), `metrics.yml` and `rescan.yml`.
+>   - **Mobile:** a React Native app built for Android and iOS, the Android build signed, and `mobile-release.yml` refusing a tag CD didn't build. iOS unit tests on a native app, and the Android emulator.
+>   - **Terraform stacks:** up to the AWS login, and the approval check refusing a merged pull request nobody approved.
 > - **Locally:** the Android actions (SDK, Gradle build with the CI version, signing, lint, unit tests) on a fixture app.
 > - **Against local stubs:** the store uploads (Google Play, AppGallery, App Store Connect) and Forgejo's release API. The stubs check request bodies and JWT signatures.
-> - **Not verified end to end:** CodeQL and SARIF upload to code scanning, the cloud logins (AWS/Azure/GCP, EKS/AKS/GKE), real publishing (npm, crates.io, RubyGems, NuGet, GoReleaser), the GitHub App token, real chat webhooks and real store uploads.
-> - **Never run yet:** `build/ios`, `unit-test/ios` and `integration-test/android` (the emulator). On GitHub the self-test runs only `setup/ios` and the store scripts on macOS. No workflow has run on a Forgejo instance yet.
+> - **Not verified, for lack of an account:** the cloud logins past the provider's refusal (AWS, Azure, GCP) and everything behind them (EKS, AKS, GKE, `deploy-gce.yml`, a Terraform apply), npmjs.com, crates.io, rubygems.org and nuget.org, store uploads, Infracost, and iOS signing.
+> - **Not verified yet:** an approval by a second person that lets a Terraform apply through, the GitHub App token, real chat webhooks, and any Forgejo instance.
 
 ## Available
 
