@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# List the known vulnerabilities of the NuGet packages in use; fail on those at or above LEVEL.
+# shellcheck source=lib/common.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../lib/common.sh"
+[[ $LEVEL =~ ^(low|moderate|high|critical)$ ]] || die "fail-on must be low|moderate|high|critical"
+report=$(dotnet list package --vulnerable --include-transitive --format json)
+# One line per finding: rank (0 low ... 3 critical; a severity we don't know counts as critical), then what it is.
+found=$(jq -r '["low", "moderate", "high", "critical"] as $s | .projects[] | .path as $p | .frameworks[]?
+  | (.topLevelPackages[]?, .transitivePackages[]?) | .id as $id | .resolvedVersion as $v | .vulnerabilities[]?
+  | (.severity | tostring | ascii_downcase) as $sev | ($s | index($sev)) as $i
+  | "\(if $i == null then 3 else $i end) \($p): \($id) \($v) \(.severity) \(.advisoryurl)"' <<<"$report")
+min=0; for s in low moderate high critical; do [[ $s != "$LEVEL" ]] || break; min=$((min + 1)); done
+if [[ -n $found ]]; then cut -d' ' -f2- <<<"$found"; fi
+n=$(awk -v m="$min" 'NF && $1 >= m { n++ } END { print n + 0 }' <<<"$found")
+[[ $n == 0 ]] || die "$n vulnerable package(s) at or above $LEVEL"
+echo "No vulnerable packages at or above $LEVEL"

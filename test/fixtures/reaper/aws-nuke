@@ -1,6 +1,6 @@
 #!/bin/sh
 # Fake aws-nuke for test/reaper.sh, printing what aws-nuke v3 (libnuke) prints: resource-types lists a few types; run
-# copies its arguments and config to FAKE and plays SCENARIO (dry, none, removed, failedrm, abort).
+# copies its arguments and config to FAKE and plays SCENARIO (dry, none, many, removed, failedrm, abort).
 case $1 in
   resource-types)
     printf '%-58s %s\n' ACMCertificate 'native resource' EC2Instance 'native resource' IAMOpenIDConnectProvider 'native resource' \
@@ -20,6 +20,10 @@ case $SCENARIO in
   none)
     echo 'Scan complete: 9 total, 0 nukeable, 9 filtered.'
     echo 'No resource to delete.'
+    exit 0 ;;
+  many)  # far more than a pipe holds
+    awk 'BEGIN { for (i = 1; i <= 20000; i++) printf "eu-central-1 - EC2Instance - i-%05d - [tag:Name: \"leaked\"] - would remove\n", i }'
+    echo 'Scan complete: 20009 total, 20000 nukeable, 9 filtered.'
     exit 0 ;;
 esac
 item eu-central-1 EC2Instance i-0abc 'tag:Name: "leaked"' 'would remove'

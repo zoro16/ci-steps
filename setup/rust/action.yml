@@ -45,7 +45,8 @@ runs:
         if [[ -f rust-toolchain.toml || -f rust-toolchain ]]; then
           rustup toolchain install  # reads the toolchain file
         else
-          rustup toolchain install "$TOOLCHAIN" --profile minimal && rustup default "$TOOLCHAIN"
+          rustup toolchain install "$TOOLCHAIN" --profile minimal  # on its own line: a failure before && is ignored
+          rustup default "$TOOLCHAIN"
         fi
         rustup component add clippy rustfmt
         echo "rustc-version=$(rustc --version)" >>"$GITHUB_OUTPUT"

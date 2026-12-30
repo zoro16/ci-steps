@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Stub of the Forgejo / Gitea API (/api/v1) for test/forgejo.sh: releases (by tag, create, assets) and pulls
 (create, list); plus GitHub's code scanning analyses list under /gh, as a public repository (org/public), one with
-nothing uploaded yet (org/fresh) and a private one without GitHub Code Security (org/private) answer it.
+nothing uploaded yet (org/fresh), a private one without GitHub Code Security (org/private), one that answers 502 twice
+before it recovers (org/flaky), one that stays down (org/down) and one over the rate limit (org/limited) answer it.
+Releasing v9.9.9 finds a tag of another commit; branch "trunk" is at 0123456789abcdef0123456789abcdef01234567.
 Token "forgejo-token". Usage: stub.py PORT."""
 import json, re, sys
 from urllib.parse import parse_qs
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(sys.argv[1])
-S = {"releases": {}, "pulls": []}
+S = {"releases": {}, "pulls": [], "asked": {}}
+SHA = "0123456789abcdef0123456789abcdef01234567"
 
 
 class H(BaseHTTPRequestHandler):
@@ -33,7 +36,12 @@ class H(BaseHTTPRequestHandler):
             return self.send(401, {"message": "user does not exist"})
         mc = re.match(r"^/gh/repos/([^/]+/[^/]+)/code-scanning/analyses$", path)
         if mc:
-            return {"org/public": lambda: self.send(200, []),
+            S["asked"][mc.group(1)] = S["asked"].get(mc.group(1), 0) + 1
+            return {"org/flaky": lambda: self.send(502, {"message": "Server Error"}) if S["asked"]["org/flaky"] < 3
+                    else self.send(200, []),
+                    "org/down": lambda: self.send(503, None),
+                    "org/limited": lambda: self.send(403, {"message": "API rate limit exceeded for installation."}),
+                    "org/public": lambda: self.send(200, []),
                     "org/fresh": lambda: self.send(404, {"message": "no analysis found"}),
                     }.get(mc.group(1), lambda: self.send(403, {
                         "message": "Advanced Security must be enabled for this repository to use code scanning."}))()
@@ -41,6 +49,13 @@ class H(BaseHTTPRequestHandler):
         if not mr:
             return self.send(404, {"message": "not found"})
         repo, rest = mr.groups()
+        if m == "GET" and rest.startswith("tags/"):
+            t = rest[len("tags/"):]
+            r = S["releases"].get(t)
+            sha = "f" * 40 if t == "v9.9.9" else r and (SHA if r["target_commitish"] == "trunk" else r["target_commitish"])
+            return self.send(200, {"name": t, "id": sha, "commit": {"sha": sha}}) if sha else self.send(404, {"message": "tag not found"})
+        if m == "GET" and rest == "commits":
+            return self.send(200, [{"sha": SHA}]) if parse_qs(query).get("sha") == ["trunk"] else self.send(404, {"message": "not found"})
         if m == "GET" and rest.startswith("releases/tags/"):
             r = S["releases"].get(rest[len("releases/tags/"):])
             return self.send(200, r) if r else self.send(404, {"message": "release not found"})

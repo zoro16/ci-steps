@@ -16,15 +16,4 @@ runs:
       working-directory: ${{ inputs.working-directory }}
       env:
         LEVEL: ${{ inputs.fail-on }}
-      run: |
-        source "$GITHUB_ACTION_PATH/../../lib/common.sh"
-        [[ $LEVEL =~ ^(low|moderate|high|critical)$ ]] || die "fail-on must be low|moderate|high|critical"
-        report=$(dotnet list package --vulnerable --include-transitive --format json)
-        jq -r '.projects[] | .path as $p | .frameworks[]? | (.topLevelPackages[]?, .transitivePackages[]?)
-          | .id as $id | .resolvedVersion as $v | .vulnerabilities[]?
-          | "\($p): \($id) \($v) \(.severity) \(.advisoryurl)"' <<<"$report"
-        n=$(jq --arg l "$LEVEL" '["low","moderate","high","critical"] as $s | ($s | index($l)) as $min
-          | [.projects[].frameworks[]? | (.topLevelPackages[]?, .transitivePackages[]?) | .vulnerabilities[]?
-          | select(($s | index(.severity | ascii_downcase)) >= $min)] | length' <<<"$report")
-        [[ $n == 0 ]] || die "$n vulnerable package(s) at or above $LEVEL"
-        echo "No vulnerable packages at or above $LEVEL"
+      run: '"$GITHUB_ACTION_PATH/audit.sh"'

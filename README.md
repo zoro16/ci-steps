@@ -26,7 +26,7 @@ Reusable GitHub Actions **composite actions**, one per CI step (they run on Forg
 | `version` | GitVersion 7 → `semver`, `major-minor-patch`, `major`, `sha`, … |
 | `version/tag` | The version of a pushed release tag (`v1.4.0` → `1.4.0`), refused unless the tag is `<tag-prefix><semver>` on a commit of `main` |
 | `vuln-scan/common` | Trivy (dependencies, licences, IaC misconfig) and gitleaks (secrets), SARIF to code scanning; vulnerabilities with no fix are listed, not failed. Linux runners |
-| `release/github` | Tag and release for a version with assets: GitHub (gh), or Forgejo / Gitea through their API; re-runs skip an existing release |
+| `release/github` | Tag and release for a version with assets: GitHub (gh), or Forgejo / Gitea through their API; a re-run skips an existing release, one of another commit fails |
 | `lint/workflows` | Checks the repository's own CI: actionlint and zizmor (script injection, unpinned or impostor actions, excessive permissions, persisted credentials) over `.github/workflows`, `.forgejo/workflows` and every `action.yml`. `ci.yml` runs it (`workflow-lint`) |
 | `auth/aws` · `auth/azure` · `auth/gcp` | Cloud login with GitHub OIDC (IAM role · Entra ID federated credential, which also exports `ARM_*` for Terraform · Workload Identity Federation), exchanged by ci-steps' own scripts (`lib/auth.sh`) |
 | `auth/gcp-ssh` | **IAP + OS Login SSH** as the Workload Identity service account: short-lived OS Login key, host keys pinned from guest attributes, ssh config with an IAP ProxyCommand (ssh, scp, Ansible by VM name; no public IP, no port 22, no stored key) |
@@ -266,7 +266,7 @@ calculation:
     paths: ['^(?!/?services/api/)']   # commits that change nothing under services/api don't count
 ```
 
-and pass `version-config: services/api/GitVersion.yml` and `tag-prefix: api/v` to the workflow (every standard pipeline, `ci.yml`, `cd.yml`, `release.yml` and `promote.yml` take them), with `on: … paths: ['services/api/**']` so each project's pipeline runs only for its changes. A commit that touches only `services/web` leaves the API's version alone (the self-test checks exactly that). GoReleaser reads tags itself and isn't monorepo-aware.
+and pass `version-config: services/api/GitVersion.yml` and `tag-prefix: api/v` to the workflow (the language pipelines, `docker.yml`, `release.yml`, `promote.yml` and `mobile-release.yml` take both; `ci.yml`, `cd.yml` and `mobile.yml` make no releases, so they take only `version-config`), with `on: … paths: ['services/api/**']` so each project's pipeline runs only for its changes. A commit that touches only `services/web` leaves the API's version alone (the self-test checks exactly that). GoReleaser reads tags itself and isn't monorepo-aware.
 
 ### Build arguments and secrets
 
@@ -449,6 +449,7 @@ How the pieces fit:
 
 Releases follow GitHub Flow (trunk-based). Everything merges to `main`, CD deploys `main` to dev and staging, and a release is a tag on `main`: `on: {push: {tags: ['v*']}}`, as in every `release.yml` under `examples/`.
 - **The tag is the version.** `v1.4.0` releases 1.4.0; `tag-prefix` sets the `v` (`api/v` in a monorepo).
+- **A version belongs to one commit.** Releasing a version whose tag or release is of another commit fails. In a monorepo (a `tag-prefix` with a `/`) it is a warning, because commits outside the project keep its version.
 - **The tag must be on a commit of `main`.** `version/tag` refuses any other tag, because CI and CD never ran on its commit.
 - **What a tag releases:**
   - Images: the digest that staging ran is promoted, and production is a pull request in the manifests repository.
@@ -582,11 +583,20 @@ jobs:
 ### Scanner results without GitHub Code Security
 
 Code scanning (CodeQL, and SARIF uploaded by any scanner) is free on public repositories. Private repositories need GitHub Code Security, part of GitHub Advanced Security and paid per active committer. Nothing has to be set for either case:
-- **The check.** Each action that would use code scanning asks the repository's code scanning API once whether it is available.
+- **The check.** Each action that would use code scanning asks the repository's code scanning API whether it is available. If GitHub gives no answer (an outage, a rate limit), it asks again. After four tries a public repository runs CodeQL anyway; a private one skips it for that run, with a warning, and never fails for it.
 - **Where it isn't:** CodeQL and the SARIF upload are skipped with a warning. CodeQL's licence doesn't cover private code without Code Security, so it isn't run at all. The other scanners still run and still fail the build. Their findings appear on the run page as a table and as file and line annotations on the pull request, and the standard pipelines keep every SARIF file as a `sarif-<language>` artifact (`sarif-docker`, `sarif-mobile`), which you can import into a self-hosted tool such as DefectDojo.
 - **Public repositories,** and private ones with Code Security, keep uploading.
 
 `codeql: false` skips CodeQL and uploads without the check. On .NET, Ruby and Rust it also saves the runner of the static-analysis job, whose only tool is CodeQL.
+
+### Secrets in the git history
+
+Every pipeline with a `vuln-scan` stage searches the whole git history for secrets (gitleaks), on all branches. A secret that was committed once and deleted later is still in every clone, so it fails the stage.
+
+1. Revoke the secret. Rewriting the history doesn't help once others have pulled it.
+2. Accept the old commit: add the line the error message gives (`<commit>:<file>:<rule>:<line>`) to `.gitleaksignore` at the repository root.
+
+As a step, `vuln-scan/common` needs `actions/checkout` with `fetch-depth: 0`, or `history: false` to scan only the files as they are now.
 
 ### Checking your own workflows
 
@@ -667,7 +677,8 @@ CI (`.github/workflows/self-test.yml`) runs:
 - `auth/ldap` against OpenLDAP (LDAPS, StartTLS, and the refusals for a wrong password, cleartext and an untrusted CA), `auth/kerberos` against an MIT KDC, and `auth/oidc-exchange` against Keycloak (client credentials, then a real RFC 8693 exchange);
 - `auth/kubernetes` and `deploy/kubernetes` against k3s (kubeconfig and service-account token logins, a rollout, RBAC scoping, cleanup);
 - GitVersion, and vuln-scan against generated bad fixtures (the gates must fail);
-- `release/github` against a stub `gh` and a stub of Forgejo's API (`test/forgejo.sh`, which also covers the jq download);
+- `release/github` against a stub `gh` (`test/release-github.sh`) and a stub of Forgejo's API (`test/forgejo.sh`, which also covers the jq download);
+- `setup/rust` when `rustup` fails, and `vuln-scan/dotnet`'s severity threshold (`test/toolchains.sh`);
 - the Terraform stacks actions against a stub driver and stubs of the GitHub API, OIDC and STS (`test/terraform-stacks.sh`): the same role for plan and apply refused, an apply role that trusts pull requests caught, the targets of each event, the base branch's driver on pull requests, and the reviewed-plan checks (author's approval, approval of an older commit, read-only approvers, approvers who wrote or pushed a commit, comments written by people, an older plan);
 - the store build number on histories of 3 to 1,000 commits and the version CD recorded (`test/build-number.sh`), `release/npm`'s visibility and provenance against a fake npm (`test/npm-publish.sh`), and `deploy/manifests` refusing an older version, also when the newer one lands mid-push (`test/manifests.sh`);
 - mobile, on a fixture Android app: `setup/android`, `build/android` (versionCode and versionName checked in the AAB and APK), `sign/android` (with a wrong key that must fail), `lint/android` and `unit-test/android` (with a failing test that must fail), and the three store actions against stubs of the Play, AppGallery and App Store Connect APIs (`test/stores.sh`, which also runs the iOS-side scripts on macOS's bash 3.2). Under act, `mobile.yml` end to end;

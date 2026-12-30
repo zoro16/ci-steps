@@ -40,7 +40,7 @@ if [[ $HISTORY == true ]]; then
   # zero commits and report no leaks) and limit the log to the subdirectory.
   top=$(git -C "$src" rev-parse --show-toplevel 2>/dev/null) || die "history: true needs a git checkout at $src (or set history: false)"
   [[ $(git -C "$top" rev-parse --is-shallow-repository) == true ]] \
-    && echo "::warning::shallow clone: gitleaks only sees fetched commits; use fetch-depth 0 for full history"
+    && echo "::warning::shallow clone: gitleaks sees only the fetched commits, so a secret in an older one goes unnoticed; check out with fetch-depth: 0"
   rel=${src#"$top"}; rel=${rel#/}; rel=${rel:-.}  # src is in top, and both are real paths
   # --log-opts replaces gitleaks' defaults, so keep them (--full-history --all): every branch, no merge simplification.
   if [[ $rel != . ]]; then
@@ -57,8 +57,11 @@ cat "$out/gitleaks.log" >&2
 # gitleaks logs an error and still exits 0 ("no leaks found") when it can't read the input, e.g. a failing git log.
 if grep -q ' ERR ' "$out/gitleaks.log"; then echo "::error::gitleaks could not scan everything (see ERR above)"; rc=1; fi
 # One annotation per finding (secret values are redacted).
-jq -r '.runs[].results[] | .locations[0].physicalLocation as $l
-  | "::error file=\($l.artifactLocation.uri),line=\($l.region.startLine)::gitleaks \(.ruleId) in \($l.artifactLocation.uri):\($l.region.startLine)"' \
+# A leak in the history stays there after the file is fixed: the message has the line that accepts it once revoked.
+jq -r '.runs[].results[] | .locations[0].physicalLocation as $l | "\($l.artifactLocation.uri):\(.ruleId):\($l.region.startLine)" as $at
+  | (.partialFingerprints.commitSha // "") as $c
+  | "::error file=\($l.artifactLocation.uri),line=\($l.region.startLine)::gitleaks \(.ruleId) in \($l.artifactLocation.uri):\($l.region.startLine)"
+    + (if $c == "" then "" else " (commit \($c[:12])). Revoke the secret. To accept the old commit after that, add this line to .gitleaksignore at the repository root: \($c):\($at)" end)' \
   "$out/gitleaks.sarif" 2>/dev/null || true
 echo "::endgroup::"
 

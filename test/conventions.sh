@@ -116,6 +116,14 @@ done < <(jq -r '(map(select(.doc.jobs != null and ([.doc.jobs[] | .uses // empty
   | (.doc.jobs // {}) | to_entries[] | select(.value.uses != null) | (.value.uses | ltrimstr("./")) as $p | select($nested | index($p))
   | [$f, .key, $p] | join("\u001f")' <<<"$wfjson")
 
+# vuln-scan/common looks for secrets in the git history: in a shallow checkout it sees one commit and passes.
+while IFS=$'\x1f' read -r wf job; do
+  bad "$wf" "job $job: vuln-scan/common needs actions/checkout with fetch-depth: 0 (or history: 'false')"
+done < <(jq -r '.[] | .file as $f | (.doc.jobs // {}) | to_entries[] | .key as $j | (.value.steps // []) as $s
+  | select(any($s[]; (.uses // "" | test("^(\\./|zoro16/ci-steps/)vuln-scan/common(@|$)")) and ((.with.history // true | tostring) != "false")))
+  | select(any($s[]; (.uses // "" | startswith("actions/checkout@")) and (.with["fetch-depth"] | tostring) == "0") | not)
+  | [$f, $j] | join("\u001f")' <<<"$wfjson")
+
 # Actions run their scripts as commands ("$GITHUB_ACTION_PATH/login.sh"): a shell script must be executable in git.
 shell_re='^#!.*(/|env +)(ba)?sh( |$)'
 while IFS= read -r f; do
