@@ -38,7 +38,8 @@ if grep -qiE '\+semver:[[:space:]]*(major|breaking)' <<<"$(git log --format=%B "
   echo "a commit since $base declares a major version (+semver: major): breaking changes are allowed"; exit 0
 fi
 
-old=$(mktemp -d); trap 'rm -rf "$old"' EXIT
+# In the checkout, not in /tmp: under act this runs in a container, and the yq container mounts the host's directories.
+mkdir -p .ci-steps-fixtures && old=$(mktemp -d "$PWD/.ci-steps-fixtures/compat.XXXXXX"); trap 'rm -rf "$old"' EXIT
 chmod 755 "$old"  # mktemp makes it 700, and the yq container runs as another user
 git archive "$base" | tar -x -C "$old"
 before=$(surface "$old"); after=$(surface .)
