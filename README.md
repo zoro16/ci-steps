@@ -668,7 +668,7 @@ test/act.sh                # every job; or: test/act.sh go kubernetes
 ACT=/path/to/act test/act.sh   # if act is not on PATH
 ```
 
-act runs in a copy of your checkout under `~/.cache/ci-steps`, uncommitted changes included, so nothing a job rewrites reaches your files. act doesn't know `$/` yet: in the copy those actions are `zoro16/ci-steps/...@v1`, served from a snapshot of the same files.
+act runs in a copy of your checkout under `~/.cache/ci-steps`, uncommitted changes included, so nothing a job rewrites reaches your files. act doesn't know `$/` yet, so it gets the standard pipelines from a snapshot of the same files in which those actions are `zoro16/ci-steps/...@v1`.
 
 Everything is downloaded once and reused: action repos (act offline mode), the Trivy DB, the tools of `lib/tools.txt` and the .NET SDK (in `~/.cache/ci-steps`), Node (act's `act-toolcache` volume), and the npm and buildx caches (act's cache server). Logs go to `~/.cache/ci-steps/logs/`. Under act, OIDC, CodeQL and SARIF upload don't exist; the workflow skips those checks there.
 

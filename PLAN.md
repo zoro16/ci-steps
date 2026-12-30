@@ -571,5 +571,5 @@ Two follow-ups from the security review: a registry image is scanned on every pl
 - **Proven on GitHub:** five test repositories called the pipelines by commit, and the job logs show every inner action and nested workflow at that commit. An image signed by a nested `docker.yml` still verifies when it is promoted.
 - **The self-test runs the standard pipelines on GitHub now,** from the commit under test. Before, they ran only under act. The first run found a bug: `mobile.yml` with `platforms: android` failed on pull requests over the default store `app-store`, though only a release uploads anything.
 - **Needs** runner 2.336.0, and github.com or ghe.com. GitHub Enterprise Server has no `$/`.
-- **Tools that don't know `$/` yet:** actionlint 1.7.12 (`lint/workflows` leaves out its two messages about it, also for callers) and act 0.2.99 (`test/act.sh` rewrites a copy of the checkout).
+- **Tools that don't know `$/` yet:** actionlint 1.7.12 (`lint/workflows` leaves out its two messages about it, also for callers) and act 0.2.99 (`test/act.sh` gives it a rewritten snapshot).
 - `test/conventions.sh` refuses `zoro16/ci-steps/...@v1` in a pipeline.

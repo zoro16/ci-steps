@@ -41,12 +41,6 @@ while IFS= read -r -d '' f; do
   # Skips files deleted but not yet staged.
   if [[ -e $f ]]; then mkdir -p "$copy/$(dirname "$f")" && cp -- "$f" "$copy/$f"; fi
 done < <(git ls-files -z --cached --others --exclude-standard)
-# The standard pipelines call this repo's actions as $/<path>, which act doesn't know yet (nektos/act#6189): in the copy
-# they are zoro16/ci-steps/<path>@v1.
-# ponytail: delete when act resolves $/ itself.
-for f in "$copy"/.github/workflows/*.yml; do
-  sed -E 's#^([[:space:]]*(- )?uses: )\$/([^[:space:]]+)#\1zoro16/ci-steps/\3@v1#' "$f" >"$f.act" && mv "$f.act" "$f"
-done
 git -C "$copy" add -A
 git -C "$copy" -c user.name=act -c user.email=act@localhost commit -q --allow-empty -m "working tree"
 
@@ -57,11 +51,23 @@ rm -rf "$self" && mkdir -p "$self"
 # Without the top-level .gitignore: act deletes an action's .gitignore before copying it, and with every action pointing
 # at this one snapshot, parallel jobs race on that delete.
 git -C "$copy" archive HEAD | tar -x -C "$self" && rm -f "$self/.gitignore"
+# The standard pipelines call this repo's actions as $/<path>, which act doesn't know yet (nektos/act#6189). So in the
+# snapshot they are zoro16/ci-steps/<path>@v1, and the jobs call the pipelines of the snapshot ($callers), not of the
+# copy: the copy stays as it is, for the jobs that check this repository's own files.
+# ponytail: delete when act resolves $/ itself.
+callers=$cache/self-callers
+rm -rf "$callers" && mkdir -p "$callers"
+for f in "$self"/.github/workflows/*.yml; do
+  sed -E 's#^([[:space:]]*(- )?uses: )\$/([^[:space:]]+)#\1zoro16/ci-steps/\3@v1#' "$f" >"$f.act" && mv "$f.act" "$f"
+done
+for f in "${WFS[@]}"; do
+  sed -E 's#^([[:space:]]*uses: )\./(\.github/workflows/[^[:space:]]+)#\1zoro16/ci-steps/\2@v1#' "$f" >"$callers/${f##*/}"
+done
 git -C "$self" init -q && git -C "$self" add -A
 git -C "$self" -c user.name=act -c user.email=act@localhost commit -qm snapshot && git -C "$self" tag v1
 while IFS= read -r path; do
   ln -sfn "$self" "$actions/zoro16-ci-steps-${path//\//-}@v1"
-done < <(grep -rhoE 'zoro16/ci-steps/[a-z/-]+@v1' "$copy/.github/workflows" | sed -E 's#zoro16/ci-steps/(.*)@v1#\1#' | sort -u)
+done < <(grep -rhoE 'zoro16/ci-steps/[a-z/-]+@v1' "$self/.github/workflows" | sed -E 's#zoro16/ci-steps/(.*)@v1#\1#' | sort -u)
 # Reusable workflows (ci.yml, cd.yml and release.yml call others) are cloned per repository and ref, not per path.
 ln -sfn "$self" "$actions/zoro16-ci-steps@v1"
 
@@ -108,7 +114,7 @@ for job in ${jobs[@]+"${jobs[@]}"}; do
   for leg in "${legs[@]}"; do
     name=$job${leg:+-${leg#*:}}
     log=$cache/logs/$name.log
-    if (cd "$copy" && "$ACT" "${act_args[@]}" -W "$WF" -j "$job" ${leg:+--matrix "$leg"}) >"$log" 2>&1; then
+    if (cd "$copy" && "$ACT" "${act_args[@]}" -W "$callers/${WF##*/}" -j "$job" ${leg:+--matrix "$leg"}) >"$log" 2>&1; then
       echo "ok    $name"
     else
       echo "FAIL  $name  (log: $log)"
