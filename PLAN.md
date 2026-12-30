@@ -277,7 +277,7 @@ jobs:
 | 2 ✅ | Full stage set for the **two most-used languages** (Node.js + Docker), plus `auth/registry` and the cloud auth (aws/azure/gcp) you actually use | Two real repos migrated |
 | 3 ✅ | Fix the input conventions from phase 2 pain points | Conventions written down and checked in CI |
 | 4 ✅ | Remaining languages (mostly copy-and-adapt), Docker, `auth/kerberos`, `auth/ldap`, `auth/oidc-exchange`, `auth/kubernetes` | All matrix cells that apply are filled (mobile native builds: added 2026-12-23) |
-| → v1 ✅ | Push; GitHub CI green; one real repo per language family migrated; tag `v1` | Tagged (`v1.0.0` to `v1.8.0`). Met: self-test on GitHub, the sandbox image path (OIDC, cosign). Not met: CodeQL / SARIF upload (private repo, see §13), one real repo per language family |
+| → v1 ✅ | Push; GitHub CI green; one real repo per language family migrated; tag `v1` | Tagged (`v1.0.0` to `v1.8.1`). Met: self-test on GitHub, the sandbox image path (OIDC, cosign). Not met: CodeQL / SARIF upload (private repo, see §13), one real repo per language family |
 | 5 ✅ | Optional standard pipelines (reusable workflows) per language | Each tested end to end under act (release as a dry run) |
 
 Not every cell of the 8 languages × 9 stages matrix applies (e.g. deploy for a Terraform module or library crate). Build only the cells someone needs.
@@ -542,5 +542,5 @@ Two follow-ups from the security review: a registry image is scanned on every pl
   - Not run against a real account. GCP and Azure have no reaper.
 - **Found on the way:**
   - macOS's `/usr/bin/curl` 8.14.1 exits 0 with `-f --retry N` on a refused connection or a 404 (`--retry-all-errors`, or no retry, exits as it should). The new code checks the response, not only curl's exit status.
-  - `deploy/terraform`'s `gh_api` trusted the exit status, so `comment.sh` could report a failed post as posted on a macOS runner, and `metrics/dora` could report a failed call as no deployments. Fixed after v1.8.0: both go through `curl_ok` (`lib/common.sh`), which needs a 2xx status. `gh_list` also swallowed a failed page on every platform (`set -e` is off under `|| die`), so a second plan comment could be posted; it now fails. Tests: `test/curl-ok.sh`, `test/terraform-stacks.sh`.
-  - GitHub's immutable OIDC subjects (`repo:owner@id/name@id:…`) are the default for repositories created, renamed or transferred after 2026-07-15. The trust examples in the README and `terraform-stacks.yml` showed only the old format. Fixed after v1.8.0.
+  - `deploy/terraform`'s `gh_api` trusted the exit status, so `comment.sh` could report a failed post as posted on a macOS runner, and `metrics/dora` could report a failed call as no deployments. Fixed in v1.8.1: both go through `curl_ok` (`lib/common.sh`), which needs a 2xx status. `gh_list` also swallowed a failed page on every platform (`set -e` is off under `|| die`), so a second plan comment could be posted; it now fails. Tests: `test/curl-ok.sh`, `test/terraform-stacks.sh`.
+  - GitHub's immutable OIDC subjects (`repo:owner@id/name@id:…`) are the default for repositories created, renamed or transferred after 2026-07-15. The trust examples in the README and `terraform-stacks.yml` showed only the old format. Fixed in v1.8.1.
