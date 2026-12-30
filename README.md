@@ -2,15 +2,18 @@
 
 Reusable GitHub Actions **composite actions**, one per CI step (they run on Forgejo Actions too, see [Forgejo](#forgejo)). You choose which steps run and in what order. See [PLAN.md](PLAN.md) for the full roadmap.
 
-> **Status: released as `v1`** (`v1.0.0` to `v1.9.0`; `v1` follows the newest). Names, inputs and outputs are fixed for `v1`: `test/compat.sh` fails CI on any breaking change against the last release, and `self-release.yml` moves `v1` only to a commit whose self-test run passed. Pin `@v1`, or a commit SHA with its version as a comment (`@<sha> # v1.6.0`) and let Dependabot or Renovate bump it.
+> **Status: released as `v1`** (`v1.0.0` to `v1.9.1`; `v1` follows the newest). Names, inputs and outputs are fixed for `v1`: `test/compat.sh` fails CI on any breaking change against the last release, and `self-release.yml` moves `v1` only to a commit whose self-test run passed. Pin `@v1`, or a commit SHA with its version as a comment (`@<sha> # v1.6.0`) and let Dependabot or Renovate bump it.
 >
 > **What has been tested where:**
 > - **The self-test, on GitHub-hosted runners and under [nektos/act](https://github.com/nektos/act):** every action except the cloud logins, against real servers where it matters: OpenBao, Vault, OpenLDAP, an MIT KDC, Keycloak, k3s, Argo CD, Flux, a registry and a NuGet feed.
-> - **Live on GitHub, in a sandbox repository (2026-12-20):** the image path end to end. `ci.yml`; `cd.yml` (ghcr.io, cosign keyless signing with GitHub OIDC, overlays pushed to a manifests repository); `release.yml` (signature checked against `main` and the tree, the same digest promoted, a GitHub release, the production pull request). Also Helm values synced by a real Argo CD, and DORA metrics.
+> - **Live on GitHub, in private test repositories (2026-12-30):** `ci.yml` and the release workflow of every language, a monorepo, and every action called from outside as `zoro16/ci-steps/<action>`. Real publishing to GitHub Packages (npm, RubyGems, NuGet) and a real GoReleaser release; the other registries as dry runs.
+>   - **Images:** `cd.yml` to dev and staging (ghcr.io, cosign keyless signing with GitHub OIDC, overlays pushed to a manifests repository), an older run refused after a newer deploy, `release.yml` (the same digest promoted, a GitHub release, the production pull request), `metrics.yml` and `rescan.yml`.
+>   - **Mobile:** a React Native app built for Android and iOS, the Android build signed, and `mobile-release.yml` refusing a tag CD didn't build. iOS unit tests on a native app, and the Android emulator.
+>   - **Terraform stacks:** up to the AWS login, and the approval check refusing a merged pull request nobody approved.
 > - **Locally:** the Android actions (SDK, Gradle build with the CI version, signing, lint, unit tests) on a fixture app.
 > - **Against local stubs:** the store uploads (Google Play, AppGallery, App Store Connect) and Forgejo's release API. The stubs check request bodies and JWT signatures.
-> - **Not verified end to end:** CodeQL and SARIF upload to code scanning, the cloud logins (AWS/Azure/GCP, EKS/AKS/GKE), real publishing (npm, crates.io, RubyGems, NuGet, GoReleaser), the GitHub App token, real chat webhooks and real store uploads.
-> - **Never run yet:** `build/ios`, `unit-test/ios` and `integration-test/android` (the emulator). On GitHub the self-test runs only `setup/ios` and the store scripts on macOS. No workflow has run on a Forgejo instance yet.
+> - **Not verified, for lack of an account:** the cloud logins past the provider's refusal (AWS, Azure, GCP) and everything behind them (EKS, AKS, GKE, `deploy-gce.yml`, a Terraform apply), npmjs.com, crates.io, rubygems.org and nuget.org, store uploads, Infracost, and iOS signing.
+> - **Not verified yet:** an approval by a second person that lets a Terraform apply through, the GitHub App token, real chat webhooks, and any Forgejo instance.
 
 ## Available
 
@@ -535,7 +538,7 @@ Otherwise nothing is applied, and the run says to plan and apply by hand. This w
 | `plan TARGET --report FILE -- ARGS` | plan; write a Markdown report to FILE, and `changed=true\|false`, `summary=…` and `plan_id=…` to `GITHUB_OUTPUT` |
 | `apply TARGET --plan-id ID --report FILE -- ARGS` | plan again, and apply only if the plan's id is still ID; the same outputs |
 
-A plan id is a fingerprint of the plan's changes, so the same changes give the same id. No plan file is kept between the plan and the apply: it holds secrets in plain text, and the apply plans again anyway. `tf-vars` (`TF_VAR_<name>=<value>` lines) reaches only the driver. For production, pin the workflow by commit (`terraform-stacks.yml@<sha> # v1.9.0`); the actions it calls follow `@v1`, as in every standard pipeline. GitHub only: the plan comments and reviews have no Forgejo version yet.
+A plan id is a fingerprint of the plan's changes, so the same changes give the same id. No plan file is kept between the plan and the apply: it holds secrets in plain text, and the apply plans again anyway. `tf-vars` (`TF_VAR_<name>=<value>` lines) reaches only the driver. For production, pin the workflow by commit (`terraform-stacks.yml@<sha> # v1.9.1`); the actions it calls follow `@v1`, as in every standard pipeline. GitHub only: the plan comments and reviews have no Forgejo version yet.
 
 Status: tested against a stub driver and stubs of the GitHub API, OIDC and STS, and locally against a real driver with a stub `terraform`. It hasn't signed in to AWS yet.
 
@@ -587,7 +590,7 @@ Code scanning (CodeQL, and SARIF uploaded by any scanner) is free on public repo
 
 ### Checking your own workflows
 
-`ci.yml` runs `lint/workflows` on the calling repository (`workflow-lint: true`, the default). It runs actionlint, then zizmor, which looks for script injection, unpinned or impostor actions, broad permissions, persisted credentials and cache poisoning. zizmor fails the build from `medium` severity (`fail-on`), and its pin policy comes from the repository's `.github/zizmor.yml`; this repo's copy requires SHA pins for everything except this repo's own `@v1`. A caller that uses `@v1` needs the same `unpinned-uses` block in its own `.github/zizmor.yml`, or must pin ci-steps by SHA; otherwise zizmor flags `@v1` as unpinned. As a step: `- uses: zoro16/ci-steps/lint/workflows@v1`.
+`ci.yml` runs `lint/workflows` on the calling repository (`workflow-lint: true`, the default). It runs actionlint, then zizmor, which looks for script injection, unpinned or impostor actions, broad permissions, persisted credentials and cache poisoning. zizmor fails the build from `medium` severity (`fail-on`), and its pin policy comes from the repository's `.github/zizmor.yml`. Without one, `lint/workflows` uses its own: every action pinned by commit, except ci-steps' `@v1`. A `.github/zizmor.yml` of your own replaces that, so it needs the same `unpinned-uses` block as `lint/workflows/zizmor.yml` if you call `@v1`. As a step: `- uses: zoro16/ci-steps/lint/workflows@v1`.
 
 ## Forgejo
 

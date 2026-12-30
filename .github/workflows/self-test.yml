@@ -39,6 +39,18 @@ jobs:
         env:
           OUTCOME: ${{ steps.bad-workflows.outcome }}
         run: '[[ $OUTCOME == failure ]] || { echo "::error::lint/workflows passed a workflow with script injection"; exit 1; }'
+      # What a team copies must pass the check that ci.yml runs on it.
+      - name: a repository made from the examples
+        run: |
+          d=.ci-steps-fixtures/copied/.github/workflows && rm -rf "${d%/.github/workflows}" && mkdir -p "$d"
+          for f in examples/*/*.yml; do
+            case $f in examples/forgejo/*|*/infracost.yml) continue ;; esac
+            n=${f#examples/}; cp "$f" "$d/${n//\//-}"
+          done
+      - uses: ./lint/workflows
+        with:
+          working-directory: .ci-steps-fixtures/copied
+          upload-sarif: 'false'
       - name: conventions
         run: test/conventions.sh
       - name: scripts portable to bash 3.2, BSD and BusyBox tools
