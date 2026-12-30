@@ -3,7 +3,8 @@ description: >-
   The build number (Android versionCode, iOS CFBundleVersion) that CD gave the build of this source tree: the commit
   count of the commit on the CD branch with the same tree as HEAD (merge, squash and fast-forward keep the tree), plus
   the offset, as build/android and build/ios count it. A production release uses it to promote the store build CD
-  uploaded instead of building again. Needs actions/checkout with fetch-depth 0.
+  uploaded instead of building again. With version, also checks that CD built that X.Y.Z. Needs actions/checkout with
+  fetch-depth 0.
 inputs:
   ref:
     description: Branch CD builds on.
@@ -13,6 +14,16 @@ inputs:
     description: The build-number-offset CD builds with.
     required: false
     default: '0'
+  version:
+    description: >-
+      The version about to be released. Fails when mobile.yml recorded another X.Y.Z for this tree (the version is
+      fixed in the builds); warns when it recorded none. Empty = no check. Needs actions read.
+    required: false
+    default: ''
+  token:
+    description: Token that can read the repository's workflow runs (for version).
+    required: false
+    default: ${{ github.token }}
 outputs:
   build-number:
     description: Build number of the CD build of this tree.
@@ -28,4 +39,6 @@ runs:
       env:
         REF: ${{ inputs.ref }}
         OFFSET: ${{ inputs.offset }}
+        VERSION: ${{ inputs.version }}
+        GH_TOKEN: ${{ inputs.token }}
       run: '"$GITHUB_ACTION_PATH/build-number.sh"'

@@ -259,6 +259,7 @@ jobs:
       image-name: ${{ inputs.image-name }}
       digest: ${{ needs.image.outputs.digest }}
       version: ${{ needs.image.outputs.semver }}
+      refuse-older: true # an older run that finishes late, or is run again, must not undo a newer deploy
       manifests-repository: ${{ inputs.manifests-repository }}
       manifests-ref: ${{ inputs.manifests-ref }}
       overlay: ${{ inputs.dev-overlay }}
@@ -292,6 +293,7 @@ jobs:
       image-name: ${{ inputs.image-name }}
       digest: ${{ needs.image.outputs.digest }}
       version: ${{ needs.image.outputs.semver }}
+      refuse-older: true # an older run that finishes late, or is run again, must not undo a newer deploy
       manifests-repository: ${{ inputs.manifests-repository }}
       manifests-ref: ${{ inputs.manifests-ref }}
       overlay: ${{ inputs.staging-overlay }}

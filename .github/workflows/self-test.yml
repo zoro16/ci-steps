@@ -65,6 +65,12 @@ jobs:
         run: test/container.sh
       - name: API calls whose curl exits 0 after a failure
         run: test/curl-ok.sh
+      - name: version/build-number on short and long histories, and the version CD built
+        run: test/build-number.sh
+      - name: release/npm against a fake npm (visibility, provenance)
+        run: test/npm-publish.sh
+      - name: deploy/manifests never replaces a newer version by an older one
+        run: test/manifests.sh
       - name: integration-test/aws-reaper against a fake aws-nuke, its configs read by the real one
         run: |
           source lib/common.sh && tool_fetch aws-nuke
@@ -1080,6 +1086,49 @@ jobs:
       - if: always()
         run: pkill -f 'stores/stub.py 18094' || true
 
+  # What the stubs can't show: GITHUB_TOKEN, with the permissions the pipelines ask for, may read what
+  # deploy/terraform/reviewed.sh and version/build-number ask GitHub.
+  reviewed-api:
+    if: github.actor != 'nektos/act'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: a user's permission, and who pushed to a branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          source lib/common.sh && source deploy/terraform/lib.sh
+          gh_api GET "/repos/$REPO/collaborators/$OWNER/permission" | jq -e '.permission == "admin"'
+          gh_api GET "/repos/$REPO/activity?per_page=100&ref=refs%2Fheads%2Fmain" | jq -e '.[0] | (.after | test("^[0-9a-f]{40}$")) and .actor.login != null'
+  build-number-api:
+    if: github.actor != 'nektos/act'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: git branch -f live HEAD
+      - id: n
+        uses: ./version/build-number
+        with:
+          ref: refs/heads/live
+          offset: '1000'
+          version: 0.0.1  # nothing recorded a version here: the check asks GitHub, then warns
+      - env:
+          N: ${{ steps.n.outputs.build-number }}
+        run: '[[ $N == "$(( $(git rev-list --count HEAD) + 1000 ))" ]] || { echo "::error::build number $N"; exit 1; }'
+
   # The scripts and their tests on bash 3.2 with BusyBox tools (Alpine), as on a minimal self-hosted runner. ios-scripts
   # runs the same tests on macOS (bash 3.2, BSD tools).
   portable:
@@ -1100,7 +1149,7 @@ jobs:
               apk add --no-cache jq curl git python3 openssl yq-go libstdc++ openssh-client-default openssh-keygen >/dev/null \
                 && git config --global --add safe.directory /w || exit 1
               rc=0
-              for t in portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins flux-wait deploy-checks ssh oci container reaper curl-ok; do
+              for t in portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins flux-wait deploy-checks ssh oci container reaper curl-ok build-number npm-publish manifests; do
                 echo "::group::test/$t.sh"
                 bash "test/$t.sh" || { rc=1; echo "::error::test/$t.sh failed on bash 3.2 with BusyBox"; }
                 echo "::endgroup::"
@@ -1138,7 +1187,7 @@ jobs:
           # The scripts start with "#!/usr/bin/env bash": put /bin/bash ahead of Homebrew's bash 5.
           mkdir -p "$RUNNER_TEMP/bash-3.2" && ln -sf /bin/bash "$RUNNER_TEMP/bash-3.2/bash" && export PATH="$RUNNER_TEMP/bash-3.2:$PATH"
           rc=0
-          for t in portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins flux-wait deploy-checks ssh oci container reaper curl-ok; do
+          for t in portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins flux-wait deploy-checks ssh oci container reaper curl-ok build-number npm-publish manifests; do
             echo "::group::test/$t.sh"
             /bin/bash "test/$t.sh" || { rc=1; echo "::error::test/$t.sh failed on macOS bash 3.2"; }
             echo "::endgroup::"

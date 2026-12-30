@@ -42,6 +42,12 @@ inputs:
     description: push (commit to ref) | pr (commit to a branch and open a pull request against ref).
     required: false
     default: push
+  refuse-older:
+    description: >-
+      'true' fails instead of replacing a newer version by an older one (tag against the overlay's, compared as
+      SemVer), so that a slow or repeated older run can't undo a newer deploy. Leave it false to roll back.
+    required: false
+    default: 'false'
   message:
     description: Commit message (and pull request title). Empty = "deploy <name> <tag or digest> to <overlay>".
     required: false
@@ -82,6 +88,7 @@ runs:
         TAG: ${{ inputs.tag }}
         DIGEST: ${{ inputs.digest }}
         MODE: ${{ inputs.mode }}
+        REFUSE_OLDER: ${{ inputs.refuse-older }}
         MESSAGE: ${{ inputs.message }}
         URL: ${{ inputs.url }}
         SERVER: ${{ github.server_url }}

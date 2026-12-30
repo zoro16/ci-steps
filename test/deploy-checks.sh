@@ -73,6 +73,17 @@ for c in cd:dev cd:staging release:production; do
   if [[ $got == "$want" ]]; then ok "$f job $e: its own Argo CD and Flux waits"; else bad "$f job $e: got $got"; fi
 done
 
+# An older run can't undo a newer deploy: cd.yml asks for it, deploy.yml passes it on, and before it applies the overlay
+# it checks again, with the same image, that nothing newer landed.
+got=$(yq -o=json -I=0 '[.jobs.dev.with."refuse-older", .jobs.staging.with."refuse-older"]' .github/workflows/cd.yml)
+if [[ $got == '[true,true]' ]]; then ok "cd.yml: dev and staging refuse an older version"; else bad "cd.yml refuse-older: $got"; fi
+got=$(yq -o=json -I=0 '[.jobs.deploy.steps[] | select(.uses // "" | test("/deploy/(manifests|kubernetes)@")) | {"uses": .uses, "if": .if, "with": .with}]' "$wf")
+if jq -e 'length == 3 and (.[0].uses | contains("/manifests@")) and .[0].if == null and .[0].with."refuse-older" == "${{ inputs.refuse-older }}"
+  and (.[1].uses | contains("/manifests@")) and .[1].if == "inputs.apply && inputs.refuse-older" and .[1].with."refuse-older" == "true"
+  and ((.[0].with | del(.mode, .message, ."refuse-older")) == (.[1].with | del(."refuse-older"))) and (.[2].uses | contains("/kubernetes@"))' <<<"$got" >/dev/null; then
+  ok "deploy.yml: checks for a newer version again right before it applies"
+else bad "deploy.yml refuse-older steps: $got"; fi
+
 echo "$checks checks, $n failed"
 [[ $n == 0 ]] && echo "all deploy.yml checks passed"
 [[ $n == 0 ]]

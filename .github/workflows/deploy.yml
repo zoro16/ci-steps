@@ -57,6 +57,10 @@ on:
         description: push (commit to manifests-ref) | pr (open a pull request; typical for production).
         type: string
         default: push
+      refuse-older:
+        description: Fail instead of replacing a newer version in the overlay by an older one (cd.yml sets it). Leave it false for deploys that may roll back.
+        type: boolean
+        default: false
       apply:
         description: >-
           Apply the overlay to EKS from this job and wait for the rollout. false = Argo CD / Flux syncs it. Not with
@@ -205,6 +209,7 @@ jobs:
           tag: ${{ steps.check.outputs.tag }}
           digest: ${{ inputs.digest }}
           mode: ${{ inputs.mode }}
+          refuse-older: ${{ inputs.refuse-older }}
           message: deploy ${{ steps.check.outputs.tag }} to ${{ inputs.environment }}
           url: ${{ inputs.manifests-url }}
       - if: inputs.argocd-application != ''
@@ -228,6 +233,21 @@ jobs:
           cluster: ${{ inputs.cluster }}
           region: ${{ inputs.aws-region }}
           namespace: ${{ inputs.namespace }}
+      # A newer deploy may have landed since the push above, and applying now would undo it in the cluster: check again.
+      - name: still the newest version
+        if: inputs.apply && inputs.refuse-older
+        uses: zoro16/ci-steps/deploy/manifests@v1
+        with:
+          repository: ${{ inputs.manifests-repository }}
+          token: ${{ steps.app.outputs.token || secrets.manifests-token }}
+          ref: ${{ inputs.manifests-ref }}
+          overlay: ${{ inputs.overlay }}
+          name: ${{ inputs.image-name || inputs.image }}
+          new-name: ${{ inputs.image }}
+          tag: ${{ steps.check.outputs.tag }}
+          digest: ${{ inputs.digest }}
+          refuse-older: 'true'
+          url: ${{ inputs.manifests-url }}
       - if: inputs.apply
         uses: zoro16/ci-steps/deploy/kubernetes@v1
         with:

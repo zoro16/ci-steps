@@ -68,10 +68,24 @@ set_image() {
           else . end)
         else (.images // []) + [$e] end)' "$k"
 }
+# refuse_older: with REFUSE_OLDER, end the job when the overlay runs a newer version than TAG. A tag that isn't a
+# version can't be compared, and is replaced. Checked again after every rejected push: that is when a slower, older run
+# would undo what a newer one just deployed.
+refuse_older() {
+  [[ ${REFUSE_OLDER:-false} == true && -n $TAG ]] || return 0
+  local now
+  if [[ $helm == true ]]; then now=$(yq "$vpath.tag // \"\"" "$k") || die "can't read the tag in $k"
+  else now=$(yq '[.images[]? | select(.name == strenv(NAME)) | .newTag // ""] | .[0] // ""' "$k") || die "can't read the tag in $k"; fi
+  now=${now%%@*}  # 1.2.3@sha256:... of a chart without a digest key
+  if version_lt "$TAG" "$now"; then
+    die "$OVERLAY already runs $now, newer than $TAG: nothing was changed. An older run finished late or was run again. To go back to $TAG on purpose, deploy it without refuse-older (deploy.yml) or change $k."
+  fi
+}
 msg=${MESSAGE:-"deploy $NAME ${TAG:-${DIGEST:-$NEW_NAME}} to $OVERLAY"}
 # commit_change: edit and commit. Returns 1 only when the overlay already says this; any error ends the job (an edit
 # that silently failed must not look like "nothing to deploy").
 commit_change() {
+  refuse_older
   set_image || die "could not set $NAME in $k"
   git add -- "$k" || die "git add $k failed"
   if git diff --cached --quiet; then return 1; fi

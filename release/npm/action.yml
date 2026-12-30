@@ -1,7 +1,7 @@
 name: ci-steps/release/npm
 description: >
   Set the package version and publish to npm. With no token it uses npm trusted publishing (OIDC, needs id-token write
-  and the package configured on npmjs.com); provenance is attached whenever an OIDC token is available.
+  and the package configured on npmjs.com). A package keeps the visibility it has unless you set access.
 inputs:
   version:
     description: SemVer, e.g. steps.version.outputs.semver
@@ -23,9 +23,18 @@ inputs:
     required: false
     default: auto
   access:
-    description: public | restricted
+    description: >-
+      Who can see the package, public | restricted. Setting it also changes a package that exists. Empty = keep what it
+      has (or publishConfig.access of package.json); the first publish of a scoped package from a repository that
+      isn't public must say, so that a private package isn't published for everyone.
     required: false
-    default: public
+    default: ''
+  provenance:
+    description: >-
+      auto | true | false. auto attaches provenance where npm supports it, a public package from a public repository
+      (needs id-token write).
+    required: false
+    default: auto
   package:
     description: >
       Tarball from npm pack, already at the version, to publish as is: no version rewrite, no lifecycle scripts. Used by
@@ -54,36 +63,6 @@ runs:
         ACCESS: ${{ inputs.access }}
         DRY_RUN: ${{ inputs.dry-run }}
         PACKAGE: ${{ inputs.package }}
-      run: |
-        source "$GITHUB_ACTION_PATH/../../lib/common.sh"
-        [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]] || die "not a semver: '$VERSION'"
-        if [[ -n $PACKAGE ]]; then
-          [[ -f $PACKAGE ]] || die "no such tarball: $PACKAGE"
-          PACKAGE=$(realpath "$PACKAGE")
-          manifest=$(tar -xzOf "$PACKAGE" package/package.json) || die "$PACKAGE is not an npm pack tarball"
-          [[ $(jq -r .version <<<"$manifest") == "$VERSION" ]] || die "$PACKAGE is version $(jq -r .version <<<"$manifest"), not $VERSION"
-          name=$(jq -r .name <<<"$manifest")
-        else
-          npm version "$VERSION" --no-git-tag-version --allow-same-version >/dev/null
-          name=$(jq -r .name package.json)
-        fi
-        tag=$DIST_TAG
-        if [[ $tag == auto ]]; then if [[ $VERSION == *-* ]]; then tag=next; else tag=latest; fi; fi
-        args=(publish ${PACKAGE:+"$PACKAGE"} --registry "$REGISTRY" --access "$ACCESS" --tag "$tag")
-        [[ $DRY_RUN == true ]] && args+=(--dry-run)
-        if [[ -n $TOKEN ]]; then
-          # Private userconfig so the token never lands in the repo's .npmrc.
-          npmrc="$(state_dir)/npmrc"
-          host=${REGISTRY#*://}
-          echo "//${host%/}/:_authToken=\${NODE_AUTH_TOKEN}" >"$npmrc"
-          export NPM_CONFIG_USERCONFIG=$npmrc NODE_AUTH_TOKEN=$TOKEN
-        elif [[ $DRY_RUN != true ]]; then
-          # Trusted publishing needs npm >= 11.5.1.
-          [[ $(printf '%s\n' 11.5.1 "$(npm -v)" | sort -t. -k1,1n -k2,2n -k3,3n | head -1) == 11.5.1 ]] || npm install -g --silent npm@^11.5.1
-        fi
-        [[ $DRY_RUN != true && -n ${ACTIONS_ID_TOKEN_REQUEST_URL:-} ]] && args+=(--provenance)
-        echo "+ npm ${args[*]}"
-        npm "${args[@]}"
-        pkg="$name@$VERSION"
-        echo "package=$pkg" >>"$GITHUB_OUTPUT"
-        echo "### npm $pkg ($tag)$([[ $DRY_RUN == true ]] && echo ' — dry run')" >>"$GITHUB_STEP_SUMMARY"
+        PROVENANCE: ${{ inputs.provenance }}
+        REPO_PRIVATE: ${{ github.event.repository.private }}
+      run: '"$GITHUB_ACTION_PATH/publish.sh"'

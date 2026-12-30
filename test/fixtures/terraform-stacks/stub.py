@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Stub for test/terraform-stacks.sh: the GitHub API that deploy/terraform uses (pull requests of a commit, reviews,
-issue comments: list, create, update; 100 a page), the Actions OIDC token request (/oidc) and STS
+"""Stub for test/terraform-stacks.sh: the GitHub API that deploy/terraform uses (pull requests of a commit, their
+commits and reviews, pushes to a branch, what a user may do, issue comments: list, create, update; 100 a page), the Actions OIDC token request (/oidc) and STS
 AssumeRoleWithWebIdentity (/sts/): roles listed in "open_roles" hand out credentials, "...:role/broken" is a 500,
-any other is AccessDenied. POST /_state replaces pulls, reviews, comments and open_roles; GET /_state shows them.
+any other is AccessDenied. POST /_state replaces pulls, commits, activity, permissions, reviews, comments and
+open_roles; GET /_state shows them.
 Token "test-token". Usage: stub.py PORT."""
 import json, re, sys
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, unquote
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(sys.argv[1])
-S = {"pulls": {}, "reviews": {}, "comments": {}, "open_roles": [], "next_id": 1, "sts_calls": []}
+S = {"pulls": {}, "commits": {}, "activity": {}, "permissions": {}, "reviews": {}, "comments": {}, "open_roles": [], "next_id": 1, "sts_calls": []}
 
 
 class H(BaseHTTPRequestHandler):
@@ -66,6 +67,15 @@ class H(BaseHTTPRequestHandler):
         mr = re.match(r"^pulls/(\d+)/reviews$", rest)
         if mr and m == "GET":
             return self.page(S["reviews"].get(mr.group(1), []), query)
+        mk = re.match(r"^pulls/(\d+)/commits$", rest)
+        if mk and m == "GET":
+            return self.page(S["commits"].get(mk.group(1), []), query)
+        if rest == "activity" and m == "GET":
+            return self.send(200, S["activity"].get(parse_qs(query).get("ref", [""])[0], []))
+        mp = re.match(r"^collaborators/([^/]+)/permission$", rest)
+        if mp and m == "GET":
+            p = S["permissions"].get(unquote(mp.group(1)))
+            return self.send(200, {"permission": p}) if p else self.send(404, {"message": "Not Found"})
         mi = re.match(r"^issues/(\d+)/comments$", rest)
         if mi and m == "GET":
             return self.page(S["comments"].get(mi.group(1), []), query)
