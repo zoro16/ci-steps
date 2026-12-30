@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Stub driver for test/terraform-stacks.sh: the commands of README "Terraform stacks", answered from files in the
 # repository it is pointed at (TF_REPO): stub/targets.json ({"plan": [...], "validate": [...], ...}), stub/plan
-# ("<changed> <plan id>") and stub/check-fails. Every call goes to $CALLS, with this copy's VERSION.
+# ("<changed> <plan id>"), stub/check-fails and stub/changed-fails (the jobs changed fails for). Every call goes to $CALLS, with this copy's VERSION.
 set -euo pipefail
 VERSION=base
 repo=${TF_REPO:?}
@@ -16,6 +16,7 @@ case $cmd in
     [[ $cmd == list ]] || shift 2
     json=false job=
     while (($#)); do case $1 in --json) json=true ;; --for) job=$2; shift ;; esac; shift; done
+    if [[ -f $repo/stub/changed-fails ]] && grep -qxF "$job" "$repo/stub/changed-fails"; then echo "cannot list $job" >&2; exit 4; fi
     if $json; then targets "$job"; else targets "$job" | jq -r '.[].target'; fi ;;
   settings)
     jq -nc --arg t "$1" '{target: $t, runner: "[\"self-hosted\",\"runner-b\"]", region: "eu-west-1", kubectl: ""}' ;;

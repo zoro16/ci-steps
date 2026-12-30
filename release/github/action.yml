@@ -1,7 +1,8 @@
 name: ci-steps/release/github
 description: >-
   Create a git tag and release for a version (e.g. from ci-steps/version), with assets: a GitHub release (gh CLI), or
-  on Forgejo / Gitea a release through its API (/api/v1). Re-runs skip an existing release.
+  on Forgejo / Gitea a release through its API (/api/v1). A re-run skips an existing release; one of another commit
+  fails the step (a warning when tag-prefix has a /, a monorepo's project).
 inputs:
   version:
     description: SemVer, e.g. steps.version.outputs.semver

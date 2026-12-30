@@ -93,7 +93,8 @@ if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
     echo "${scan:-no scan result}${done_:+. $done_}"
     if grep -qE ' - (would remove|removed|failed)' "$tmp/log"; then
       echo '<details><summary>Resources</summary>' && echo && echo '```'
-      grep -E ' - (would remove( after dependencies)?|removed|failed)$' "$tmp/log" | awk '!seen[$0]++' | head -300
+      grep -E ' - (would remove( after dependencies)?|removed|failed)$' "$tmp/log" \
+        | awk '!seen[$0]++ { n++; if (n <= 300) print } END { if (n > 300) print "... and " n - 300 " more: see the log" }'
       echo '```' && echo '</details>'
     fi
   } >>"$GITHUB_STEP_SUMMARY"

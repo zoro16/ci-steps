@@ -75,6 +75,11 @@ if reap dry KEEP="$keep" EXCLUDE=$'ACMCertificate\nS3Bucket' REGIONS='eu-west-1 
 else bad "keep lines: $(tail -3 "$t/job/log")"; fi
 reap none REGIONS=all && [[ $(cfg .regions) == '["all"]' && $(out found) == 0 ]] && ok "regions all; nothing to remove: found 0" || bad "none: $(tail -3 "$t/job/log")"
 
+if reap many; then
+  [[ $(out found) == 20000 && $(grep -c 'would remove$' "$t/job/summary") == 300 ]] && grep -qxF '... and 19700 more: see the log' "$t/job/summary" \
+    && ok "20000 resources: the summary lists 300 and says how many more" || bad "many: found $(out found), $(grep -c 'would remove$' "$t/job/summary") listed"
+else bad "20000 resources failed the run: $(tail -2 "$t/job/log")"; fi
+
 # --- removing
 if reap removed DRY_RUN=false; then
   arg --no-dry-run && arg --max-wait-retries && arg 240 && ok "dry-run false: --no-dry-run, a bounded wait" || bad "args: $(tr '\n' ' ' <"$t/fake/args")"

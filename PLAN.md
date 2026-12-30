@@ -556,3 +556,13 @@ Two follow-ups from the security review: a registry image is scanned on every pl
 **Live test repositories (2026-12-30):** ten private repositories (`ci-steps-test-*`) made from `examples/` and `test/fixtures/`, plus the image sandbox. They called the release candidate before v1.9.0 moved `v1`, through a temporary branch whose internal references pointed at itself.
 - **Found:** every repository made from the examples failed its first pull request, because `lint/workflows` (zizmor) rejects ci-steps' own `@v1` when the repository has no `.github/zizmor.yml`. Fixed in v1.9.1: `lint/workflows` brings a default policy, and the self-test lints the examples.
 - **First real runs:** `build/ios` and `unit-test/ios`, `integration-test/android`, npm, RubyGems and NuGet publishing (GitHub Packages), `mobile.yml` with signing, `mobile-release.yml`, and the approval check against GitHub's API.
+
+**Checks that passed without checking (2026-12-30):** eight fixes from the gap check. Each has a test that fails on the old code.
+- **The secret scan saw one commit** in eight pipelines (node, go, rust, ruby, dotnet, docker, mobile, terraform): `actions/checkout` was shallow. They now check out with `fetch-depth: 0`, `test/conventions.sh` requires it of every job that runs `vuln-scan/common`, and the error message gives the `.gitleaksignore` line that accepts an old, revoked secret. **Teams with an old secret in their history will see it fail once.**
+- **Terraform stacks:** when the driver failed to list the stacks to validate, none were validated and the run passed (a process substitution hides the exit status).
+- **CodeQL was switched off by any API error**, not only by a repository without code scanning. `lib/forge.sh` asks up to four times. After that a public repository, which always has code scanning, runs CodeQL anyway; a private one skips it with a warning, because the licence covers private code only with Code Security.
+- **`release/github` took another commit's release for its own.** It compares the tag's commit now. A monorepo's project only gets a warning.
+- **`setup/rust` went on after a failed `rustup toolchain install`** (`a && b` as a statement doesn't stop the script when `a` fails), with whatever toolchain the runner had.
+- **`vuln-scan/dotnet` failed on any severity:** its jq threshold was an error. The script moved to `audit.sh`.
+- **`integration-test/aws-reaper` failed after a large sweep** (`| head -300` and SIGPIPE).
+- **README:** `ci.yml` and `cd.yml` take no `tag-prefix`.

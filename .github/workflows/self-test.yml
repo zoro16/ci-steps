@@ -83,6 +83,10 @@ jobs:
         run: test/npm-publish.sh
       - name: deploy/manifests never replaces a newer version by an older one
         run: test/manifests.sh
+      - name: releases on GitHub (against a fake gh)
+        run: test/release-github.sh
+      - name: setup/rust and vuln-scan/dotnet (against fake rustup and dotnet)
+        run: test/toolchains.sh
       - name: integration-test/aws-reaper against a fake aws-nuke, its configs read by the real one
         run: |
           source lib/common.sh && tool_fetch aws-nuke
@@ -261,7 +265,8 @@ jobs:
           #!/usr/bin/env bash
           echo "$*" >>"$RUNNER_TEMP/gh.log"
           case "$1 $2" in
-            "release view") [[ -f $RUNNER_TEMP/gh-exists ]] && { echo https://example.test/existing; exit 0; }; exit 1 ;;
+            "release view") [[ -f $RUNNER_TEMP/gh-exists ]] && { echo "https://example.test/existing $GITHUB_SHA"; exit 0; }; exit 1 ;;
+            "api "*) [[ -f $RUNNER_TEMP/gh-exists ]] && { echo "commit $GITHUB_SHA"; exit 0; }; echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
             "release create") echo "https://example.test/releases/$3" ;;
           esac
           EOF
@@ -1161,7 +1166,7 @@ jobs:
               apk add --no-cache jq curl git python3 openssl yq-go libstdc++ openssh-client-default openssh-keygen >/dev/null \
                 && git config --global --add safe.directory /w || exit 1
               rc=0
-              for t in portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins flux-wait deploy-checks ssh oci container reaper curl-ok build-number npm-publish manifests; do
+              for t in portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins flux-wait deploy-checks ssh oci container reaper curl-ok build-number npm-publish manifests release-github toolchains; do
                 echo "::group::test/$t.sh"
                 bash "test/$t.sh" || { rc=1; echo "::error::test/$t.sh failed on bash 3.2 with BusyBox"; }
                 echo "::endgroup::"
@@ -1199,7 +1204,7 @@ jobs:
           # The scripts start with "#!/usr/bin/env bash": put /bin/bash ahead of Homebrew's bash 5.
           mkdir -p "$RUNNER_TEMP/bash-3.2" && ln -sf /bin/bash "$RUNNER_TEMP/bash-3.2/bash" && export PATH="$RUNNER_TEMP/bash-3.2:$PATH"
           rc=0
-          for t in portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins flux-wait deploy-checks ssh oci container reaper curl-ok build-number npm-publish manifests; do
+          for t in portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins flux-wait deploy-checks ssh oci container reaper curl-ok build-number npm-publish manifests release-github toolchains; do
             echo "::group::test/$t.sh"
             /bin/bash "test/$t.sh" || { rc=1; echo "::error::test/$t.sh failed on macOS bash 3.2"; }
             echo "::endgroup::"

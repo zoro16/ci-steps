@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Create the tag and release PREFIX+VERSION at TARGET: gh on GitHub, the Forgejo / Gitea API elsewhere.
+# Create the tag and release PREFIX+VERSION at TARGET: gh on GitHub, the Forgejo / Gitea API elsewhere. A release or tag
+# that exists already must be of TARGET's commit: then this is a re-run, and there is nothing to do.
 # shellcheck source=lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../lib/common.sh"
 [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]] || die "not a semver: '$VERSION'"
@@ -20,13 +21,57 @@ collect_assets() {
   done <<<"${FILES:-}"
 }
 
+sha_re='^[0-9a-f]{40}([0-9a-f]{24})?$'
+# same_commit WHAT SHA...: go on if WHAT, which exists, is of the commit to release ($want); any of the SHAs may match.
+same_commit() {
+  local what=$1 s at
+  shift
+  for s in "$@"; do at=$s; [[ $s != "$want" ]] || return 0; done
+  if [[ $PREFIX == */* ]]; then
+    # One project of a monorepo keeps its version over commits that don't touch it, so this can be right.
+    echo "::warning::$what is of commit ${at:0:12}, not of this run's ${want:0:12}. Fine if nothing in this project changed since; if something did, it is not in the release."
+    return 0
+  fi
+  die "$what is of commit ${at:0:12}, not of this run's ${want:0:12}: this commit was not released. Give it a new version."
+}
+# gh_get PATH JQ: a value from GitHub's API, or nothing when it answers 404.
+gh_get() {
+  local out='' err rc=0
+  err=$(mktemp)
+  out=$(gh api "$1" --jq "$2" 2>"$err") || rc=$?
+  if [[ $rc != 0 ]]; then
+    out=''
+    grep -q 'HTTP 404' "$err" || { cat "$err" >&2; rm -f "$err"; die "could not look up $1"; }
+  fi
+  rm -f "$err"
+  printf '%s' "$out"
+}
+
 if [[ ${DRY_RUN:-false} == true ]]; then
   collect_assets
   for a in ${assets[@]+"${assets[@]}"}; do echo "would attach: $a"; done
   echo "dry run: would create release $tag at $TARGET on $(forge)"
   url=''
 elif [[ $(forge) == github ]]; then
-  if url=$(gh release view "$tag" --json url -q .url 2>/dev/null); then
+  url='' at='' want=$TARGET
+  if found=$(gh release view "$tag" --json url,targetCommitish --jq '"\(.url) \(.targetCommitish)"' 2>/dev/null); then
+    url=${found%% *} at=${found#* }
+  fi
+  # The tag says which commit was released: an annotated one is an object of its own, which names the commit.
+  ref=$(gh_get "repos/$GH_REPO/git/ref/tags/$tag" '"\(.object.type) \(.object.sha)"')
+  if [[ -n $ref || -n $url ]] && ! [[ $want =~ $sha_re ]]; then
+    want=$(gh_get "repos/$GH_REPO/commits/$TARGET" .sha)
+    [[ -n $want ]] || die "target '$TARGET' is not a commit or branch of $GH_REPO"
+  fi
+  if [[ $ref == 'tag '* ]]; then
+    commit=$(gh_get "repos/$GH_REPO/git/tags/${ref#tag }" .object.sha)
+    same_commit "tag $tag" "${ref#tag }" "${commit:?tag $tag names no commit}"
+  elif [[ -n $ref ]]; then
+    same_commit "tag $tag" "${ref#* }"
+  elif [[ $at =~ $sha_re ]]; then
+    same_commit "draft release $tag" "$at"  # a draft has no tag yet
+  fi
+  if [[ -n $url ]]; then
     echo "::notice::release $tag already exists, skipping"
   else
     args=(--target "$TARGET" --title "$tag" --generate-notes)
@@ -39,7 +84,20 @@ else
   # Forgejo / Gitea: POST /repos/{owner}/{repo}/releases creates the tag at target_commitish too.
   api=${API_URL:?github.api_url is empty}; repo=${GH_REPO:?}
   auth=(-H "Authorization: token ${GH_TOKEN:?token is empty}")
-  out=$(mktemp)
+  out=$(mktemp) want=$TARGET
+  status=$(curl -sS -o "$out" -w '%{http_code}' "${auth[@]}" "$api/repos/$repo/tags/$tag") || die "can't reach $api"
+  if [[ $status == 200 ]]; then
+    tagged=$(jq -r '[.id, .commit.sha] | map(strings) | join(" ")' "$out")
+    if ! [[ $want =~ $sha_re ]]; then
+      curl -sS -o "$out" "${auth[@]}" "$api/repos/$repo/commits?limit=1&sha=$(jq -rn --arg r "$TARGET" '$r | @uri')" || die "can't reach $api"
+      want=$(jq -r '.[0].sha // empty' "$out" 2>/dev/null) || want=''
+      [[ -n $want ]] || die "target '$TARGET' is not a commit or branch of $repo"
+    fi
+    # shellcheck disable=SC2086 # two SHAs: the tag's own and its commit's
+    same_commit "tag $tag" $tagged
+  elif [[ $status != 404 ]]; then
+    die "looking up tag $tag: HTTP $status $(jq -r '.message // empty' "$out" 2>/dev/null)"
+  fi
   status=$(curl -sS -o "$out" -w '%{http_code}' "${auth[@]}" "$api/repos/$repo/releases/tags/$tag") || die "can't reach $api"
   if [[ $status == 200 ]]; then
     url=$(jq -r .html_url "$out")

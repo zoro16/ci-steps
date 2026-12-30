@@ -129,6 +129,11 @@ if step terraform-targets/targets.sh "${pr_env[@]}" DEFAULT_RUNNER='["ubuntu-lat
 no "a driver that isn't on the base branch yet fails on pull requests" 'not on the base branch' terraform-targets/targets.sh \
   "${pr_env[@]}" DEFAULT_RUNNER='["ubuntu-latest"]' DEFAULT_REGION=eu-west-1 DRIVER=scripts/new-tf
 no "unformatted files fail" 'terraform fmt' terraform-targets/targets.sh "${pr_env[@]}" DEFAULT_RUNNER='["x"]' DEFAULT_REGION=eu-west-1 FMT_RC=3
+for j in plan validate; do
+  echo "$j" >"$repo/stub/changed-fails"
+  no "a driver that can't list what to $j fails" "cannot list $j" terraform-targets/targets.sh "${pr_env[@]}" DEFAULT_RUNNER='["x"]' DEFAULT_REGION=eu-west-1
+done
+rm "$repo/stub/changed-fails"
 no "the same roles fail before anything runs" 'same role' terraform-targets/targets.sh "${pr_env[@]}" DEFAULT_RUNNER='["x"]' "APPLY_ROLE=$P"
 no "a target without a region fails" 'no AWS region' terraform-targets/targets.sh "${pr_env[@]}" DEFAULT_RUNNER='["x"]' DEFAULT_REGION=
 if step terraform-targets/targets.sh "${main_env[@]}" DEFAULT_RUNNER='["ubuntu-latest"]' && [[ $(o command) == apply && $(o plan-id) == reviewed ]] \
