@@ -4,6 +4,7 @@
 source "$(dirname "${BASH_SOURCE[0]}")/../../lib/common.sh"
 ACTIONLINT_IMAGE=rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
 ZIZMOR_IMAGE=ghcr.io/zizmorcore/zizmor:1.33.1@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 cd "${WORKING_DIRECTORY:-.}"
 FAIL_ON=${FAIL_ON:-medium}
 [[ $FAIL_ON =~ ^(informational|low|medium|high)$ ]] || die "fail-on must be informational, low, medium or high, got '$FAIL_ON'"
@@ -13,7 +14,7 @@ out=${RUNNER_TEMP:?}/ci-steps-lint-workflows && mkdir -p "$out"
 tool() { # var image args...
   local bin=${!1:-} image=$2; shift 2
   if [[ -n $bin ]]; then "$bin" "$@"
-  else docker run --rm -v "$PWD:/repo:ro" -w /repo ${GH_TOKEN:+-e GH_TOKEN} "$image" "$@"; fi
+  else docker run --rm -v "$PWD:/repo:ro" -v "$here:/ci-steps:ro" -w /repo ${GH_TOKEN:+-e GH_TOKEN} "$image" "$@"; fi
 }
 
 github=() forgejo=()
@@ -41,7 +42,14 @@ fi
 
 if [[ ${ZIZMOR:-true} == true ]]; then
   args=(--min-severity "$FAIL_ON")
-  [[ -z ${CONFIG:-} ]] || { [[ -f $CONFIG ]] || die "zizmor config $CONFIG not found"; args+=(--config "$CONFIG"); }
+  if [[ -n ${CONFIG:-} ]]; then
+    [[ -f $CONFIG ]] || die "zizmor config $CONFIG not found"
+    args+=(--config "$CONFIG")
+  elif [[ -z $(ls .github/zizmor.yml .github/zizmor.yaml zizmor.yml zizmor.yaml 2>/dev/null) ]]; then
+    # No policy of its own: ours, or every workflow copied from ci-steps' examples would fail for its @v1.
+    echo "zizmor: no .github/zizmor.yml here, using ci-steps' policy (pin every action by commit, except ci-steps@v1)"
+    if [[ -n ${CI_STEPS_ZIZMOR:-} ]]; then args+=(--config "$here/zizmor.yml"); else args+=(--config /ci-steps/zizmor.yml); fi
+  fi
   # Online audits ask api.github.com about the actions used: only with a github.com token.
   if [[ -n ${TOKEN:-} && ${GITHUB_SERVER_URL:-https://github.com} == https://github.com && -z ${ACT:-} ]]; then
     export GH_TOKEN=$TOKEN

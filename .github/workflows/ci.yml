@@ -68,7 +68,7 @@ on:
         type: string
         default: ''
       workflow-lint:
-        description: Also check this repository's workflows and actions with actionlint and zizmor (lint/workflows); its pin policy comes from .github/zizmor.yml.
+        description: Also check this repository's workflows and actions with actionlint and zizmor (lint/workflows); its pin policy comes from .github/zizmor.yml, or ci-steps' own without one.
         type: boolean
         default: true
       build-secrets:

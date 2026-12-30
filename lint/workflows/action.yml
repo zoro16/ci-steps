@@ -22,7 +22,7 @@ inputs:
     required: false
     default: 'true'
   config:
-    description: zizmor config file (pin policies, ignores). Empty = zizmor's own lookup (.github/zizmor.yml, zizmor.yml).
+    description: zizmor config file (pin policies, ignores). Empty = the repository's own (.github/zizmor.yml, zizmor.yml), or without one ci-steps' policy, every action pinned by commit except ci-steps@v1.
     required: false
     default: ''
   token:

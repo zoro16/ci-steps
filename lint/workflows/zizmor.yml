@@ -1,0 +1,8 @@
+# The zizmor policy lint/workflows uses for a repository that has none of its own (.github/zizmor.yml or zizmor.yml):
+# pin every action by commit, except ci-steps itself, whose documented reference is the moving tag v1.
+rules:
+  unpinned-uses:
+    config:
+      policies:
+        "zoro16/ci-steps/*": ref-pin
+        "*": hash-pin

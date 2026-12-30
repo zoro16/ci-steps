@@ -587,7 +587,7 @@ Code scanning (CodeQL, and SARIF uploaded by any scanner) is free on public repo
 
 ### Checking your own workflows
 
-`ci.yml` runs `lint/workflows` on the calling repository (`workflow-lint: true`, the default). It runs actionlint, then zizmor, which looks for script injection, unpinned or impostor actions, broad permissions, persisted credentials and cache poisoning. zizmor fails the build from `medium` severity (`fail-on`), and its pin policy comes from the repository's `.github/zizmor.yml`; this repo's copy requires SHA pins for everything except this repo's own `@v1`. A caller that uses `@v1` needs the same `unpinned-uses` block in its own `.github/zizmor.yml`, or must pin ci-steps by SHA; otherwise zizmor flags `@v1` as unpinned. As a step: `- uses: zoro16/ci-steps/lint/workflows@v1`.
+`ci.yml` runs `lint/workflows` on the calling repository (`workflow-lint: true`, the default). It runs actionlint, then zizmor, which looks for script injection, unpinned or impostor actions, broad permissions, persisted credentials and cache poisoning. zizmor fails the build from `medium` severity (`fail-on`), and its pin policy comes from the repository's `.github/zizmor.yml`. Without one, `lint/workflows` uses its own: every action pinned by commit, except ci-steps' `@v1`. A `.github/zizmor.yml` of your own replaces that, so it needs the same `unpinned-uses` block as `lint/workflows/zizmor.yml` if you call `@v1`. As a step: `- uses: zoro16/ci-steps/lint/workflows@v1`.
 
 ## Forgejo
 
