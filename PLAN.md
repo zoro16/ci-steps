@@ -277,7 +277,7 @@ jobs:
 | 2 ✅ | Full stage set for the **two most-used languages** (Node.js + Docker), plus `auth/registry` and the cloud auth (aws/azure/gcp) you actually use | Two real repos migrated |
 | 3 ✅ | Fix the input conventions from phase 2 pain points | Conventions written down and checked in CI |
 | 4 ✅ | Remaining languages (mostly copy-and-adapt), Docker, `auth/kerberos`, `auth/ldap`, `auth/oidc-exchange`, `auth/kubernetes` | All matrix cells that apply are filled (mobile native builds: added 2026-12-23) |
-| → v1 ✅ | Push; GitHub CI green; one real repo per language family migrated; tag `v1` | Tagged (`v1.0.0` to `v1.9.0`). Met: self-test on GitHub, the sandbox image path (OIDC, cosign). Not met: CodeQL / SARIF upload (private repo, see §13), one real repo per language family |
+| → v1 ✅ | Push; GitHub CI green; one real repo per language family migrated; tag `v1` | Tagged (`v1.0.0` to `v1.9.1`). Met: self-test on GitHub, the sandbox image path (OIDC, cosign). Not met: CodeQL / SARIF upload (private repo, see §13), one real repo per language family |
 | 5 ✅ | Optional standard pipelines (reusable workflows) per language | Each tested end to end under act (release as a dry run) |
 
 Not every cell of the 8 languages × 9 stages matrix applies (e.g. deploy for a Terraform module or library crate). Build only the cells someone needs.
@@ -554,5 +554,5 @@ Two follow-ups from the security review: a registry image is scanned on every pl
 - **Not run for real:** a store release, an npm publish, and a Terraform apply. The self-test checks on GitHub that `GITHUB_TOKEN` may read what the version and approval checks ask for.
 
 **Live test repositories (2026-12-30):** ten private repositories (`ci-steps-test-*`) made from `examples/` and `test/fixtures/`, plus the image sandbox. They called the release candidate before v1.9.0 moved `v1`, through a temporary branch whose internal references pointed at itself.
-- **Found:** every repository made from the examples failed its first pull request, because `lint/workflows` (zizmor) rejects ci-steps' own `@v1` when the repository has no `.github/zizmor.yml`. `lint/workflows` now brings a default policy, and the self-test lints the examples.
+- **Found:** every repository made from the examples failed its first pull request, because `lint/workflows` (zizmor) rejects ci-steps' own `@v1` when the repository has no `.github/zizmor.yml`. Fixed in v1.9.1: `lint/workflows` brings a default policy, and the self-test lints the examples.
 - **First real runs:** `build/ios` and `unit-test/ios`, `integration-test/android`, npm, RubyGems and NuGet publishing (GitHub Packages), `mobile.yml` with signing, `mobile-release.yml`, and the approval check against GitHub's API.
