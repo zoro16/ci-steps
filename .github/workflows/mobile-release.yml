@@ -14,8 +14,8 @@ name: mobile-release
 #       with: {package-name: com.example.app, bundle-id: com.example.app, stores: 'google-play,appgallery,app-store'}
 #       secrets: inherit
 # The version is the tag's (tag trigger: it must be <tag-prefix><semver> on main) or GitVersion's on the branch, and
-# must be the X.Y.Z CD built (CFBundleShortVersionString / versionName are fixed in the binary). Protect the tags (a
-# ruleset on refs/tags/v*) so only release managers create them.
+# must be the X.Y.Z CD built (CFBundleShortVersionString / versionName are fixed in the binary): otherwise it stops
+# before any store. Protect the tags (a ruleset on refs/tags/v*) so only release managers create them.
 on:
   workflow_call:
     inputs:
@@ -110,10 +110,12 @@ on:
         value: ${{ jobs.version.outputs.build-number }}
 
 jobs:
+  # Every store waits for this job: a version CD didn't build stops here, before any of them has released anything.
   version:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read  # the version CD recorded
     outputs:
       semver: ${{ steps.tag.outputs.semver || steps.v.outputs.semver }}
       build-number: ${{ steps.n.outputs.build-number }}
@@ -152,6 +154,7 @@ jobs:
         with:
           ref: ${{ inputs.signed-ref }}
           offset: ${{ inputs.build-number-offset }}
+          version: ${{ steps.tag.outputs.semver || steps.v.outputs.semver }}
 
   google-play:
     needs: version

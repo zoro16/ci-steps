@@ -404,6 +404,16 @@ apt_install() {
   $sudo env DEBIAN_FRONTEND=noninteractive apt-get "${opts[@]}" install -y -qq --no-install-recommends "$@" >/dev/null
 }
 
+# version_lt A B: A is an older version than B in SemVer order (1.4.1-3 < 1.4.1-10 < 1.4.1; build metadata, also after
+# the _ of an image tag, is ignored). False when they are equal or either isn't a version.
+version_lt() {
+  jq -en --arg a "$1" --arg b "$2" '
+    def key: capture("^v?(?<n>[0-9]+\\.[0-9]+\\.[0-9]+)(-(?<p>[0-9A-Za-z.-]+))?([+_].*)?$")
+      | [(.n | split(".") | map(tonumber)),
+         (if .p == null then [1] else [0] + (.p | split(".") | map(if test("^[0-9]+$") then [0, tonumber] else [1, .] end)) end)];
+    [$a, $b] | map([key]) | (.[0] | length == 1) and (.[1] | length == 1) and (.[0][0] < .[1][0])' >/dev/null
+}
+
 # version_tags VERSION LATEST: the image tags a SemVer gets (without the repository), one per line.
 # 1.2.3 -> 1.2.3, 1.2, 1 (+ latest with LATEST auto|true); 1.2.3-rc.1 -> 1.2.3-rc.1 (+ latest only with LATEST true).
 version_tags() {

@@ -2,7 +2,7 @@
 
 Reusable GitHub Actions **composite actions**, one per CI step (they run on Forgejo Actions too, see [Forgejo](#forgejo)). You choose which steps run and in what order. See [PLAN.md](PLAN.md) for the full roadmap.
 
-> **Status: released as `v1`** (`v1.0.0` to `v1.8.1`; `v1` follows the newest). Names, inputs and outputs are fixed for `v1`: `test/compat.sh` fails CI on any breaking change against the last release, and `self-release.yml` moves `v1` only to a commit whose self-test run passed. Pin `@v1`, or a commit SHA with its version as a comment (`@<sha> # v1.6.0`) and let Dependabot or Renovate bump it.
+> **Status: released as `v1`** (`v1.0.0` to `v1.9.0`; `v1` follows the newest). Names, inputs and outputs are fixed for `v1`: `test/compat.sh` fails CI on any breaking change against the last release, and `self-release.yml` moves `v1` only to a commit whose self-test run passed. Pin `@v1`, or a commit SHA with its version as a comment (`@<sha> # v1.6.0`) and let Dependabot or Renovate bump it.
 >
 > **What has been tested where:**
 > - **The self-test, on GitHub-hosted runners and under [nektos/act](https://github.com/nektos/act):** every action except the cloud logins, against real servers where it matters: OpenBao, Vault, OpenLDAP, an MIT KDC, Keycloak, k3s, Argo CD, Flux, a registry and a NuGet feed.
@@ -38,7 +38,7 @@ Reusable GitHub Actions **composite actions**, one per CI step (they run on Forg
 | `deploy/gce` | Compute Engine VMs without SSH: set instance metadata; the ci-steps agent on the VM pulls the image, runs `docker compose up` and reports back through guest attributes |
 | `deploy/container` | An image, pinned by digest, to **ECS** (a new revision of the service's task definition), **Cloud Run** or **Azure Container Apps** (a new revision), then wait until it runs with all the traffic; fails early with the platform's reason (circuit breaker rollback, revision not ready, activation failed) |
 | `cost/terraform` | Infracost on a pull request: monthly cost of base vs head from the HCL (no cloud credentials), one updated PR comment, optional `fail-above` |
-| `deploy/manifests` | GitOps: set an image (tag + digest) in a Kustomize overlay or Helm values file of a manifests repo, then push or open a PR |
+| `deploy/manifests` | GitOps: set an image (tag + digest) in a Kustomize overlay or Helm values file of a manifests repo, then push or open a PR; `refuse-older` keeps a newer version from being replaced by an older one |
 | `deploy/argocd-wait` | Wait until Argo CD has synced that commit and the app is Healthy on the digest (REST API, a get-only token); fails early on Degraded |
 | `deploy/flux-wait` | Wait until Flux has applied that commit and its workloads have rolled out on the digest (kubectl, get-only RBAC); fails early when Flux can't build or apply it, a HelmRelease rolls back, or a rollout passes its deadline |
 | `deploy/terraform-targets` | What a run of a Terraform stacks repository does, from the event (plan, apply, drift) and for which targets, through the repository's driver script; refuses the same role for plan and apply |
@@ -51,7 +51,7 @@ Reusable GitHub Actions **composite actions**, one per CI step (they run on Forg
 | `lint/node` · `unit-test/node` · `integration-test/node` | Run `lint` / `test` / `test:integration` scripts (or a `command`) |
 | `static-analysis/node` | `typecheck` script (or `tsc --noEmit`) + CodeQL |
 | `vuln-scan/node` | `npm`/`pnpm`/`yarn audit`, gated at `high` |
-| `release/npm` | Set version, publish with trusted publishing (OIDC) or a token, provenance, `next` tag for pre-releases |
+| `release/npm` | Set version, publish with trusted publishing (OIDC) or a token, `next` tag for pre-releases. A package keeps its visibility unless you set `access`; provenance for public packages of public repositories |
 | **Go** | |
 | `setup/go` | Go from `go.mod`, module and build cache |
 | `lint/go` · `unit-test/go` · `integration-test/go` | gofmt + `go vet` · `go test -race` · `go test -tags=integration` |
@@ -78,7 +78,7 @@ Reusable GitHub Actions **composite actions**, one per CI step (they run on Forg
 | `setup/android` | JDK (Temurin 17) and the Android SDK: the runner's, or the command-line tools (checksum-verified, metrics off); Gradle cache |
 | `lint/android` · `unit-test/android` | Android Lint with a SARIF report · JVM unit tests (`test<Variant>UnitTest`) with counts in the summary |
 | `integration-test/android` | Boot a headless emulator (KVM on Linux) and run end-to-end tests against it (Detox, Maestro, `connectedAndroidTest`); always stopped. *Not run yet* |
-| `version/build-number` | The store build number (versionCode, CFBundleVersion): commit count on main + offset. On a release it finds the main commit with the same tree, so production gets the number CD gave that build |
+| `version/build-number` | The store build number (versionCode, CFBundleVersion): commit count on main + offset. On a release it finds the main commit with the same tree, so production gets the number CD gave that build, and stops if CD built another version |
 | `build/android` | Expo prebuild / `cap sync` / `cordova prepare`, then the AAB and/or APK with versionName = X.Y.Z and versionCode = build number, set by a Gradle init script (no project file changes) and checked in the output |
 | `sign/android` | Sign AABs (jarsigner) and APKs (zipalign for 16 KB pages, apksigner v2/v3) with the upload key, replacing the debug signature; checks the certificate fingerprint. Meant for a job with no checkout |
 | `release/google-play` | Upload to a track with a service account (Edits API), staged rollout, release notes, mapping file; or move a versionCode Play already has to another track. A re-run finds its own upload |
@@ -231,7 +231,7 @@ What each permission is for:
 - `packages: write`: pushing to ghcr.io.
 - `pull-requests: write`: the Infracost and Terraform plan comments, and reading reviews before an apply.
 - `security-events: write`: SARIF upload to code scanning.
-- `actions: read`: CodeQL and SARIF upload on private repositories, and `mobile-release.yml` downloading the signed Android build from the CD run.
+- `actions: read`: CodeQL and SARIF upload on private repositories, and `mobile-release.yml` reading the version CD built and downloading the signed Android build from the CD run.
 
 Granting more than a workflow needs is harmless, because the jobs ask for less. Outside the token:
 - **A private ci-steps repository** has to be shared: in its *Settings → Actions → General → Access*, allow repositories of the same owner. GitHub can't share a private repository's actions outside its owner or enterprise.
@@ -417,6 +417,7 @@ The `permissions` are the most any job inside asks for (GitHub checks that befor
 
 How the pieces fit:
 - **Overlays pin the digest.** `deploy/manifests` sets `images: [{name: api, newName: <ECR repo>, newTag: <version>, digest: sha256:…}]` in the overlay's `kustomization.yaml`; kustomize then runs `<repo>@<digest>`, so a moved tag can't change what runs. Dev and staging are pushed to the manifests repo (retrying if another deploy pushed first); production is a pull request.
+- **An older run can't undo a newer deploy.** When two merges overlap, or someone runs an old `cd.yml` run again, dev and staging keep the newer version, and the older run's deploy fails and says so; its image is still pushed and can be released. To roll back on purpose, call `deploy.yml` with the older version and digest, or change the overlay. Don't add a `concurrency` group to `cd.yml` instead: GitHub drops all but the newest waiting run, and a dropped commit has no image to release.
 - **Helm charts** (an Argo CD / Flux app with per-environment values files): point the overlay at the values file (`dev-overlay: apps/api/values-dev.yaml`) and set `image-name` to the image map's key (`image`, or `api.image` in an umbrella chart). `deploy/manifests` sets `repository`, `tag` and, if the chart has one, `digest`; otherwise the digest goes into the tag (`1.4.0@sha256:…`), which a `repository:tag` template renders as a pinned reference. `apply: true` needs a Kustomize overlay; Helm values are rendered by Argo CD / Flux.
 - **Production runs the image staging ran.** CD tags every image `tree-<git tree hash>`. For a release tag, `promote.yml` looks up the image for the tagged commit's source tree and adds the release tags (`1.4.0`, `1.4`, `1`, `latest`) to that digest without rebuilding. With a production branch instead, merge commits, squash merges and fast-forwards all keep the tree of `main`; a fix committed only on `production` doesn't, and the release fails rather than ship an image nobody tested (build it on `main` first). Before tagging, it checks the image's cosign signature: it must come from a workflow run of this repository on `main` (CD signs by default) and name this same source tree, so someone who can only push to the registry can neither plant a `tree-*` image nor point the tag at an older signed one.
 - **Registries with immutable tags** (Artifact Registry immutable tags, ECR `IMMUTABLE`): set `immutable-tags: true` on `cd.yml` and `release.yml` (or `docker.yml` / `promote.yml`). The moving tags `1.2`, `1` and `latest` are skipped; the exact version, `sha-*` and `tree-*` still work, so promotion is unchanged. If a tree was built before (a revert back to earlier content), its `tree-*` tag stays on the first image and production promotes that one. A re-run of an image job that already pushed fails, because its version tag exists: re-run only the failed jobs.
@@ -467,7 +468,7 @@ Releases follow GitHub Flow (trunk-based). Everything merges to `main`, CD deplo
   - AppGallery gets the signed package CD kept (artifact `android-signed`, 90 days) and submits it.
   - The workflow then creates the tag's GitHub release.
 
-  The tag must be the X.Y.Z that CD built.
+  The tag must be the X.Y.Z that CD built, because it is fixed inside the builds. CD records it, and a release with another number stops before any store. To go from 1.4.1 to 1.5.0, get CD to build 1.5.0 first: merge with `+semver: minor` in the commit message.
 
 Secrets reach only the job that uses them. The keystore goes to a signing job that checks out no code and builds nothing, and each store's key goes to its upload job; put them in the `stores` environment, with required reviewers where your plan has them. iOS can't work that way, because Xcode signs while it builds. So on CD the iOS build job gets the certificate and profiles, while on pull requests it gets nothing and builds for the simulator. Expo apps build on the runner after `expo prebuild`, with no EAS account. Versions set in `app.json` or `build.gradle` are overridden by CI's values, and no project file is changed.
 
@@ -516,7 +517,7 @@ Different role names aren't enough on their own; what counts is what each role c
 
 **Only the reviewed plan is applied.** The plan comment records the pull request's last commit and the plan id. After a merge, a target is applied only when all of these hold:
 - the pushed commit is the merge of a pull request;
-- someone other than its author, with write access, approved its last commit, and no reviewer's latest review asks for changes;
+- someone with write access to the repository approved its last commit, and no reviewer's latest review asks for changes. The approval doesn't count from whoever opened the pull request, wrote one of its commits or pushed one ("Update branch" is a push too), nor from a member of the organization who can only read;
 - this workflow's comment for the target has a plan of that commit (comments by people are ignored);
 - the plan on `branch`, made again under the state lock, has the same id (`apply --plan-id`).
 
@@ -534,7 +535,7 @@ Otherwise nothing is applied, and the run says to plan and apply by hand. This w
 | `plan TARGET --report FILE -- ARGS` | plan; write a Markdown report to FILE, and `changed=true\|false`, `summary=…` and `plan_id=…` to `GITHUB_OUTPUT` |
 | `apply TARGET --plan-id ID --report FILE -- ARGS` | plan again, and apply only if the plan's id is still ID; the same outputs |
 
-A plan id is a fingerprint of the plan's changes, so the same changes give the same id. No plan file is kept between the plan and the apply: it holds secrets in plain text, and the apply plans again anyway. `tf-vars` (`TF_VAR_<name>=<value>` lines) reaches only the driver. For production, pin the workflow by commit (`terraform-stacks.yml@<sha> # v1.8.1`); the actions it calls follow `@v1`, as in every standard pipeline. GitHub only: the plan comments and reviews have no Forgejo version yet.
+A plan id is a fingerprint of the plan's changes, so the same changes give the same id. No plan file is kept between the plan and the apply: it holds secrets in plain text, and the apply plans again anyway. `tf-vars` (`TF_VAR_<name>=<value>` lines) reaches only the driver. For production, pin the workflow by commit (`terraform-stacks.yml@<sha> # v1.9.0`); the actions it calls follow `@v1`, as in every standard pipeline. GitHub only: the plan comments and reviews have no Forgejo version yet.
 
 Status: tested against a stub driver and stubs of the GitHub API, OIDC and STS, and locally against a real driver with a stub `terraform`. It hasn't signed in to AWS yet.
 
@@ -664,7 +665,8 @@ CI (`.github/workflows/self-test.yml`) runs:
 - `auth/kubernetes` and `deploy/kubernetes` against k3s (kubeconfig and service-account token logins, a rollout, RBAC scoping, cleanup);
 - GitVersion, and vuln-scan against generated bad fixtures (the gates must fail);
 - `release/github` against a stub `gh` and a stub of Forgejo's API (`test/forgejo.sh`, which also covers the jq download);
-- the Terraform stacks actions against a stub driver and stubs of the GitHub API, OIDC and STS (`test/terraform-stacks.sh`): the same role for plan and apply refused, an apply role that trusts pull requests caught, the targets of each event, the base branch's driver on pull requests, and the reviewed-plan checks (author's approval, approval of an older commit, comments written by people, an older plan);
+- the Terraform stacks actions against a stub driver and stubs of the GitHub API, OIDC and STS (`test/terraform-stacks.sh`): the same role for plan and apply refused, an apply role that trusts pull requests caught, the targets of each event, the base branch's driver on pull requests, and the reviewed-plan checks (author's approval, approval of an older commit, read-only approvers, approvers who wrote or pushed a commit, comments written by people, an older plan);
+- the store build number on histories of 3 to 1,000 commits and the version CD recorded (`test/build-number.sh`), `release/npm`'s visibility and provenance against a fake npm (`test/npm-publish.sh`), and `deploy/manifests` refusing an older version, also when the newer one lands mid-push (`test/manifests.sh`);
 - mobile, on a fixture Android app: `setup/android`, `build/android` (versionCode and versionName checked in the AAB and APK), `sign/android` (with a wrong key that must fail), `lint/android` and `unit-test/android` (with a failing test that must fail), and the three store actions against stubs of the Play, AppGallery and App Store Connect APIs (`test/stores.sh`, which also runs the iOS-side scripts on macOS's bash 3.2). Under act, `mobile.yml` end to end;
 - the full stage set for every language on a fixture project. Publishing runs as a dry run, except NuGet (a real push to a folder feed) and Docker (a real push to a throwaway registry, then a digest check on every tag);
 - every standard pipeline end to end, with the release job as a dry run (Docker: stage jobs only, since its release is covered above). The subdirectory secret-history scan must find a leak that was committed and later deleted;

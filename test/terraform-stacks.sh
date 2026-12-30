@@ -186,7 +186,13 @@ no "a driver that isn't executable is named" 'not executable' terraform/run.sh "
 chmod +x "$repo/scripts/tf"
 
 echo "== plan comments and reviewed plans"
-pr7="{\"number\": 7, \"merged_at\": \"2026-12-27T10:00:00Z\", \"merge_commit_sha\": \"$merge\", \"head\": {\"sha\": \"$head\"}, \"user\": {\"login\": \"alice\"}}"
+pr7="{\"number\": 7, \"merged_at\": \"2026-12-27T10:00:00Z\", \"merge_commit_sha\": \"$merge\", \"head\": {\"sha\": \"$head\", \"ref\": \"change/it\", \"repo\": {\"full_name\": \"o/r\"}}, \"user\": {\"login\": \"alice\"}}"
+commit() { printf '{"sha": "%s", "author": {"login": "%s"}, "committer": {"login": "%s"}}' "$@"; }
+pushed() { printf '{"after": "%s", "activity_type": "push", "actor": {"login": "%s"}}' "$@"; }
+# work_of COMMITS PUSHES: who wrote and who pushed pull request 7.
+work_of() { state "{\"commits\": {\"7\": [$1]}, \"activity\": {\"refs/heads/change/it\": [$2]}}"; }
+work_of "$(commit "$head" alice web-flow)" "$(pushed "$head" alice)"
+state '{"permissions": {"alice": "admin", "bob": "write", "carol": "write", "reader": "read"}}'
 review() { printf '{"user": {"login": "%s"}, "state": "%s", "commit_id": "%s", "author_association": "%s", "submitted_at": "%s"}' "$@"; }
 approved=$(review bob APPROVED "$head" MEMBER 2026-12-27T09:00:00Z)
 state "{\"pulls\": {\"7\": $pr7}, \"reviews\": {\"7\": [$approved]}, \"comments\": {\"7\": []}}"
@@ -205,8 +211,27 @@ state "{\"reviews\": {\"7\": [$(review alice APPROVED "$head" OWNER 2026-12-27T0
 no "the author's own approval doesn't count" 'no approval of its last commit' "${r[@]}"
 state "{\"reviews\": {\"7\": [$(review bob APPROVED "$main1" MEMBER 2026-12-27T09:00:00Z)]}}"
 no "an approval of an older commit doesn't count" 'no approval of its last commit' "${r[@]}"
-state "{\"reviews\": {\"7\": [$(review bob APPROVED "$head" CONTRIBUTOR 2026-12-27T09:00:00Z)]}}"
-no "an approval by someone without write access doesn't count" 'no approval of its last commit' "${r[@]}"
+state "{\"reviews\": {\"7\": [$(review reader APPROVED "$head" MEMBER 2026-12-27T09:00:00Z)]}}"
+no "an approval by a member of the organization who can only read doesn't count" "reader doesn't count: no write access" "${r[@]}"
+state "{\"reviews\": {\"7\": [$(review stranger APPROVED "$head" MEMBER 2026-12-27T09:00:00Z)]}}"
+no "an approval by someone GitHub knows no permission of doesn't count" 'no approval of its last commit' "${r[@]}"
+state "{\"reviews\": {\"7\": [$approved]}}"
+work_of "$(commit "$main1" alice web-flow), $(commit "$head" alice web-flow)" "$(pushed "$head" alice), $(pushed "$main1" bob)"
+no "someone who pushed a commit can't approve it, whoever git says wrote it" "bob doesn't count: they wrote or pushed" "${r[@]}"
+work_of "$(commit "$main1" bob web-flow), $(commit "$head" alice web-flow)" "$(pushed "$head" alice)"
+no "someone who wrote a commit can't approve it, whoever pushed it" "bob doesn't count: they wrote or pushed" "${r[@]}"
+state "{\"reviews\": {\"7\": [$approved, $(review carol APPROVED "$head" NONE 2026-12-27T09:10:00Z)]}}"
+if step "${r[@]}" && grep -q '^approved by carol$' "$work/log"; then pass "another reviewer with write access still counts"; else fail "carol: $(tail -3 "$work/log")"; fi
+state "{\"reviews\": {\"7\": [$approved]}}"
+work_of "$(commit "$head" alice web-flow)" "$(pushed "$main1" alice)"
+no "a last commit without a record of who pushed it applies nothing" 'no record of who pushed' "${r[@]}"
+work_of "$(commit "$head" alice web-flow)" "$(pushed "$head" alice), $(pushed "$main1" bob)"
+if step "${r[@]}" && grep -q '^approved by bob$' "$work/log"; then pass "an earlier push to a branch of the same name doesn't count against a reviewer"
+else fail "branch reused: $(tail -3 "$work/log")"; fi
+work_of "$(commit "$head" alice web-flow)" "$(pushed "$head" alice)"
+state "{\"pulls\": {\"7\": $(jq -c '.head.repo.full_name = "mallory/r"' <<<"$pr7")}}"
+no "a pull request from a fork applies nothing" 'comes from mallory/r' "${r[@]}"
+state "{\"pulls\": {\"7\": $pr7}}"
 state "{\"reviews\": {\"7\": [$approved, $(review bob CHANGES_REQUESTED "$head" MEMBER 2026-12-27T09:30:00Z)]}}"
 no "changes requested after an approval apply nothing" 'changes requested by bob' "${r[@]}"
 state "{\"reviews\": {\"7\": [$approved, $(review bob DISMISSED "$head" MEMBER 2026-12-27T09:30:00Z)]}}"

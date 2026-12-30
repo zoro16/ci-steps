@@ -213,6 +213,18 @@ jobs:
         uses: zoro16/ci-steps/version@v1
         with:
           config-file: ${{ inputs.version-config }}
+      # The X.Y.Z the builds carry, in an artifact's name: mobile-release.yml compares it before any store releases.
+      - if: inputs.release
+        env:
+          VERSION: ${{ steps.v.outputs.major-minor-patch }}
+        run: echo "$VERSION" >"$RUNNER_TEMP/mobile-version.txt"
+      - if: inputs.release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mobile-version-${{ steps.v.outputs.major-minor-patch }}
+          path: ${{ runner.temp }}/mobile-version.txt
+          overwrite: true  # a re-run of the same commit
+          retention-days: 90
 
   lint:
     needs: version
