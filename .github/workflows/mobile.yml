@@ -200,6 +200,8 @@ jobs:
             case $p in android|ios) ;; *) echo "::error::platforms: unknown platform '$p' (android, ios)"; exit 1 ;; esac
           done
           for s in ${STORES//,/ }; do
+            # Without release nothing is uploaded: an Android-only app's pull requests needn't name its stores.
+            [[ $RELEASE == true ]] || case $s in google-play|appgallery|app-store) continue ;; esac
             case $s in google-play|appgallery) [[ ,$PLATFORMS, == *,android,* ]] || { echo "::error::store $s needs platform android"; exit 1; } ;;
               app-store) [[ ,$PLATFORMS, == *,ios,* ]] || { echo "::error::store app-store needs platform ios"; exit 1; } ;;
               *) echo "::error::stores: unknown store '$s' (google-play, appgallery, app-store)"; exit 1 ;;

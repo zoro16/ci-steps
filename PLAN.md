@@ -277,7 +277,7 @@ jobs:
 | 2 ✅ | Full stage set for the **two most-used languages** (Node.js + Docker), plus `auth/registry` and the cloud auth (aws/azure/gcp) you actually use | Two real repos migrated |
 | 3 ✅ | Fix the input conventions from phase 2 pain points | Conventions written down and checked in CI |
 | 4 ✅ | Remaining languages (mostly copy-and-adapt), Docker, `auth/kerberos`, `auth/ldap`, `auth/oidc-exchange`, `auth/kubernetes` | All matrix cells that apply are filled (mobile native builds: added 2026-12-23) |
-| → v1 ✅ | Push; GitHub CI green; one real repo per language family migrated; tag `v1` | Tagged (`v1.0.0` to `v1.9.1`). Met: self-test on GitHub, the sandbox image path (OIDC, cosign). Not met: CodeQL / SARIF upload (private repo, see §13), one real repo per language family |
+| → v1 ✅ | Push; GitHub CI green; one real repo per language family migrated; tag `v1` | Tagged (`v1.0.0` to `v1.10.0`). Met: self-test on GitHub, the sandbox image path (OIDC, cosign). Not met: CodeQL / SARIF upload (private repo, see §13), one real repo per language family |
 | 5 ✅ | Optional standard pipelines (reusable workflows) per language | Each tested end to end under act (release as a dry run) |
 
 Not every cell of the 8 languages × 9 stages matrix applies (e.g. deploy for a Terraform module or library crate). Build only the cells someone needs.
@@ -569,7 +569,7 @@ Two follow-ups from the security review: a registry image is scanned on every pl
 
 **Pinned pipelines (2026-12-30):** a caller that pinned a standard pipeline to a commit still ran whatever `v1` pointed at inside it, because the pipelines called their own actions as `zoro16/ci-steps/<path>@v1`. They use GitHub's `$/<path>` now (generally available since July 2026): this repository at the running commit.
 - **Proven on GitHub:** five test repositories called the pipelines by commit, and the job logs show every inner action and nested workflow at that commit. An image signed by a nested `docker.yml` still verifies when it is promoted.
-- **The self-test runs the standard pipelines on GitHub now,** from the commit under test. Before, they ran only under act.
+- **The self-test runs the standard pipelines on GitHub now,** from the commit under test. Before, they ran only under act. The first run found a bug: `mobile.yml` with `platforms: android` failed on pull requests over the default store `app-store`, though only a release uploads anything.
 - **Needs** runner 2.336.0, and github.com or ghe.com. GitHub Enterprise Server has no `$/`.
 - **Tools that don't know `$/` yet:** actionlint 1.7.12 (`lint/workflows` leaves out its two messages about it, also for callers) and act 0.2.99 (`test/act.sh` rewrites a copy of the checkout).
 - `test/conventions.sh` refuses `zoro16/ci-steps/...@v1` in a pipeline.
