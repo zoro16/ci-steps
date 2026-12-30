@@ -208,7 +208,10 @@ version → lint → unit-test → integration-test → static-analysis → vuln
 
 Trade-off: every stage job checks out and runs setup again (dependency installs come from cache), so a run uses more runner minutes than one job would.
 
-Release jobs restore no caches, because the stage jobs run dependency code and could have poisoned them. `dry-run: true` runs the release job without publishing. A different order, extra services or cloud auth for integration tests means using the actions directly. The workflows reference this repo as `zoro16/ci-steps@v1` (a reusable workflow can't address its own repo any other way). A fork must replace that name everywhere, or its workflows keep running this repo's actions: `grep -rl zoro16/ci-steps . | xargs sed -i 's#zoro16/ci-steps#acme/ci-steps#g'`.
+Release jobs restore no caches, because the stage jobs run dependency code and could have poisoned them. `dry-run: true` runs the release job without publishing. A different order, extra services or cloud auth for integration tests means using the actions directly. The pipelines call this repo's actions, and each other, as `$/<path>`: this repository at the commit the pipeline itself runs from. So `node.yml@<sha>` runs that commit throughout, and `node.yml@v1` runs what `v1` points at.
+- **Self-hosted runners** need version 2.336.0 (July 2026) or newer. Runners that update themselves have it.
+- **GitHub Enterprise Server** doesn't have `$/`, so the standard pipelines run on github.com and ghe.com only. The actions work there as before.
+- **A fork** runs its own actions without changes. One thing names this repo: `release.yml` accepts images signed by `zoro16/ci-steps`' `docker.yml`, so a fork's callers set `certificate-identity-regexp`.
 
 ### Permissions a caller grants
 
@@ -539,7 +542,7 @@ Otherwise nothing is applied, and the run says to plan and apply by hand. This w
 | `plan TARGET --report FILE -- ARGS` | plan; write a Markdown report to FILE, and `changed=true\|false`, `summary=…` and `plan_id=…` to `GITHUB_OUTPUT` |
 | `apply TARGET --plan-id ID --report FILE -- ARGS` | plan again, and apply only if the plan's id is still ID; the same outputs |
 
-A plan id is a fingerprint of the plan's changes, so the same changes give the same id. No plan file is kept between the plan and the apply: it holds secrets in plain text, and the apply plans again anyway. `tf-vars` (`TF_VAR_<name>=<value>` lines) reaches only the driver. For production, pin the workflow by commit (`terraform-stacks.yml@<sha> # v1.9.1`); the actions it calls follow `@v1`, as in every standard pipeline. GitHub only: the plan comments and reviews have no Forgejo version yet.
+A plan id is a fingerprint of the plan's changes, so the same changes give the same id. No plan file is kept between the plan and the apply: it holds secrets in plain text, and the apply plans again anyway. `tf-vars` (`TF_VAR_<name>=<value>` lines) reaches only the driver. For production, pin the workflow by commit (`terraform-stacks.yml@<sha> # v1.9.1`); the actions it calls are of that same commit, as in every standard pipeline. GitHub only: the plan comments and reviews have no Forgejo version yet.
 
 Status: tested against a stub driver and stubs of the GitHub API, OIDC and STS, and locally against a real driver with a stub `terraform`. It hasn't signed in to AWS yet.
 
@@ -636,7 +639,7 @@ The composite actions run on **Forgejo Actions** (and Gitea's), tested so far ag
 - **Two kinds of stage steps.** Steps that run your project's own commands take `command`, which replaces the default (Node also takes `script`, a `package.json` script name). Steps that wrap a tool take that tool's config instead (`configs`, `compose-file`, `ignore`, …).
 - **Secrets never go into outputs.** They are masked env vars, and `auth/cleanup` blanks them.
 - **No `${{ }}` inside `run:`.** Values reach scripts through `env:`, which prevents script injection.
-- **Standard pipelines call this repo's actions as `zoro16/ci-steps/<path>@v1`.** The conventions check verifies that the path exists, that only declared inputs are passed and that required ones are set.
+- **Standard pipelines call this repo's actions as `$/<path>`,** and callers write `zoro16/ci-steps/<path>@v1`. The conventions check verifies this, that the path exists, that only declared inputs are passed and that required ones are set.
 - **Everything is pinned.** Third-party actions use full commit SHAs and container images use digests. Downloaded binaries are checksum-verified on every run.
 - **Few third-party actions.** [`.github/allowed-actions.txt`](.github/allowed-actions.txt) lists every action ci-steps may call, with its owner and the reason it stays: GitHub's own, and the vendor's where a script can't do the job. `test/allowed-actions.sh` fails CI on any other `uses:`, and on a listed action nothing uses any more. Logins are ci-steps' own scripts on `lib/auth.sh`: each exchanges the job's OIDC token with the provider (AWS STS, Google STS and IAM, GKE, Entra ID through `az`, nuget.org, RubyGems, crates.io), retries throttling and outages, and on a refusal says which of the token's claims (`sub`, `aud`, `environment`) the trust policy saw.
 - **One way to download a tool.** [`lib/tools.txt`](lib/tools.txt) holds each tool's default version, URL and SHA-256 for each platform (linux and darwin, amd64 and arm64, and musl where the vendor builds for it): jq, kubectl, Terraform, Infracost, container-structure-test, rustup-init, cosign, GitVersion, GoReleaser, Buildx, bundletool and the Android command-line tools. `tool_fetch`/`tool_install` (`lib/common.sh`) download into the cache once and check the sum on every run. A version input that isn't pinned is checked against the checksums the vendor publishes (or GitHub's digest of the release asset), with a notice; a range (`7.x`, `~> v2`, `latest`) takes the newest pinned version. `test/tools.sh` checks every pin against the vendor's published checksums, and `test/tools.sh print NAME VERSION` writes the lines for a new version.
@@ -665,7 +668,7 @@ test/act.sh                # every job; or: test/act.sh go kubernetes
 ACT=/path/to/act test/act.sh   # if act is not on PATH
 ```
 
-The standard pipelines' `zoro16/ci-steps/...@v1` actions are served from a snapshot of your working tree (tagged `v1` in a throwaway repo under `~/.cache/ci-steps`). Fixture files that a release step rewrites are restored after each job, and files you had already changed are left alone.
+act runs in a copy of your checkout under `~/.cache/ci-steps`, uncommitted changes included, so nothing a job rewrites reaches your files. act doesn't know `$/` yet: in the copy those actions are `zoro16/ci-steps/...@v1`, served from a snapshot of the same files.
 
 Everything is downloaded once and reused: action repos (act offline mode), the Trivy DB, the tools of `lib/tools.txt` and the .NET SDK (in `~/.cache/ci-steps`), Node (act's `act-toolcache` volume), and the npm and buildx caches (act's cache server). Logs go to `~/.cache/ci-steps/logs/`. Under act, OIDC, CodeQL and SARIF upload don't exist; the workflow skips those checks there.
 
@@ -681,10 +684,10 @@ CI (`.github/workflows/self-test.yml`) runs:
 - `setup/rust` when `rustup` fails, and `vuln-scan/dotnet`'s severity threshold (`test/toolchains.sh`);
 - the Terraform stacks actions against a stub driver and stubs of the GitHub API, OIDC and STS (`test/terraform-stacks.sh`): the same role for plan and apply refused, an apply role that trusts pull requests caught, the targets of each event, the base branch's driver on pull requests, and the reviewed-plan checks (author's approval, approval of an older commit, read-only approvers, approvers who wrote or pushed a commit, comments written by people, an older plan);
 - the store build number on histories of 3 to 1,000 commits and the version CD recorded (`test/build-number.sh`), `release/npm`'s visibility and provenance against a fake npm (`test/npm-publish.sh`), and `deploy/manifests` refusing an older version, also when the newer one lands mid-push (`test/manifests.sh`);
-- mobile, on a fixture Android app: `setup/android`, `build/android` (versionCode and versionName checked in the AAB and APK), `sign/android` (with a wrong key that must fail), `lint/android` and `unit-test/android` (with a failing test that must fail), and the three store actions against stubs of the Play, AppGallery and App Store Connect APIs (`test/stores.sh`, which also runs the iOS-side scripts on macOS's bash 3.2). Under act, `mobile.yml` end to end;
+- mobile, on a fixture Android app: `setup/android`, `build/android` (versionCode and versionName checked in the AAB and APK), `sign/android` (with a wrong key that must fail), `lint/android` and `unit-test/android` (with a failing test that must fail), and the three store actions against stubs of the Play, AppGallery and App Store Connect APIs (`test/stores.sh`, which also runs the iOS-side scripts on macOS's bash 3.2). `mobile.yml` runs end to end;
 - the full stage set for every language on a fixture project. Publishing runs as a dry run, except NuGet (a real push to a folder feed) and Docker (a real push to a throwaway registry, then a digest check on every tag);
-- every standard pipeline end to end, with the release job as a dry run (Docker: stage jobs only, since its release is covered above). The subdirectory secret-history scan must find a leak that was committed and later deleted;
-- under act only, `test/workflows/standard.yml`: `ci.yml` once per language, as the callers in `examples/` use it. On GitHub, `ci.yml`'s nested `@v1` calls would run the published `v1`, not the commit under test; act serves them from the working tree;
+- every language's standard pipeline end to end, with the release job as a dry run, and `ci.yml` for an image (stage jobs only, since its release is covered above). The subdirectory secret-history scan must find a leak that was committed and later deleted;
+- under act only, `test/workflows/standard.yml` (`ci.yml` once per language, as the callers in `examples/` use it), `deploy.yml` and `rescan.yml`;
 - on GitHub only, CodeQL for node, go, ruby, rust and csharp.
 
 `self-release.yml` (manual) releases this repo with its own actions and moves the major tag, only once `self-test.yml` has passed on that commit.

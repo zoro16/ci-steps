@@ -98,18 +98,18 @@ jobs:
           login=true; [[ $host =~ ^(docker\.io|index\.docker\.io)$ && -z $USERNAME ]] && login=false
           { echo "image=$IMAGE:$TAG"; echo "host=$host"; echo "login=$login"; } >>"$GITHUB_OUTPUT"
       - if: inputs.aws-role != ''
-        uses: zoro16/ci-steps/auth/aws@v1
+        uses: $/auth/aws
         with:
           role-to-assume: ${{ inputs.aws-role }}
           region: ${{ inputs.aws-region }}
       - if: steps.ref.outputs.login == 'true'
-        uses: zoro16/ci-steps/auth/registry@v1
+        uses: $/auth/registry
         with:
           registry: ${{ steps.ref.outputs.host }}
           username: ${{ inputs.registry-username }}
           password: ${{ secrets.registry-password }}
       - id: scan
-        uses: zoro16/ci-steps/vuln-scan/docker@v1
+        uses: $/vuln-scan/docker
         with:
           image: ${{ steps.ref.outputs.image }}
           fail-on: ${{ inputs.fail-on }}
@@ -117,7 +117,7 @@ jobs:
           source: registry # every platform, never a copy the runner's daemon may hold
           upload-sarif: ${{ inputs.codeql }}
       - if: always()
-        uses: zoro16/ci-steps/auth/cleanup@v1
+        uses: $/auth/cleanup
 
   # Posts the outcome to chat; does nothing without secret notify-webhooks.
   notify:
@@ -126,7 +126,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions: {}
     steps:
-      - uses: zoro16/ci-steps/notify/webhook@v1
+      - uses: $/notify/webhook
         with:
           webhooks: ${{ secrets.notify-webhooks }}
           jobs: ${{ toJSON(needs) }}

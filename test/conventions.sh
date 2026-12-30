@@ -48,9 +48,10 @@ while IFS= read -r a; do
   done < <(jq -r '.runs.steps | to_entries[] | [.key, (.value.uses // ""), (.value.shell // ""), (.value.run // "" | gsub("\n"; " "))] | map(tostring | gsub("\n"; " ")) | join("\u001f")' <<<"$doc")
 done < <(jq -c '.[]' <<<"$json")
 
-# Workflows: third-party actions pinned too. The standard pipelines call this repo's own actions as
-# zoro16/ci-steps/<path>@v1 (a reusable workflow can't address its own repo any other way).
-self_ref='^zoro16/ci-steps/(.+)@v1$'
+# Workflows: third-party actions pinned too. The standard pipelines call this repo's own actions and workflows as $/<path>:
+# this repository at the commit the pipeline itself runs from, so a caller who pins a commit gets that commit throughout.
+# Callers (examples/) write zoro16/ci-steps/<path>@v1.
+self_ref='^(\$/|zoro16/ci-steps/)([^@]+)(@v1)?$'
 # Forgejo workflows may name an action by URL (actions that exist only on a Forgejo instance), pinned the same way.
 url_sha_ref='^https://[A-Za-z0-9.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}$'
 # This repo's workflows, the act-only ones under test/workflows and the callers under examples/.
@@ -58,14 +59,21 @@ workflows=(); while IFS= read -r f; do workflows+=("$f"); done < <(ls .github/wo
 while IFS= read -r line; do
   ref=$(sed -E 's/.*uses:[[:space:]]*([^[:space:]#]+).*/\1/' <<<"$line")
   if [[ $ref =~ $self_ref ]]; then
-    [[ ${BASH_REMATCH[1]} == .github/workflows/* || -f ${BASH_REMATCH[1]}/action.yml ]] || bad "${line%%:*}" "'$ref': no such action in this repo"
+    path=${BASH_REMATCH[2]}
+    [[ $path == .github/workflows/*.yml && -f $path || -f $path/action.yml ]] || bad "${line%%:*}" "'$ref': no such action or workflow in this repo"
+    rest=${line#*:*:}
+    case ${line%%:*}:${rest#"${rest%%[![:space:]]*}"} in
+      examples/* | *:'#'*)  # a caller, or the example of one in a comment
+        [[ $ref == zoro16/ci-steps/*@v1 ]] || bad "${line%%:*}" "'$ref': callers write zoro16/ci-steps/$path@v1" ;;
+      *) [[ $ref == "\$/$path" ]] || bad "${line%%:*}" "'$ref': write \$/$path, or a caller who pins a commit still runs what v1 points at" ;;
+    esac
     continue
   fi
   [[ ${line%%:*} == examples/forgejo/* && $ref =~ $url_sha_ref ]] && continue
   [[ $ref == ./* || $ref =~ $sha_ref ]] || bad "${line%%:*}" "'$ref' must be pinned to a full commit SHA"
 done < <(grep -Hn 'uses:' "${workflows[@]}")
 
-# Workflow steps that call this repo's actions (./x or zoro16/ci-steps/x@v1) must pass only declared inputs and
+# Workflow steps that call this repo's actions (./x, $/x or zoro16/ci-steps/x@v1) must pass only declared inputs and
 # every required one.
 wfjson=$(yq_json "${workflows[@]}")
 while IFS=$'\x1f' read -r wf job path given; do
@@ -79,10 +87,10 @@ while IFS=$'\x1f' read -r wf job path given; do
     [[ ,$given, == *",$k,"* ]] || bad "$wf" "job $job: $path needs input '$k'"
   done < <(jq -r '(.inputs // {}) | to_entries[] | select(.value.required == true) | .key' <<<"$a")
 done < <(jq -r '.[] | .file as $f | (.doc.jobs // {}) | to_entries[] | .key as $j | (.value.steps // [])[]
-  | select(.uses != null) | (try (.uses | capture("^(\\./|zoro16/ci-steps/)(?<p>[^@]+)(@v1)?$").p) catch null) as $p | select($p != null)
+  | select(.uses != null) | (try (.uses | capture("^(\\./|\\$/|zoro16/ci-steps/)(?<p>[^@]+)(@v1)?$").p) catch null) as $p | select($p != null)
   | [$f, $j, $p, ((.with // {}) | keys | join(","))] | join("\u001f")' <<<"$wfjson")
 
-# Jobs that call this repo's reusable workflows (./.github/workflows/x.yml or zoro16/ci-steps/.github/workflows/x.yml@v1):
+# Jobs that call this repo's reusable workflows (./, $/ or zoro16/ci-steps/…@v1, as above):
 # the workflow exists, every input and secret passed is declared, and every required one is passed.
 calls=0
 while IFS=$'\x1f' read -r wf job path given secrets; do
@@ -101,26 +109,16 @@ while IFS=$'\x1f' read -r wf job path given secrets; do
     done < <(jq -r --arg t "$kind" '(.[$t] // {}) | to_entries[] | select(.value.required == true) | .key' <<<"$w")
   done
 done < <(jq -r '.[] | .file as $f | (.doc.jobs // {}) | to_entries[] | .key as $j | select(.value.uses != null)
-  | (try (.value.uses | capture("^(\\./|zoro16/ci-steps/)(?<p>\\.github/workflows/[^@]+)(@v1)?$").p) catch null) as $p
+  | (try (.value.uses | capture("^(\\./|\\$/|zoro16/ci-steps/)(?<p>\\.github/workflows/[^@]+)(@v1)?$").p) catch null) as $p
   | select($p != null)
   | [$f, $j, $p, ((.value.with // {}) | keys | join(",")),
      (if (.value.secrets | type) == "object" then (.value.secrets | keys | join(",")) else "*" end)] | join("\u001f")' <<<"$wfjson")
-
-# GitHub resolves a reusable workflow's nested calls while parsing the caller, whether or not the job would run. Until
-# a v1 tag exists, a triggered workflow here that calls (through ./) one calling zoro16/ci-steps/.github/workflows/*@v1
-# is rejected as invalid; those runs belong in test/workflows (act only).
-while IFS=$'\x1f' read -r wf job path; do
-  bad "$wf" "job $job: $path calls zoro16/ci-steps/.github/workflows/*@v1, which GitHub resolves at parse time; move the job to test/workflows"
-done < <(jq -r '(map(select(.doc.jobs != null and ([.doc.jobs[] | .uses // empty | select(test("^zoro16/ci-steps/\\.github/workflows/"))] | length > 0)) | .file)) as $nested
-  | .[] | select(.file | startswith(".github/workflows/")) | select((.doc.on | type == "object" and has("workflow_call")) | not) | .file as $f
-  | (.doc.jobs // {}) | to_entries[] | select(.value.uses != null) | (.value.uses | ltrimstr("./")) as $p | select($nested | index($p))
-  | [$f, .key, $p] | join("\u001f")' <<<"$wfjson")
 
 # vuln-scan/common looks for secrets in the git history: in a shallow checkout it sees one commit and passes.
 while IFS=$'\x1f' read -r wf job; do
   bad "$wf" "job $job: vuln-scan/common needs actions/checkout with fetch-depth: 0 (or history: 'false')"
 done < <(jq -r '.[] | .file as $f | (.doc.jobs // {}) | to_entries[] | .key as $j | (.value.steps // []) as $s
-  | select(any($s[]; (.uses // "" | test("^(\\./|zoro16/ci-steps/)vuln-scan/common(@|$)")) and ((.with.history // true | tostring) != "false")))
+  | select(any($s[]; (.uses // "" | test("^(\\./|\\$/|zoro16/ci-steps/)vuln-scan/common(@|$)")) and ((.with.history // true | tostring) != "false")))
   | select(any($s[]; (.uses // "" | startswith("actions/checkout@")) and (.with["fetch-depth"] | tostring) == "0") | not)
   | [$f, $j] | join("\u001f")' <<<"$wfjson")
 

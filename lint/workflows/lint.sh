@@ -22,13 +22,17 @@ for f in .github/workflows/*.yml .github/workflows/*.yaml; do [[ -f $f ]] && git
 for f in .forgejo/workflows/*.yml .forgejo/workflows/*.yaml; do [[ -f $f ]] && forgejo+=("$f"); done
 rc=0
 
+# uses: $/path is this repository at the running commit (GitHub, July 2026). actionlint 1.7.12 doesn't know it yet
+# (rhysd/actionlint#711): its two messages about that are left out, and only those.
+self_repo=(-ignore 'specifying action "\$/[^"@]+" in invalid format because ref is missing'
+  -ignore 'reusable workflow call "\$/\.github/workflows/[^"@]+" at "uses" is not following the format')
 if [[ ${ACTIONLINT:-true} == true ]]; then
   if (( ${#github[@]} + ${#forgejo[@]} == 0 )); then
     echo "no workflows in .github/workflows or .forgejo/workflows: actionlint skipped"
   fi
   if (( ${#github[@]} > 0 )); then
     echo "::group::actionlint (${#github[@]} GitHub workflows)"
-    tool CI_STEPS_ACTIONLINT "$ACTIONLINT_IMAGE" -color "${github[@]}" || { rc=1; echo "::error::actionlint found problems (above)"; }
+    tool CI_STEPS_ACTIONLINT "$ACTIONLINT_IMAGE" -color "${self_repo[@]}" "${github[@]}" || { rc=1; echo "::error::actionlint found problems (above)"; }
     echo "::endgroup::"
   fi
   if (( ${#forgejo[@]} > 0 )); then

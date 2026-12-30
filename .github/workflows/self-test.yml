@@ -1419,10 +1419,8 @@ jobs:
         run: docker rm -f ci-steps-ldap ci-steps-kdc ci-steps-keycloak >/dev/null 2>&1 || true
 
   # Standard pipelines (reusable workflows), end to end (release jobs as dry runs). They call this repo's actions as
-  # zoro16/ci-steps/<path>@v1, which test/act.sh maps to this checkout. On GitHub that runs the published v1, not
-  # the commit under test, and fails until a v1 tag exists: so they run under act only for now.
+  # $/<path>, the commit under test. act doesn't know $/ yet: test/act.sh runs a copy of the checkout without it.
   standard-node:
-    if: github.actor == 'nektos/act'
     uses: ./.github/workflows/node.yml
     permissions: {contents: write, id-token: write, actions: read, security-events: write}
     with:
@@ -1432,7 +1430,6 @@ jobs:
       dry-run: true
 
   standard-go:
-    if: github.actor == 'nektos/act'
     uses: ./.github/workflows/go.yml
     permissions: {contents: write, id-token: write, actions: read, security-events: write}
     with:
@@ -1442,7 +1439,6 @@ jobs:
       dry-run: true
 
   standard-rust:
-    if: github.actor == 'nektos/act'
     uses: ./.github/workflows/rust.yml
     permissions: {contents: write, id-token: write, actions: read, security-events: write}
     with:
@@ -1452,7 +1448,6 @@ jobs:
       dry-run: true
 
   standard-ruby:
-    if: github.actor == 'nektos/act'
     uses: ./.github/workflows/ruby.yml
     permissions: {contents: write, id-token: write, actions: read, security-events: write}
     with:
@@ -1463,7 +1458,6 @@ jobs:
       dry-run: true
 
   standard-dotnet:
-    if: github.actor == 'nektos/act'
     uses: ./.github/workflows/dotnet.yml
     permissions: {contents: write, id-token: write, actions: read, security-events: write}
     with:
@@ -1473,7 +1467,6 @@ jobs:
       dry-run: true
 
   standard-terraform:
-    if: github.actor == 'nektos/act'
     uses: ./.github/workflows/terraform.yml
     permissions: {contents: write, actions: read, security-events: write}
     with:
@@ -1484,7 +1477,6 @@ jobs:
       dry-run: true
 
   standard-mobile:
-    if: github.actor == 'nektos/act'
     uses: ./.github/workflows/mobile.yml
     permissions: {contents: read, actions: read, security-events: write}
     with:
@@ -2507,7 +2499,7 @@ jobs:
 
   # deploy.yml end to end (no apply: the kubernetes job covers deploy/kubernetes against k3s).
   standard-deploy:
-    if: github.actor == 'nektos/act'
+    if: github.actor == 'nektos/act'  # needs the manifests repository the job before it left on the same disk
     needs: deploy-manifests
     uses: ./.github/workflows/deploy.yml
     permissions: {contents: read, id-token: write}
@@ -2537,7 +2529,6 @@ jobs:
 
   # Every chain must reach its release job: a skipped stage (codeql: false here) must not skip the rest.
   standard-chain:
-    if: github.actor == 'nektos/act'
     needs: [standard-node, standard-go, standard-rust, standard-ruby, standard-dotnet, standard-terraform]
     runs-on: ubuntu-latest
     steps:
@@ -2550,9 +2541,8 @@ jobs:
           echo "$TAGS"
           for t in $TAGS; do [[ $t == *=v[0-9]* ]] || { echo "::error::${t%%=*}: release job did not run"; exit 1; }; done
 
-  # Release (push, sign) is covered by the docker job against a local registry; here only the stage jobs run.
   standard-rescan:
-    if: github.actor == 'nektos/act'
+    if: github.actor == 'nektos/act'  # a new CVE in busybox must not stop a release of ci-steps
     uses: ./.github/workflows/rescan.yml
     permissions: {contents: read, packages: read, id-token: write, security-events: write}
     with:
@@ -2560,12 +2550,14 @@ jobs:
       tag: 1.37-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d
       codeql: false
 
+  # ci.yml, and through it docker.yml. Release (push, sign) is covered by the docker job against a local registry; here
+  # only the stage jobs run.
   standard-docker:
-    if: github.actor == 'nektos/act'
-    uses: ./.github/workflows/docker.yml
+    uses: ./.github/workflows/ci.yml
     permissions: {contents: write, packages: write, id-token: write, actions: read, security-events: write}
     with:
-      image: ghcr.io/example/unused
+      language: none
+      docker: true
       context: test/fixtures/docker
       structure-test-configs: test/fixtures/docker/container-structure-test.yaml
       compose-file: test/fixtures/docker/compose.yaml

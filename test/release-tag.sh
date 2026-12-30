@@ -16,7 +16,7 @@ for wf in promote mobile-release node go rust ruby dotnet terraform; do
     ([.steps[] | select(.id == "tag")][0] | [.uses, .if]),
     ([.steps[] | select(.id == "v")][0].if),
     ([.steps[] | select(.uses // "" | test("^actions/checkout@"))][0].with."fetch-depth")]' "$f")
-  want="[[\"zoro16/ci-steps/version/tag@v1\",\"github.ref_type == 'tag'\"],\"github.ref_type != 'tag'\",0]"
+  want="[[\"\$/version/tag\",\"github.ref_type == 'tag'\"],\"github.ref_type != 'tag'\",0]"
   if [[ $got == "$want" ]]; then echo "✓ $wf.yml: release tags through version/tag"
   else echo "✗ $wf.yml's version job: got $got, want $want (version/tag on tags, GitVersion otherwise, fetch-depth 0)"; n=$((n + 1)); fi
 done

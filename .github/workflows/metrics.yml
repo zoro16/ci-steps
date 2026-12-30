@@ -33,7 +33,7 @@ jobs:
       metrics: ${{ steps.dora.outputs.metrics }}
     steps:
       - id: dora
-        uses: zoro16/ci-steps/metrics/dora@v1
+        uses: $/metrics/dora
         with:
           environments: ${{ inputs.environments }}
           days: ${{ inputs.days }}

@@ -198,7 +198,7 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
       - id: manifests
-        uses: zoro16/ci-steps/deploy/manifests@v1
+        uses: $/deploy/manifests
         with:
           repository: ${{ inputs.manifests-repository }}
           token: ${{ steps.app.outputs.token || secrets.manifests-token }}
@@ -213,7 +213,7 @@ jobs:
           message: deploy ${{ steps.check.outputs.tag }} to ${{ inputs.environment }}
           url: ${{ inputs.manifests-url }}
       - if: inputs.argocd-application != ''
-        uses: zoro16/ci-steps/deploy/argocd-wait@v1
+        uses: $/deploy/argocd-wait
         with:
           server: ${{ inputs.argocd-server }}
           token: ${{ secrets.argocd-token }}
@@ -222,12 +222,12 @@ jobs:
           revision: ${{ steps.manifests.outputs.commit }}
           timeout: ${{ inputs.argocd-timeout }}
       - if: inputs.apply || inputs.flux-kustomization != ''
-        uses: zoro16/ci-steps/auth/aws@v1
+        uses: $/auth/aws
         with:
           role-to-assume: ${{ inputs.aws-role }}
           region: ${{ inputs.aws-region }}
       - if: inputs.apply || inputs.flux-kustomization != ''
-        uses: zoro16/ci-steps/auth/kubernetes@v1
+        uses: $/auth/kubernetes
         with:
           method: eks
           cluster: ${{ inputs.cluster }}
@@ -236,7 +236,7 @@ jobs:
       # A newer deploy may have landed since the push above, and applying now would undo it in the cluster: check again.
       - name: still the newest version
         if: inputs.apply && inputs.refuse-older
-        uses: zoro16/ci-steps/deploy/manifests@v1
+        uses: $/deploy/manifests
         with:
           repository: ${{ inputs.manifests-repository }}
           token: ${{ steps.app.outputs.token || secrets.manifests-token }}
@@ -249,13 +249,13 @@ jobs:
           refuse-older: 'true'
           url: ${{ inputs.manifests-url }}
       - if: inputs.apply
-        uses: zoro16/ci-steps/deploy/kubernetes@v1
+        uses: $/deploy/kubernetes
         with:
           manifests: ${{ steps.manifests.outputs.path }}/${{ inputs.overlay }}
           namespace: ${{ inputs.namespace }}
           timeout: ${{ inputs.timeout }}
       - if: inputs.flux-kustomization != ''
-        uses: zoro16/ci-steps/deploy/flux-wait@v1
+        uses: $/deploy/flux-wait
         with:
           kustomization: ${{ inputs.flux-kustomization }}
           helm-release: ${{ inputs.flux-helm-release }}
@@ -264,4 +264,4 @@ jobs:
           reconcile: ${{ inputs.flux-reconcile }}
           timeout: ${{ inputs.flux-timeout }}
       - if: always() && (inputs.apply || inputs.flux-kustomization != '')
-        uses: zoro16/ci-steps/auth/cleanup@v1
+        uses: $/auth/cleanup

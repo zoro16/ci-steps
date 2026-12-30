@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Every action a workflow or composite action here calls is this repository's own (./… or zoro16/ci-steps/…), a
+# Every action a workflow or composite action here calls is this repository's own (./…, $/… or zoro16/ci-steps/…), a
 # container (docker://…), or a repository listed in .github/allowed-actions.txt. Each listed one must still be used,
 # and must say who maintains it. Usage: test/allowed-actions.sh [ROOT] [LIST] (default: this repository and its list).
 # Generated fixtures (.ci-steps-fixtures, with workflows that call made-up actions on purpose) aren't checked.
@@ -27,7 +27,7 @@ while IFS= read -r hit; do
   file=${hit%%:*} rest=${hit#*:} lineno=${rest%%:*} ref=${rest#*:}
   ref=$(sed -E 's/^[[:space:]]*(-[[:space:]]*)?uses:[[:space:]]*//; s/[[:space:]]*(#.*)?$//; s/^["'\'']//; s/["'\'']$//' <<<"$ref")
   case $ref in
-    ./* | docker://*) continue ;;
+    ./* | \$/* | docker://*) continue ;;
   esac
   ref=${ref%%@*}
   if [[ $ref =~ ^https://([^/]+)/([^/]+)/([^/]+) ]]; then
