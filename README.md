@@ -484,7 +484,7 @@ Secrets reach only the job that uses them. The keystore goes to a signing job th
 
 What each store needs:
 - **Google Play:** a service account with release permissions in Play Console, and its JSON key. The API can't create an app, so upload the first build by hand.
-- **AppGallery:** an AppGallery Connect API client (client ID and secret). If the app uses Google Play services, give it a `huawei` product flavor that uses HMS and set `huawei-flavor`. AAB uploads need AppGallery's app signing; otherwise set `appgallery-format: apk`.
+- **AppGallery:** an AppGallery Connect API client (client ID and secret). If the app uses Google Play services, give it a `huawei` product flavor that uses HMS and set `huawei-flavor`. If that flavor has its own applicationId, give it to `mobile-release.yml` as `appgallery-package-name`. AAB uploads need AppGallery's app signing; otherwise set `appgallery-format: apk`.
 - **App Store:** an App Store Connect API key (key ID, issuer ID, `.p8`). For manual signing, also a distribution certificate (`.p12`) and the provisioning profiles. iOS jobs need a macOS runner; `runs-on-macos` picks it.
 
 Status: the Android actions ran locally on a fixture app (AGP 9 and 8). The store uploads ran against stubs of the three APIs. `build/ios`, `unit-test/ios` and the emulator haven't run yet, so expect fixes on an app's first iOS build.

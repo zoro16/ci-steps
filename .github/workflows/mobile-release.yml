@@ -28,6 +28,10 @@ on:
         description: Android applicationId (google-play, appgallery).
         type: string
         default: ''
+      appgallery-package-name:
+        description: The applicationId on AppGallery, when the Huawei flavor has its own (an applicationIdSuffix). Empty = package-name.
+        type: string
+        default: ''
       bundle-id:
         description: iOS bundle identifier (app-store).
         type: string
@@ -131,10 +135,12 @@ jobs:
         env:
           STORES: ${{ inputs.stores }}
           PACKAGE_NAME: ${{ inputs.package-name }}
+          APPGALLERY_PACKAGE_NAME: ${{ inputs.appgallery-package-name || inputs.package-name }}
           BUNDLE_ID: ${{ inputs.bundle-id }}
         run: |
           for s in ${STORES//,/ }; do
-            case $s in google-play|appgallery) [[ -n $PACKAGE_NAME ]] || { echo "::error::store $s needs package-name"; exit 1; } ;;
+            case $s in google-play) [[ -n $PACKAGE_NAME ]] || { echo "::error::store $s needs package-name"; exit 1; } ;;
+              appgallery) [[ -n $APPGALLERY_PACKAGE_NAME ]] || { echo "::error::store $s needs package-name or appgallery-package-name"; exit 1; } ;;
               app-store) [[ -n $BUNDLE_ID ]] || { echo "::error::store app-store needs bundle-id"; exit 1; } ;;
               *) echo "::error::stores: unknown store '$s' (google-play, appgallery, app-store)"; exit 1 ;;
             esac
@@ -240,7 +246,7 @@ jobs:
           echo "file=$1" >>"$GITHUB_OUTPUT"
       - uses: $/release/appgallery
         with:
-          package-name: ${{ inputs.package-name }}
+          package-name: ${{ inputs.appgallery-package-name || inputs.package-name }}
           file: ${{ steps.file.outputs.file }}
           submit: 'true'
           remark: Release ${{ needs.version.outputs.semver }}

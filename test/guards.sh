@@ -209,6 +209,14 @@ if rescan api/v '{"tag_name": "web/v3.1.0"}' '[{"tag_name": "web/v3.1.0"}, {"tag
   pass "rescan.yml in a monorepo: this project's newest release"; else fail "rescan monorepo: $(cat "$work/log" "$work/out")"; fi
 refused "rescan.yml: another project's releases only" 'no GitHub release api/vX.Y.Z' rescan api/v '{"tag_name": "web/v3.1.0"}' '[{"tag_name": "web/v3.1.0"}]'
 
+# mobile-release.yml: each store has the names it needs before anything is released
+step mobile-release.yml 'name: check inputs'
+stores() { env STORES="$1" PACKAGE_NAME="$2" APPGALLERY_PACKAGE_NAME="$3" BUNDLE_ID="$4" "$BASH" -e -o pipefail "$work/step.sh" >"$work/log" 2>&1; }
+if stores 'google-play, appgallery' com.acme.app com.acme.app.huawei '' && stores appgallery '' com.acme.app.huawei '' && stores app-store '' '' com.acme.app; then
+  pass "mobile-release.yml: a package name for each store"; else fail "mobile-release stores: $(cat "$work/log")"; fi
+refused "mobile-release.yml: Google Play without its package name" 'store google-play needs package-name' stores google-play '' com.acme.app.huawei ''
+refused "mobile-release.yml: AppGallery without one" 'store appgallery needs package-name' stores appgallery '' '' ''
+
 # --- no checkout, no tree; and a process that has ended isn't running
 # shellcheck disable=SC2016 # expanded by the inner bash
 if got=$(cd "$work/scan" && GIT_CEILING_DIRECTORIES=$work "$BASH" -c 'source "$1/lib/common.sh"; t=$(tree_tag) || exit 1; echo "$t"' _ "$root" 2>/dev/null); then fail "tree_tag without a repository: '$got'"
