@@ -10,7 +10,7 @@ root=$PWD
 YQ=mikefarah/yq:4.55.1@sha256:fa87b3ad7c976c0bed64906caf15d7038da29b47d70259a613aa7694de6dc71b
 yq() { if [[ -n ${YQ_BIN:-} ]]; then command "$YQ_BIN" "$@"; else docker run --rm -i -v "$PWD:/w:ro" -w /w "$YQ" "$@"; fi; }
 n=0
-for wf in promote mobile-release node go rust ruby dotnet terraform; do
+for wf in promote mobile-release node go rust ruby dotnet terraform docker; do
   f=.github/workflows/$wf.yml
   got=$(yq -o=json -I=0 '.jobs.version | [
     ([.steps[] | select(.id == "tag")][0] | [.uses, .if]),

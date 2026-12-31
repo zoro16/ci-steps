@@ -87,6 +87,9 @@ class H(BaseHTTPRequestHandler):
 
     # ---------------------------------------------------------------- routes
     def route(self, m, path, q, raw):
+        if path == "/_state" and m == "POST":  # the test sets the stage
+            S.update(json.loads(raw))
+            return self.send(204)
         if path == "/_state":  # for the test's assertions
             keep = lambda v: {k: x for k, x in v.items() if k != "data"} if isinstance(v, dict) else v
             st = {k: ({i: keep(x) for i, x in v.items()} if isinstance(v, dict) else v) for k, v in S.items() if k not in ("asc_files",)}
@@ -266,10 +269,18 @@ class H(BaseHTTPRequestHandler):
             r = body["data"]["relationships"]
             s = S["asc_submissions"][r["reviewSubmission"]["data"]["id"]]
             vid = r["appStoreVersion"]["data"]["id"]
+            if S.get("asc_refuse_item"):
+                return self.send(409, {"errors": [{"status": "409", "code": "STATE_ERROR.ENTITY_STATE_INVALID", "detail": "appStoreVersions with id v1 cannot be reviewed"}]})
             if vid in s["items"]:
                 return self.send(409, {"errors": [{"status": "409", "detail": "already added"}]})
             s["items"].append(vid)
             return self.send(201, {"data": {"type": "reviewSubmissionItems", "id": "i1"}})
+        ms = re.match(r"^/v1/reviewSubmissions/(\w+)/items$", path)
+        if ms and m == "GET":  # relationships carry data only for what include= names
+            inc = q.get("include") == "appStoreVersion"
+            rel = lambda i: {"appStoreVersion": {"data": {"type": "appStoreVersions", "id": i}} if inc and i.startswith("v") else {}}
+            return self.send(200, {"data": [{"type": "reviewSubmissionItems", "id": f"item-{i}", "attributes": {"state": "READY_FOR_REVIEW"}, "relationships": rel(i)}
+                                            for i in S["asc_submissions"][ms.group(1)]["items"]]})
         ms = re.match(r"^/v1/reviewSubmissions/(\w+)$", path)
         if ms and m == "PATCH":
             s = S["asc_submissions"][ms.group(1)]
@@ -277,7 +288,8 @@ class H(BaseHTTPRequestHandler):
                 return self.send(409, {"errors": [{"status": "409", "detail": "no items to submit"}]})
             s["state"] = "WAITING_FOR_REVIEW"
             for vid in s["items"]:
-                S["asc_versions"][vid]["state"] = "WAITING_FOR_REVIEW"
+                if vid in S["asc_versions"]:
+                    S["asc_versions"][vid]["state"] = "WAITING_FOR_REVIEW"
             return self.send(200, {"data": {"type": "reviewSubmissions", "id": ms.group(1)}})
         return self.send(404, {"errors": [{"status": "404", "detail": f"stub: no App Store Connect route {m} {path}"}]})
 

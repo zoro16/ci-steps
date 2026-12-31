@@ -2,7 +2,7 @@
 
 Reusable GitHub Actions **composite actions**, one per CI step (they run on Forgejo Actions too, see [Forgejo](#forgejo)). You choose which steps run and in what order. See [PLAN.md](PLAN.md) for the full roadmap.
 
-> **Status: released as `v1`** (`v1.0.0` to `v1.11.0`; `v1` follows the newest). Names, inputs and outputs are fixed for `v1`: `test/compat.sh` fails CI on any breaking change against the last release, and `self-release.yml` moves `v1` only to a commit whose self-test run passed. Pin `@v1`, or a commit SHA with its version as a comment (`@<sha> # v1.6.0`) and let Dependabot or Renovate bump it.
+> **Status: released as `v1`** (`v1.0.0` to `v1.11.1`; `v1` follows the newest). Names, inputs and outputs are fixed for `v1`: `test/compat.sh` fails CI on any breaking change against the last release, and `self-release.yml` moves `v1` only to a commit whose self-test run passed. Pin `@v1`, or a commit SHA with its version as a comment (`@<sha> # v1.6.0`) and let Dependabot or Renovate bump it.
 >
 > **What has been tested where:**
 > - **The self-test, on GitHub-hosted runners and under [nektos/act](https://github.com/nektos/act):** every action except the cloud logins, against real servers where it matters: OpenBao, Vault, OpenLDAP, an MIT KDC, Keycloak, k3s, Argo CD, Flux, a registry and a NuGet feed.
@@ -52,7 +52,7 @@ Reusable GitHub Actions **composite actions**, one per CI step (they run on Forg
 | **Node.js** | |
 | `setup/node` | Node (from `.nvmrc`/`.node-version` or LTS) and install via npm/pnpm/yarn, detected from the lockfile |
 | `lint/node` · `unit-test/node` · `integration-test/node` | Run `lint` / `test` / `test:integration` scripts (or a `command`) |
-| `static-analysis/node` | `typecheck` script (or `tsc --noEmit`) + CodeQL |
+| `static-analysis/node` | `typecheck` script (or `tsc`: `--noEmit`, or `--build` when `tsconfig.json` has `references`) + CodeQL |
 | `vuln-scan/node` | `npm`/`pnpm`/`yarn audit`, gated at `high` |
 | `release/npm` | Set version, publish with trusted publishing (OIDC) or a token, `next` tag for pre-releases. A package keeps its visibility unless you set `access`; provenance for public packages of public repositories |
 | **Go** | |
@@ -310,7 +310,7 @@ Write the exact prefix, not a wildcard for the ids (`repo:acme*/infra*:…` also
 
 Two ways into GCP from a workflow, both keyless:
 
-- **`auth/gcp`**: GitHub OIDC → Workload Identity → a service account (impersonation). Lock the provider to your organisation (`attribute_condition = "assertion.repository_owner_id == '<numeric id>'"`; the numeric id survives an org rename) and bind each service account to one repository **and GitHub Environment** (`principal://…/subject/repo:<org>@<org id>/<repo>@<repo id>:environment:<env>`, or `repo:<org>/<repo>:environment:<env>`: [two formats](#the-sub-claim-two-formats)). Only jobs that run in that environment can impersonate it, so pull requests and other branches can't; protect the environment (required reviewers, deployment branches). Every ci-steps job that authenticates takes `environment` (`docker.yml`'s release job, `deploy-gce.yml`, `deploy.yml`).
+- **`auth/gcp`**: GitHub OIDC → Workload Identity → a service account (impersonation). Lock the provider to your organisation (`attribute_condition = "assertion.repository_owner_id == '<numeric id>'"`; the numeric id survives an org rename) and bind each service account to one repository **and GitHub Environment** (`principal://…/subject/repo:<org>@<org id>/<repo>@<repo id>:environment:<env>`, or `repo:<org>/<repo>:environment:<env>`: [two formats](#the-sub-claim-two-formats)). Only jobs that run in that environment can impersonate it, so pull requests and other branches can't; protect the environment (required reviewers, deployment branches and tags). Every ci-steps job that authenticates takes `environment` (`docker.yml`'s release job, `deploy-gce.yml`, `deploy.yml`).
 - **`auth/gcp-ssh`** (after `auth/gcp`): SSH to VMs through **IAP with OS Login** as that service account. A fresh key is registered with OS Login for `ttl` and removed by `auth/cleanup`; host keys come from the VM's guest attributes. The service account needs `roles/iap.tunnelResourceAccessor` and `roles/compute.osAdminLogin` on the VMs it deploys to (not project-wide), `roles/compute.viewer`, and `roles/iam.serviceAccountUser` on each VM's own service account. `deploy-gce.yml` with `method: iap-ssh` and `compose-dir` deploys this way, with nothing installed on the VM; `method: agent` (below) needs `compute.instances.setMetadata` instead of SSH.
 
 ### SSH keys for private git dependencies
@@ -422,7 +422,7 @@ jobs:
       app-private-key: ${{ secrets.MANIFESTS_APP_KEY }}
 ```
 
-The `permissions` are the most any job inside asks for (GitHub checks that before running); the stage jobs themselves only get `contents: read` (plus `security-events: write` for SARIF), and secrets only reach the jobs that push, deploy or release. Each deploy runs in a GitHub Environment (`dev`, `staging`, `production`; renamable with `*-environment`): add required reviewers there to gate staging or production, and trust that environment in each AWS role. `ci.yml`, `cd.yml` and `release.yml` are built from `<language>.yml`, `docker.yml`, `deploy.yml` and `promote.yml`, which you can also call yourself for a different shape.
+The `permissions` are the most any job inside asks for (GitHub checks that before running); the stage jobs themselves only get `contents: read` (plus `security-events: write` for SARIF), and secrets only reach the jobs that push, deploy or release. Each deploy runs in a GitHub Environment (`dev`, `staging`, `production`; renamable with `*-environment`): add required reviewers there to gate staging or production, and trust that environment in each AWS role. If you limit `production` to certain branches, allow the release tags too. `ci.yml`, `cd.yml` and `release.yml` are built from `<language>.yml`, `docker.yml`, `deploy.yml` and `promote.yml`, which you can also call yourself for a different shape.
 
 How the pieces fit:
 - **Overlays pin the digest.** `deploy/manifests` sets `images: [{name: api, newName: <ECR repo>, newTag: <version>, digest: sha256:…}]` in the overlay's `kustomization.yaml`; kustomize then runs `<repo>@<digest>`, so a moved tag can't change what runs. Dev and staging are pushed to the manifests repo (retrying if another deploy pushed first); production is a pull request.
@@ -457,12 +457,15 @@ Releases follow GitHub Flow (trunk-based). Everything merges to `main`, CD deplo
 - **The tag is the version.** `v1.4.0` releases 1.4.0; `tag-prefix` sets the `v` (`api/v` in a monorepo).
 - **A version belongs to one commit.** Releasing a version whose tag or release is of another commit fails. In a monorepo (a `tag-prefix` with a `/`) it is a warning, because commits outside the project keep its version.
 - **The tag must be on a commit of `main`.** `version/tag` refuses any other tag, because CI and CD never ran on its commit.
+- **An environment limited to `main` refuses the release,** because the job runs on the tag. Under the environment's *Deployment branches and tags*, allow the branch `main` and the tags `v*` (`api/v*` in a monorepo): `production`, `stores`, or whichever your release names.
 - **What a tag releases:**
   - Images: the digest that staging ran is promoted, and production is a pull request in the manifests repository.
   - Packages: the stages run again on the tagged commit before publishing.
   - Mobile apps: the store builds CD uploaded for that commit are promoted.
 - **Protect `refs/tags/v*` with a ruleset**, so only release managers can create release tags.
 - **A production branch still works**, for repositories that haven't moved: use `on: {push: {branches: [production]}}`, and copy `examples/GitVersion.yml` so its releases get plain versions.
+
+**A project that already has versions** needs a release tag before its first run. GitVersion counts from the newest one, and without any it starts at 0.0.1: `cd.yml` would then build 0.0.1-58 and refuse to deploy that over the 1.7.0 that is running, and the App Store doesn't take a version below the live one. So tag the commit that is live, `git tag v1.7.0 <commit>` (`api/v1.7.0` in a monorepo), and push the tag; the next build is 1.7.1-N. Use a commit from before `release.yml` was added: GitHub runs the workflows of the tagged commit, so nothing is released. Where the live commit is unknown, `next-version: 1.7.1` in `GitVersion.yml` does the same.
 
 `test/release-tag.sh` checks `version/tag`, and that every release workflow uses it.
 
@@ -480,7 +483,7 @@ Releases follow GitHub Flow (trunk-based). Everything merges to `main`, CD deplo
 
   The tag must be the X.Y.Z that CD built, because it is fixed inside the builds. CD records it, and a release with another number stops before any store. To go from 1.4.1 to 1.5.0, get CD to build 1.5.0 first: merge with `+semver: minor` in the commit message.
 
-Secrets reach only the job that uses them. The keystore goes to a signing job that checks out no code and builds nothing, and each store's key goes to its upload job; put them in the `stores` environment, with required reviewers where your plan has them. iOS can't work that way, because Xcode signs while it builds. So on CD the iOS build job gets the certificate and profiles, while on pull requests it gets nothing and builds for the simulator. Expo apps build on the runner after `expo prebuild`, with no EAS account. Versions set in `app.json` or `build.gradle` are overridden by CI's values, and no project file is changed.
+Secrets reach only the job that uses them. The keystore goes to a signing job that checks out no code and builds nothing, and each store's key goes to its upload job; put them in the `stores` environment, with required reviewers where your plan has them. If you limit that environment, allow the branch `main` for CD and the tags `v*` for the release. The notify jobs run in no environment, so `NOTIFY_WEBHOOKS` must be a repository secret. iOS can't work that way, because Xcode signs while it builds. So on CD the iOS build job gets the certificate and profiles, while on pull requests it gets nothing and builds for the simulator. Expo apps build on the runner after `expo prebuild`, with no EAS account. Versions set in `app.json` or `build.gradle` are overridden by CI's values, and no project file is changed.
 
 What each store needs:
 - **Google Play:** a service account with release permissions in Play Console, and its JSON key. The API can't create an app, so upload the first build by hand.
@@ -549,7 +552,7 @@ Otherwise nothing is applied, and the run says to plan and apply by hand. This w
 | `plan TARGET --report FILE -- ARGS` | plan; write a Markdown report to FILE, and `changed=true\|false`, `summary=…` and `plan_id=…` to `GITHUB_OUTPUT` |
 | `apply TARGET --plan-id ID --report FILE -- ARGS` | plan again, and apply only if the plan's id is still ID; the same outputs |
 
-A plan id is a fingerprint of the plan's changes, so the same changes give the same id. No plan file is kept between the plan and the apply: it holds secrets in plain text, and the apply plans again anyway. `tf-vars` (`TF_VAR_<name>=<value>` lines) reaches only the driver. For production, pin the workflow by commit (`terraform-stacks.yml@<sha> # v1.11.0`); the actions it calls are of that same commit, as in every standard pipeline. GitHub only: the plan comments and reviews have no Forgejo version yet.
+A plan id is a fingerprint of the plan's changes, so the same changes give the same id. No plan file is kept between the plan and the apply: it holds secrets in plain text, and the apply plans again anyway. `tf-vars` (`TF_VAR_<name>=<value>` lines) reaches only the driver. For production, pin the workflow by commit (`terraform-stacks.yml@<sha> # v1.11.1`); the actions it calls are of that same commit, as in every standard pipeline. GitHub only: the plan comments and reviews have no Forgejo version yet.
 
 Status: tested against a stub driver and stubs of the GitHub API, OIDC and STS, and locally against a real driver with a stub `terraform`. It hasn't signed in to AWS yet.
 

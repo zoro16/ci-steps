@@ -1,7 +1,8 @@
 # Copy to .github/workflows/cd.yml: every merge to main builds, signs and uploads both apps to the stores' testers
 # (Play internal track, TestFlight, the AppGallery draft). release.yml next to this file later promotes these very
 # builds. Each build number is the commit count on main (plus build-number-offset): keep main's history linear and
-# never rewrite it. Store the secrets in an environment (here: stores) with the default branch as its only branch.
+# never rewrite it. Store the secrets in an environment (here: stores). If you limit it, allow the branch main and the
+# tags v*, because release.yml runs on the tag. NOTIFY_WEBHOOKS must be a repository secret: that job has no environment.
 name: cd
 on: {push: {branches: [main]}}
 concurrency: {group: mobile-cd, cancel-in-progress: false}   # one upload at a time: build numbers only go up

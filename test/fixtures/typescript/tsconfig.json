@@ -1,0 +1,5 @@
+{
+  // Only a list of projects, as in Vite's React template: plain tsc checks no file at all.
+  "files": [],
+  "references": [{ "path": "./tsconfig.app.json" }]
+}

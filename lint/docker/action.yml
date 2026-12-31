@@ -1,5 +1,5 @@
 name: ci-steps/lint/docker
-description: Lint Dockerfiles with hadolint (uses .hadolint.yaml in the working directory if present).
+description: Lint Dockerfiles with hadolint (uses .hadolint.yaml or .hadolint.yml in the working directory if present).
 inputs:
   dockerfiles:
     description: Newline-separated Dockerfile paths.
@@ -19,15 +19,22 @@ runs:
       run: |
         set -euo pipefail
         HADOLINT=hadolint/hadolint:v2.16.1@sha256:e34c5043282e5d76212d5aff8e0cf002fb9348d6ccf19bd487b4a4675a16ff6d
-        # Dockerfile and config go in on stdin/env, not bind mounts, so this also works with docker-in-docker runners.
-        cfg=()
-        if [[ -f .hadolint.yaml ]]; then cfg=(-e "HADOLINT_CONFIG_INLINE=$(cat .hadolint.yaml)"); fi
+        # The Dockerfile goes in on stdin and the config is copied in, not bind mounts, so this also works with
+        # docker-in-docker runners. The image is empty but for hadolint: / is the only directory to copy to.
+        cfg=''
+        for c in .hadolint.yaml .hadolint.yml; do if [[ -f $c ]]; then cfg=$c; break; fi; done
+        if [[ -n $cfg ]]; then echo "config: $cfg"; fi
+        lint() { # Dockerfile
+          local id
+          id=$(docker create --rm -i "$HADOLINT" hadolint ${cfg:+--config /hadolint.yaml} --failure-threshold "$THRESHOLD" --format tty -) || return 1
+          if [[ -n $cfg ]] && ! docker cp "$cfg" "$id:/hadolint.yaml" >/dev/null; then docker rm -f "$id" >/dev/null; return 1; fi
+          docker start -ai "$id" <"$1"
+        }
         rc=0
         while IFS= read -r f; do
           [[ -z $f ]] && continue
           echo "::group::hadolint $f"
-          docker run --rm -i ${cfg[@]+"${cfg[@]}"} "$HADOLINT" hadolint --failure-threshold "$THRESHOLD" --format tty - <"$f" \
-            | sed "s|^-:|$f:|" || rc=1
+          lint "$f" | sed "s|^-:|$f:|" || rc=1
           echo "::endgroup::"
         done <<<"$DOCKERFILES"
         exit $rc

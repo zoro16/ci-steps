@@ -38,12 +38,23 @@ CI_STEPS_VERSION_CODE=$code CI_STEPS_VERSION_NAME=$name gradle_run "$dir" "${tas
 
 out=$RUNNER_TEMP/android-dist && rm -rf "$out" && mkdir -p "$out"
 outputs=$dir/$MODULE/build/outputs
-# newest-first: the file this build wrote, not one an earlier build left behind.
-pick() { find "$outputs/$1" -name "*.$2" -newer "$mark" -not -name '*-unaligned*' 2>/dev/null | grep -F "/$variant/" | head -1; }
+# built KIND: the files this build wrote (not what an earlier one left behind). Gradle puts a bundle in
+# bundle/huaweiRelease/ and an APK in apk/huawei/release/. Without a flavor, assembleRelease builds every flavor's APK.
+built() {
+  local path="$outputs/bundle/$variant/*.aab"
+  if [[ $1 == apk && -n $FLAVOR ]]; then path="$outputs/apk/$FLAVOR/$BUILD_TYPE/*.apk"
+  elif [[ $1 == apk ]]; then path="$outputs/apk*/$BUILD_TYPE/*.apk"; fi
+  find "$outputs" -path "$path" -newer "$mark" -not -name '*-unaligned*' 2>/dev/null | sort || true
+}
 files=''
 for kind in "${kinds[@]}"; do
-  if [[ $kind == aab ]]; then f=$(pick bundle aab); else f=$(pick apk apk); fi
-  [[ -n $f ]] || die "Gradle wrote no .$kind for variant $variant under $outputs"
+  found=$(built "$kind")
+  [[ -n $found ]] || die "Gradle wrote no .$kind for variant $variant under $outputs"
+  f=$(sed -n '/universal/{p;q;}' <<<"$found"); f=${f:-${found%%$'\n'*}}
+  if [[ $found == *$'\n'* ]]; then
+    others=''; while IFS= read -r x; do [[ $x == "$f" ]] || others+=" ${x##*/}"; done <<<"$found"
+    echo "::warning::Gradle wrote several .$kind files, only ${f##*/} is used, not$others: set flavor, or turn ABI splits off or universalApk on"
+  fi
   v=$(android_version "$f") || die "can't read the manifest of $f"
   read -r got_code got_name id <<<"$v"
   [[ $got_code == "$code" && $got_name == "$name" ]] \

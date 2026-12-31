@@ -78,7 +78,7 @@ refuse_older() {
   else now=$(yq '[.images[]? | select(.name == strenv(NAME)) | .newTag // ""] | .[0] // ""' "$k") || die "can't read the tag in $k"; fi
   now=${now%%@*}  # 1.2.3@sha256:... of a chart without a digest key
   if version_lt "$TAG" "$now"; then
-    die "$OVERLAY already runs $now, newer than $TAG: nothing was changed. An older run finished late or was run again. To go back to $TAG on purpose, deploy it without refuse-older (deploy.yml) or change $k."
+    die "$OVERLAY already runs $now, newer than $TAG: nothing was changed. An older run finished late or was run again, or $now was released before this repository had release tags (then tag it on main: README, \"A project that already has versions\"). To go back to $TAG on purpose, deploy it without refuse-older (deploy.yml) or change $k."
   fi
 }
 msg=${MESSAGE:-"deploy $NAME ${TAG:-${DIGEST:-$NEW_NAME}} to $OVERLAY"}

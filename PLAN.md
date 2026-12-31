@@ -222,7 +222,7 @@ Callers copy from [`examples/`](examples/), which CI lints and runs. The README'
 | 2 ✅ | Full stage set for the **two most-used languages** (Node.js + Docker), plus `auth/registry` and the cloud auth (aws/azure/gcp) you actually use | Two real repos migrated |
 | 3 ✅ | Fix the input conventions from phase 2 pain points | Conventions written down and checked in CI |
 | 4 ✅ | Remaining languages (mostly copy-and-adapt), Docker, `auth/kerberos`, `auth/ldap`, `auth/oidc-exchange`, `auth/kubernetes` | All matrix cells that apply are filled (mobile native builds: added 2026-12-23) |
-| → v1 ✅ | Push; GitHub CI green; one real repo per language family migrated; tag `v1` | Tagged (`v1.0.0` to `v1.11.0`). Met: self-test on GitHub, the sandbox image path (OIDC, cosign). Not met: CodeQL / SARIF upload (private repo, see §13), one real repo per language family |
+| → v1 ✅ | Push; GitHub CI green; one real repo per language family migrated; tag `v1` | Tagged (`v1.0.0` to `v1.11.1`). Met: self-test on GitHub, the sandbox image path (OIDC, cosign). Not met: CodeQL / SARIF upload (private repo, see §13), one real repo per language family |
 | 5 ✅ | Optional standard pipelines (reusable workflows) per language | Each tested end to end under act (release as a dry run) |
 
 Not every cell of the 8 languages × 9 stages matrix applies (e.g. deploy for a Terraform module or library crate). Build only the cells someone needs.
@@ -526,3 +526,10 @@ Two follow-ups from the security review: a registry image is scanned on every pl
 - **Hardening:** secrets no longer appear among a program's arguments; the Terraform driver doesn't get the job's environment files; corepack and npm are installed at exact versions; the packages of `dotnet.yml` and `ruby.yml` are built without a cache; `auth/vault` warns about plain http.
 - **`test/act.sh lint` works again:** a stopped ssh-agent stays a zombie in act's container and counted as running, and `test/compat.sh` mounted a directory the Docker host doesn't have.
 - **Callers may notice:** `trivy.yaml` is ignored; a release tag must be on a commit `main` itself was at; the pull request branches of `deploy/manifests` have new names; jobs end after two hours.
+
+**Ten gaps of v1.11.0 (2026-12-31):** the most serious results of the next review. Each fix has a test that fails on the old code, and the self-test runs five of them with the real tools.
+- **Broken by v1.11.0:** an integration test that leaves a process in the background (`./server &`) held its step until that process ended, because `lib/run.sh` piped the output to `tee`. The unit tests and the emulator tests had this before. `logged` in `lib/common.sh` ends with the command.
+- **Released the wrong thing:** `release/crate` without `package` set the version of the workspace's first crate and published this directory's with its old one; `release/nuget` packed the version a project sets itself, and `--skip-duplicate` hid it; `docker.yml` released a tag that isn't on the default branch; `release/app-store` took every 409 for "already in the submission" and submitted whatever else was in it.
+- **Checked nothing:** `static-analysis/node` ran `tsc --noEmit` on a `tsconfig.json` that only lists projects; `lint/docker` passed `.hadolint.yaml` in a variable hadolint doesn't read.
+- **Didn't work:** `build/android` looked for a flavor's APK where Gradle puts only bundles; the mobile example limited the `stores` environment to `main`, which shuts out the release tag; a project with versions but no release tags couldn't make its first deploy, and nothing said how to start.
+- **Callers may notice:** rules in `.hadolint.yaml` and errors in referenced TypeScript projects count now; `tsc --build` writes what those projects emit; a NuGet package of another version fails the release (a warning when others have the right one).
