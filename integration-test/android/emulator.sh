@@ -57,5 +57,5 @@ echo "emulator booted: $image ($DEVICE)"
 cd "${WORKING_DIRECTORY:-.}"
 echo "+ $COMMAND"
 status=0
-bash -euo pipefail -c "$COMMAND" 2>&1 | tee "$TEST_LOG" || status=$?
+logged bash -euo pipefail -c "$COMMAND" || status=$?  # ends with COMMAND, also when Metro still runs in the background
 exit "$status"

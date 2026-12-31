@@ -1,7 +1,7 @@
 name: ci-steps/release/nuget
 description: >
-  dotnet pack with the given version and push the packages to NuGet. With no api-key it uses nuget.org trusted
-  publishing (OIDC, needs id-token write and the policy configured on nuget.org). Run setup/dotnet first.
+  dotnet pack with the given version and push the packages to NuGet; fails when no package has that version. With no
+  api-key it uses nuget.org trusted publishing (OIDC, needs id-token write and the policy configured on nuget.org). Run setup/dotnet first.
 inputs:
   version:
     description: SemVer, e.g. steps.version.outputs.semver
@@ -55,6 +55,18 @@ runs:
         fi
         read_lines pkgs < <(find "$out" -name '*.nupkg' | sort)
         [[ ${#pkgs[@]} -gt 0 ]] || die "dotnet pack produced no packages (IsPackable=false everywhere?)"
+        # A project that sets PackageVersion itself (or a .nuspec) keeps its own version, and --skip-duplicate would
+        # make pushing the old one again look like a release. The + part of a version isn't in the file name.
+        v=$(tr '[:upper:]' '[:lower:]' <<<"${VERSION%%+*}") right=0 other=''
+        for p in "${pkgs[@]}"; do
+          case $(basename "$p" | tr '[:upper:]' '[:lower:]') in
+            *".$v.nupkg" | *".$v.symbols.nupkg") right=1 ;;
+            *) other+=" $(basename "$p")" ;;
+          esac
+        done
+        why="Does the project set PackageVersion? Use Version, or leave both out."
+        [[ $right == 1 ]] || die "no package has version $VERSION:$other. $why"
+        [[ -z $other ]] || echo "::warning::not version $VERSION:$other. $why"
         { echo 'packages<<EOF'; printf '%s\n' "${pkgs[@]}"; echo EOF; } >>"$GITHUB_OUTPUT"
     - shell: bash
       env:

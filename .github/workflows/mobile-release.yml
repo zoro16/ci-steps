@@ -77,7 +77,7 @@ on:
         type: boolean
         default: true
       environment:
-        description: GitHub Environment for the store jobs (required reviewers, environment secrets).
+        description: GitHub Environment for the store jobs (required reviewers, environment secrets). If it is limited to certain refs, it must allow main and the release tags.
         type: string
         default: ''
       notify-on:

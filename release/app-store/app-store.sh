@@ -180,15 +180,24 @@ if [[ $(jq -r '[.[] | select(.state != "READY_FOR_REVIEW")] | length' <<<"$open"
   die "a review submission is already $(jq -r '[.[] | select(.state != "READY_FOR_REVIEW") | .state][0]' <<<"$open") for this app: wait for it, or cancel it in App Store Connect"
 fi
 submission=$(jq -r '.[0].id // empty' <<<"$open")
+was_open=$submission
 if [[ -z $submission ]]; then
   asc POST "$api/v1/reviewSubmissions" "$(jq -cn --arg app "$app" '{data: {type: "reviewSubmissions", attributes: {platform: "IOS"},
     relationships: {app: {data: {type: "apps", id: $app}}}}}')" || die "create a review submission: $(api_error)"
   submission=$(jq -er .data.id <<<"$API_BODY") || die "no reviewSubmission id"
 fi
-if ! asc POST "$api/v1/reviewSubmissionItems" "$(jq -cn --arg s "$submission" --arg v "$version_id" '{data: {type: "reviewSubmissionItems",
-  relationships: {reviewSubmission: {data: {type: "reviewSubmissions", id: $s}}, appStoreVersion: {data: {type: "appStoreVersions", id: $v}}}}}')"; then
-  [[ $HTTP_STATUS == 409 ]] || die "add version $VERSION to the submission: $(api_error) - is the version's metadata (What's New, screenshots) complete?"
+# A submission that was open already may hold this version (a run that stopped here), or only other things, such as an
+# in-app event: those must not go to review without it. So look, and take no refusal for "already added".
+added=''
+if [[ -n $was_open ]]; then
+  asc GET "$api/v1/reviewSubmissions/$submission/items?include=appStoreVersion&limit=200" || die "list the submission's items: $(api_error)"
+  added=$(jq -r --arg v "$version_id" '[.data[]? | select(.attributes.state != "REMOVED" and .relationships.appStoreVersion.data.id == $v)] | .[0].id // empty' <<<"$API_BODY")
+fi
+if [[ -n $added ]]; then
   echo "version $VERSION is already in the submission"
+elif ! asc POST "$api/v1/reviewSubmissionItems" "$(jq -cn --arg s "$submission" --arg v "$version_id" '{data: {type: "reviewSubmissionItems",
+  relationships: {reviewSubmission: {data: {type: "reviewSubmissions", id: $s}}, appStoreVersion: {data: {type: "appStoreVersions", id: $v}}}}}')"; then
+  die "add version $VERSION to the submission: $(api_error) - is the version's metadata (What's New, screenshots) complete?"
 fi
 asc PATCH "$api/v1/reviewSubmissions/$submission" "$(jq -cn --arg s "$submission" '{data: {type: "reviewSubmissions", id: $s, attributes: {submitted: true}}}')" \
   || die "submit for review: $(api_error)"

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Inputs and files that must not pass unnoticed, against fakes: a missing lockfile (vuln-scan/node, setup/node), a
 # version cargo doesn't take (release/crate), no manifests (deploy/kubernetes), a trivy.yaml in the scanned repository
-# (vuln-scan/common), URLs that only look like localhost, secrets with a % in the log, secrets among a program's
+# (vuln-scan/common), a config, version or file the tool would not have used (lint/docker, static-analysis/node,
+# release/nuget, build/android), URLs that only look like localhost, secrets with a % in the log, secrets among a program's
 # arguments, the commit a GoReleaser tag is made on, and the release rescan.yml picks.
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -57,7 +58,8 @@ cat >"$work/bin/cargo" <<'FAKE'
 #!/bin/sh
 [ "$1" = metadata ] || { echo "cargo $*" >>"$CALLS"; exit 0; }
 v=$(awk '/^\[/ { p = ($0 ~ /^\[package\]/) } p && /^ *version/ { gsub(/^[^"\047]*["\047]|["\047].*$/, ""); print; exit }' Cargo.toml)
-jq -n --arg m "$PWD/Cargo.toml" --arg v "${WORKSPACE_VERSION:-$v}" '{packages: [{name: "fixture", version: $v, manifest_path: $m}]}'
+jq -n --arg m "$PWD/Cargo.toml" --arg v "${WORKSPACE_VERSION:-$v}" --arg first "${FIRST_CRATE:-}" \
+  '{packages: ((if $first == "" then [] else [{name: "aaa", version: "0.1.0", manifest_path: $first}] end) + [{name: "fixture", version: $v, manifest_path: $m}])}'
 FAKE
 chmod +x "$work/bin/cargo"; mkdir "$work/crate"
 # shellcheck disable=SC2120 # refused passes them
@@ -74,6 +76,60 @@ for w in 'version.workspace = true' 'version = { workspace = true }'; do
   grep -qx 'version = "1.0.0"' "$work/crate/Cargo.toml" || fail "it changed a dependency's version"
 done
 refused "release/crate: a version cargo still reads differently" 'cargo still reads 0.1.0, not 1.2.3' crate WORKSPACE_VERSION=0.1.0 <<<$'[package]\nname = "fixture"\nversion = "0.1.0"'
+# In a workspace cargo lists every crate, from every directory.
+mkdir "$work/aaa"; aaa=$'[package]\nname = "aaa"\nversion = "0.1.0"'; echo "$aaa" >"$work/aaa/Cargo.toml"
+if crate FIRST_CRATE="$work/aaa/Cargo.toml" <<<$'[package]\nname = "fixture"\nversion = "0.1.0"' && [[ $(o crate) == fixture@1.2.3 && $(cat "$work/aaa/Cargo.toml") == "$aaa" ]] \
+  && grep -qx 'version = "1.2.3"' "$work/crate/Cargo.toml"; then pass "release/crate in a workspace: this directory's crate"; else fail "workspace crate: $(cat "$work/log" "$work/out" "$work/aaa/Cargo.toml")"; fi
+refused "release/crate: a package the workspace doesn't have" 'no package nope: set package' crate PACKAGE=nope <<<$'[package]\nname = "fixture"\nversion = "0.1.0"'
+
+# --- release/nuget: what dotnet pack made is the version asked for
+# shellcheck disable=SC2016 # the fake's own variables
+printf '#!/bin/sh\nfor o; do :; done\nmkdir -p "$o"; for p in $PACKS; do touch "$o/$p"; done\n' >"$work/bin/dotnet"; chmod +x "$work/bin/dotnet"
+nuget() { action release/nuget "$work" VERSION="$1" PACKAGE_DIR="${3:-}" PACKS="$2"; }
+if nuget 2.0.0-RC.1+build.5 'Lib.2.0.0-rc.1.nupkg Lib.2.0.0-rc.1.symbols.nupkg' && ! grep -q warning "$work/log"; then pass "release/nuget: the version asked for"; else fail "nuget: $(cat "$work/log")"; fi
+refused "release/nuget: a project with a version of its own" 'no package has version 2.0.0: Lib.1.0.0.nupkg' nuget 2.0.0 Lib.1.0.0.nupkg
+mkdir "$work/pkgs"; touch "$work/pkgs/Lib.12.0.0.nupkg"
+refused "release/nuget: prebuilt packages of another version" 'no package has version 2.0.0: Lib.12.0.0.nupkg' nuget 2.0.0 '' "$work/pkgs"
+if nuget 2.0.0 'A.2.0.0.nupkg B.1.0.0.nupkg' && grep -q '^::warning::not version 2.0.0: B.1.0.0.nupkg' "$work/log"; then pass "release/nuget: one of several packages keeps its own version: a warning"; else fail "nuget, two: $(cat "$work/log")"; fi
+
+# --- static-analysis/node without a typecheck script. The fake tsc prints a config, and otherwise its arguments.
+# shellcheck disable=SC2016
+printf '#!/bin/sh\n[ "$*" = "--no-install tsc --showConfig" ] && { echo "$TSCONFIG"; exit "${TSC_RC:-0}"; }\necho "$*" >>"$CALLS"\n' >"$work/bin/npx"; chmod +x "$work/bin/npx"
+typecheck() { : >"$CALLS"; env PATH="$work/bin:$PATH" "$@" "$root/lib/typecheck.sh" >"$work/log" 2>&1 && cat "$CALLS"; }
+if [[ $(typecheck TSCONFIG='{"files": [], "references": [{"path": "./tsconfig.app.json"}]}') == '--no-install tsc --build' ]] \
+  && [[ $(typecheck TSCONFIG='{"files": ["./a.ts"]}') == '--no-install tsc --noEmit' && $(typecheck TSCONFIG='error TS18003: No inputs' TSC_RC=2) == '--no-install tsc --noEmit' ]]; then
+  pass "typecheck: a list of projects is built, anything else only checked"; else fail "typecheck: $(cat "$work/log" "$CALLS")"; fi
+
+# --- build/android: where Gradle puts what it builds. The fake writes the files in OUT; aapt2 reads the version back.
+app=$work/android; mkdir -p "$app/app" "$work/sdk/build-tools/36.0.0"; touch "$app/settings.gradle"
+# shellcheck disable=SC2016
+printf '#!/bin/sh\nfor f in $OUT; do mkdir -p "app/build/outputs/$(dirname "$f")"; echo "$f" >"app/build/outputs/$f"; done\n' >"$app/gradlew"
+printf '#!/bin/sh\necho "package: name='"'dev.fixture' versionCode='7' versionName='1.4.0'"'"\n' >"$work/sdk/build-tools/36.0.0/aapt2"
+chmod +x "$app/gradlew" "$work/sdk/build-tools/36.0.0/aapt2"
+apk() { # FLAVOR OUT
+  rm -rf "$app/app/build"; : >"$work/out"
+  (cd "$app" && env ANDROID_HOME="$work/sdk" GITHUB_STEP_SUMMARY="$work/summary" GITHUB_OUTPUT="$work/out" FLAVOR="$1" OUT="$2" FORMAT=apk VERSION=1.4.0 BUILD_NUMBER=7 "$root/build/android/build.sh") >"$work/log" 2>&1
+}
+if apk huawei 'apk/huawei/release/app-huawei-release.apk' && [[ $(o apk) == */dev.fixture-1.4.0-7-huawei.apk ]] && ! grep -q warning "$work/log" \
+  && apk '' 'apk/release/app-release.apk' && [[ $(o apk) == */dev.fixture-1.4.0-7.apk ]] && ! grep -q warning "$work/log"; then
+  pass "build/android: the APK of a flavor, and without one"; else fail "apk: $(cat "$work/log")"; fi
+refused "build/android: no APK of this flavor" 'Gradle wrote no .apk for variant huaweiRelease' apk huawei 'apk/huaweiPro/release/app-huaweiPro-release.apk apk/huawei/debug/app-huawei-debug.apk'
+if apk '' 'apk/release/app-arm64-v8a-release.apk apk/release/app-universal-release.apk' && grep -q '^::warning::Gradle wrote several' "$work/log" && grep -q universal "$(o apk)"; then
+  pass "build/android: of several APKs the universal one, with a warning"; else fail "splits: $(cat "$work/log")"; fi
+
+# --- lint/docker: the config reaches hadolint
+cat >"$work/bin/docker" <<'FAKE'
+#!/bin/sh
+echo "docker $*" >>"$CALLS"
+case $1 in create) echo c1 ;; cp) [ -z "$CP_FAILS" ] && cat "$2" >>"$CALLS" ;; start) cat >/dev/null; echo '-:1 DL3006 warning: x'; exit "${LINT_RC:-0}" ;; esac
+FAKE
+chmod +x "$work/bin/docker"; mkdir "$work/df"; echo 'FROM alpine' >"$work/df/Dockerfile"
+hadolint() { action lint/docker "$work/df" DOCKERFILES=Dockerfile THRESHOLD=warning CP_FAILS= "$@"; }
+if hadolint && ! grep -qE -- '--config|docker cp' "$CALLS" && grep -q '^Dockerfile:1 DL3006' "$work/log"; then pass "lint/docker without a config"; else fail "hadolint: $(cat "$work/log" "$CALLS")"; fi
+echo 'ignored: [DL3006]' >"$work/df/.hadolint.yaml"
+if hadolint && grep -q '^docker create .* hadolint --config /hadolint.yaml ' "$CALLS" && grep -q '^ignored: \[DL3006\]' "$CALLS"; then pass "lint/docker: .hadolint.yaml is used"; else fail "hadolint config: $(cat "$work/log" "$CALLS")"; fi
+if hadolint LINT_RC=1; then fail "lint/docker hid a finding"; elif hadolint CP_FAILS=1; then fail "lint/docker passed without its config"; else pass "lint/docker: a finding fails, and so does a config that can't be passed on"; fi
+rm "$work/bin/docker"
 
 # --- deploy/kubernetes
 cat >"$work/bin/kubectl" <<'FAKE'

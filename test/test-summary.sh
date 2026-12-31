@@ -63,6 +63,20 @@ runs() { (cd "$t" && env RUNNER_TEMP="$t" COUNT_TESTS=terraform WORKING_DIRECTOR
 if got=$(runs 'echo "Success! 0 passed, 0 failed."') && [[ $got == *'Success! 0 passed'*'::warning::'* ]]; then :; else echo "✗ run.sh, no tests: $got"; fails=$((fails + 1)); fi
 if got=$(runs 'echo "0 passed, 0 failed."; exit 3'); then echo "✗ run.sh hid a failure"; fails=$((fails + 1))
 elif rc=$?; [[ $rc != 3 || $got == *warning* ]]; then echo "✗ run.sh: exit $rc: $got"; fails=$((fails + 1)); fi
+# A process the command leaves in the background keeps the output open: the step ends with the command all the same, with
+# the whole output and its status. (To a file: a $(...) would wait for that process itself.)
+for want in 0 3; do
+  s=$(date +%s) rc=0
+  (cd "$t" && env RUNNER_TEMP="$t" COUNT_TESTS=terraform WORKING_DIRECTORY=w COMMAND="sleep 30 & echo \$! >$t/pid; seq 1 20000; echo 'Success! 2 passed, 0 failed.'; exit $want" \
+    "$BASH" "$OLDPWD/lib/run.sh" >"$t/bg.log" 2>&1) || rc=$?
+  took=$(($(date +%s) - s))
+  if ! kill -0 "$(cat "$t/pid")" 2>/dev/null; then echo "✗ run.sh, background process: it was stopped"; fails=$((fails + 1)); fi
+  if [[ $rc != "$want" || $took -gt 15 || $(tail -1 "$t/bg.log") != 'Success! 2 passed, 0 failed.' || $(wc -l <"$t/bg.log") -ne 20002 ]]; then
+    echo "✗ run.sh, background process: exit $rc (want $want) after $took s, $(wc -l <"$t/bg.log") lines, the last: $(tail -1 "$t/bg.log")"; fails=$((fails + 1)); fi
+  kill "$(cat "$t/pid")" 2>/dev/null || true
+done
+# A log that can't be written fails the step, whatever the command says.
+if (source lib/common.sh && TEST_LOG=$t/log && rm -f "$TEST_LOG" && mkdir "$TEST_LOG" && run_logged true) >/dev/null 2>&1; then echo "✗ run_logged passed without its log"; fails=$((fails + 1)); fi
 if ls "$t"/ci-steps-tests.* >/dev/null 2>&1; then echo "✗ run.sh left its log"; fails=$((fails + 1)); fi
 [[ $fails == 0 ]] && echo "test-summary: ok"
 exit "$fails"

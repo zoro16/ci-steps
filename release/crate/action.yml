@@ -47,9 +47,11 @@ runs:
         [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]] || die "not a semver: '$VERSION'"
         sel=(); if [[ -n $PACKAGE ]]; then sel=(-p "$PACKAGE"); fi
         # cargo has no "set version" command: rewrite the version line of [package].
-        manifest=$(cargo metadata --no-deps --format-version 1 | jq -r --arg p "$PACKAGE" \
-          '.packages[] | select($p == "" or .name == $p) | .manifest_path' | head -1)
-        [[ -n $manifest ]] || die "no package ${PACKAGE:-in $(pwd)}"
+        # It lists every crate of the workspace, from any directory in it: without a name, take this directory's.
+        manifest=$(cargo metadata --no-deps --format-version 1 | jq -r --arg p "$PACKAGE" --arg here "$(pwd -P)/Cargo.toml" '
+          [.packages[] | select(if $p != "" then .name == $p else .manifest_path == $here end)] as $m
+          | if $p == "" and $m == [] and (.packages | length) == 1 then .packages else $m end | .[0].manifest_path // empty')
+        [[ -n $manifest ]] || die "no package ${PACKAGE:-in $(pwd)}: set package to the crate to publish"
         grep -qE '^version *(\. *workspace *= *true|= *\{[^}]*workspace *= *true)' "$manifest" && die "$manifest inherits its version from the workspace; set it there"
         rewrite "$manifest" awk -v v="$VERSION" '/^[ \t]*\[/ { pkg = ($0 ~ /^[ \t]*\[ *package *\]/) }
           pkg && !done && /^[ \t]*version *= *["\047]/ { sub(/["\047][^"\047]*["\047]/, "\"" v "\""); done = 1 } { print }'

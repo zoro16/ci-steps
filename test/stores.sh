@@ -77,6 +77,18 @@ if asc MODE=upload FILE="$work/app.ipa" >"$work/a2.log" 2>&1 && grep -q 'already
 if asc MODE=submit RELEASE_TYPE=MANUAL >"$work/a3.log" 2>&1 && [[ $(state '.asc_versions.v1 | "\(.state) \(.build) \(.releaseType)"') == "WAITING_FOR_REVIEW b103 MANUAL" ]]; then
   pass "app store: submit 1.4.0 (103) for review"; else fail "app store: submit: $(tail -3 "$work/a3.log")"; fi
 expect_fail 'already WAITING_FOR_REVIEW' "app store: a second submission while one is in review" asc MODE=submit
+# An open submission holds something else (an in-app event) and Apple refuses the version with a 409: nothing may be
+# submitted. Once it takes the version, both go; a version an earlier run added isn't added again.
+submission() { curl -fsS -X POST -d "$(jq -n --argjson items "$1" --argjson refuse "$2" '{asc_submissions: {s1: {state: "READY_FOR_REVIEW", items: $items}}, asc_refuse_item: $refuse}')" "$stub/_state"; }
+submitted() { state '.asc_submissions.s1 | "\(.state) \(.items | join(","))"'; }
+submission '["event1"]' true
+expect_fail 'cannot be reviewed' "app store: a version Apple refuses isn't taken for one already added" asc MODE=submit
+if [[ $(submitted) == "READY_FOR_REVIEW event1" ]]; then pass "app store: ... and what waited there wasn't submitted"; else fail "app store: submitted without the version: $(submitted)"; fi
+submission '["event1"]' false
+if asc MODE=submit >"$work/a4.log" 2>&1 && [[ $(submitted) == "WAITING_FOR_REVIEW event1,v1" ]]; then pass "app store: added to an open submission"; else fail "app store: open submission: $(submitted) $(tail -3 "$work/a4.log")"; fi
+submission '["v1"]' false
+if asc MODE=submit >"$work/a5.log" 2>&1 && grep -q 'already in the submission' "$work/a5.log" && [[ $(submitted) == "WAITING_FOR_REVIEW v1" ]]; then
+  pass "app store: added by an earlier run"; else fail "app store: earlier run: $(submitted) $(tail -3 "$work/a5.log")"; fi
 expect_fail 'has no build 1.4.0 (104)' "app store: submit a build that was never uploaded" asc MODE=submit BUILD_NUMBER=104
 expect_fail 'HTTP 401' "app store: a key the API doesn't know" asc MODE=submit KEY_ID=WRONGKEY1
 expect_fail 'rejected build 1.4.0 (66) before: INVALID' "app store: a re-run of a build Apple found invalid" asc MODE=upload BUILD_NUMBER=66 FILE="$work/app.ipa"

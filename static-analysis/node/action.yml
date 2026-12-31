@@ -1,5 +1,5 @@
 name: ci-steps/static-analysis/node
-description: Type check (typecheck script, else tsc --noEmit when tsconfig.json exists) and CodeQL SAST for JavaScript/TypeScript.
+description: Type check (typecheck script, else tsc when tsconfig.json exists - --noEmit, or --build when it has references) and CodeQL SAST for JavaScript/TypeScript.
 inputs:
   working-directory:
     description: Directory containing package.json.
@@ -33,7 +33,7 @@ runs:
         COMMAND: ${{ inputs.command }}
         OPTIONAL: 'true'
       run: |
-        if [[ -f $WORKING_DIRECTORY/tsconfig.json ]]; then export FALLBACK='npx --no-install tsc --noEmit'; fi
+        if [[ -f $WORKING_DIRECTORY/tsconfig.json ]]; then export FALLBACK='"$GITHUB_ACTION_PATH/../../lib/typecheck.sh"'; fi
         exec "$GITHUB_ACTION_PATH/../../lib/run-script.sh"
     - if: inputs.codeql == 'true' && steps.forge.outputs.code-scanning == 'true'
       uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7

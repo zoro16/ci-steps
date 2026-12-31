@@ -44,7 +44,7 @@ on:
         type: string
         default: google-play,app-store
       environment:
-        description: GitHub Environment for the signing and upload jobs (required reviewers, environment secrets).
+        description: GitHub Environment for the signing and upload jobs (required reviewers, environment secrets). If it is limited to certain refs, it must allow main and the release tags.
         type: string
         default: ''
       codeql:

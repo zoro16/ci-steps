@@ -1,0 +1,9 @@
+{
+  "name": "@ci-steps/fixture-typescript",
+  "version": "0.0.0",
+  "private": true,
+  "description": "ci-steps self-test fixture: a tsconfig.json that only lists projects, and no typecheck script (static-analysis/node)",
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

@@ -4,13 +4,34 @@
 set -euo pipefail
 
 die() { echo "::error::$*" >&2; exit 1; }
+# logged CMD...: run CMD, copy its output to the file $TEST_LOG, and return CMD's status (or tee's, if the log can't be
+# written). It ends when CMD does. "CMD | tee" would also wait for every process CMD left in the background (./server &),
+# because each holds the pipe: here tee gets 2 seconds to write the rest, and then stays behind to serve them.
+logged() {
+  local rc=0 log_rc=0 tee i pipe=$TEST_LOG.pipe
+  rm -f "$pipe"
+  mkfifo "$pipe" || die "can't write $pipe"
+  tee "$TEST_LOG" <"$pipe" &
+  tee=$!
+  set +e
+  (set -e; "$@") >"$pipe" 2>&1
+  rc=$?
+  set -e
+  rm -f "$pipe"
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    kill -0 "$tee" 2>/dev/null || { wait "$tee" || log_rc=$?; break; }
+    [[ $i == 10 ]] || sleep 0.2
+  done
+  [[ $rc != 0 ]] || rc=$log_rc
+  return "$rc"
+}
 # Run "$@" in place of this script; with TEST_LOG set, also copy its output there and mark the start in TEST_LOG.start
 # (for lib/test-summary.sh). Fails closed: the command's own status, and an error if the log can't be written.
 run_logged() {
   if [[ -n ${TEST_LOG:-} ]]; then
     mark_start "$TEST_LOG.start" || die "can't write $TEST_LOG.start"
-    "$@" 2>&1 | tee "$TEST_LOG"
-    exit  # with the pipeline's status (errexit already exits on a failure; this never turns one into success)
+    logged "$@"
+    exit  # with logged's status (errexit already exits on a failure; this never turns one into success)
   fi
   exec "$@"
 }

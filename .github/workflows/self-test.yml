@@ -422,6 +422,23 @@ jobs:
         with:
           working-directory: test/fixtures/node
           codeql: 'false'
+      # A tsconfig.json that only lists projects and no typecheck script: every project is checked, so a type error fails.
+      - run: rm -rf .ci-steps-fixtures/typescript && mkdir -p .ci-steps-fixtures && cp -R test/fixtures/typescript .ci-steps-fixtures/ && cd .ci-steps-fixtures/typescript && npm ci --silent
+      - uses: ./static-analysis/node
+        with:
+          working-directory: .ci-steps-fixtures/typescript
+          codeql: 'false'
+      - run: 'echo "export const n: number = greetless" >.ci-steps-fixtures/typescript/src/bad.ts'
+      - id: type-error
+        continue-on-error: true
+        uses: ./static-analysis/node
+        with:
+          working-directory: .ci-steps-fixtures/typescript
+          codeql: 'false'
+      - name: a type error in a listed project fails
+        env:
+          OUTCOME: ${{ steps.type-error.outcome }}
+        run: '[[ $OUTCOME == failure ]] || { echo "::error::type error: $OUTCOME"; exit 1; }'
       - uses: ./vuln-scan/node
         with:
           working-directory: test/fixtures/node
@@ -525,6 +542,26 @@ jobs:
       - uses: ./lint/docker
         with:
           dockerfiles: test/fixtures/docker/Dockerfile
+      # .hadolint.yaml counts: a rule it turns off passes, a registry it doesn't trust fails.
+      - run: |
+          mkdir -p .ci-steps-fixtures && printf 'FROM alpine\nCMD ["true"]\n' >.ci-steps-fixtures/Dockerfile.lint
+          if [[ -f .hadolint.yaml ]]; then echo "::error::the repository has its own .hadolint.yaml"; exit 1; fi
+          printf 'ignored:\n  - DL3006\n' >.hadolint.yaml
+      - uses: ./lint/docker
+        with:
+          dockerfiles: .ci-steps-fixtures/Dockerfile.lint
+      - run: printf 'ignored:\n  - DL3006\ntrustedRegistries:\n  - registry.example.test\n' >.hadolint.yaml
+      - id: untrusted
+        continue-on-error: true
+        uses: ./lint/docker
+        with:
+          dockerfiles: .ci-steps-fixtures/Dockerfile.lint
+      - if: always()
+        run: rm -f .hadolint.yaml .ci-steps-fixtures/Dockerfile.lint
+      - name: an untrusted registry fails
+        env:
+          OUTCOME: ${{ steps.untrusted.outcome }}
+        run: '[[ $OUTCOME == failure ]] || { echo "::error::untrusted registry: $OUTCOME"; exit 1; }'
       - id: build
         uses: ./build/docker
         with:
@@ -840,6 +877,26 @@ jobs:
           [[ $CRATE == ci-steps-fixture@1.2.3-rc.1 ]] || { echo "crate=$CRATE"; exit 1; }
           grep -q '^version = "1.2.3-rc.1"' .ci-steps-fixtures/rust/Cargo.toml
           rm -rf "$WD/target"
+      # In a workspace, real cargo lists every crate from every directory: the one in working-directory is published.
+      - run: |
+          rm -rf .ci-steps-fixtures/ws && mkdir -p .ci-steps-fixtures/ws/{aaa,zzz}/src && cd .ci-steps-fixtures/ws
+          printf '[workspace]\nmembers = ["aaa", "zzz"]\nresolver = "2"\n' >Cargo.toml
+          for c in aaa zzz; do
+            printf '[package]\nname = "ci-steps-fixture-%s"\nversion = "0.1.0"\nedition = "2021"\nlicense = "MIT"\ndescription = "ci-steps self-test"\n' "$c" >"$c/Cargo.toml"
+            echo 'pub fn a() {}' >"$c/src/lib.rs"
+          done
+      - id: member
+        uses: ./release/crate
+        with:
+          working-directory: .ci-steps-fixtures/ws/zzz
+          version: 1.2.3
+          dry-run: 'true'
+      - name: the crate of this directory, and no other
+        env:
+          CRATE: ${{ steps.member.outputs.crate }}
+        run: |
+          [[ $CRATE == ci-steps-fixture-zzz@1.2.3 ]] || { echo "crate=$CRATE"; exit 1; }
+          grep -q '^version = "1.2.3"' .ci-steps-fixtures/ws/zzz/Cargo.toml && grep -q '^version = "0.1.0"' .ci-steps-fixtures/ws/aaa/Cargo.toml
 
   ruby:
     runs-on: ubuntu-latest
@@ -917,6 +974,22 @@ jobs:
           [[ $PACKAGES == */CiSteps.Fixture.1.2.3-rc.1.nupkg ]] || { echo "packages=$PACKAGES"; exit 1; }
           find "$RUNNER_TEMP/feed" -iname 'cisteps.fixture.1.2.3-rc.1.nupkg' | grep -q .
           find "$WD" \( -name bin -o -name obj \) -prune -exec rm -rf {} +
+      # A project that sets PackageVersion keeps it, whatever version is asked for: refused, not pushed again.
+      - run: |
+          rm -rf "$RUNNER_TEMP/own-version" && mkdir -p "$RUNNER_TEMP/own-version" && cd "$RUNNER_TEMP/own-version"
+          dotnet new classlib -n Own -o . >/dev/null
+          sed 's#<PropertyGroup>#<PropertyGroup><PackageVersion>1.0.0</PackageVersion>#' Own.csproj >x && mv x Own.csproj
+      - id: own-version
+        continue-on-error: true
+        uses: ./release/nuget
+        with:
+          working-directory: ${{ runner.temp }}/own-version
+          version: 2.0.0
+          dry-run: 'true'
+      - name: a package of another version is refused
+        env:
+          OUTCOME: ${{ steps.own-version.outcome }}
+        run: '[[ $OUTCOME == failure ]] || { echo "::error::own version: $OUTCOME"; exit 1; }'
 
   terraform:
     runs-on: ubuntu-latest
@@ -982,6 +1055,26 @@ jobs:
           [[ -f $AAB && -f $APK ]] || { echo "aab=$AAB apk=$APK"; exit 1; }
           aapt2=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -1)  # portable: an ubuntu-latest step
           grep -q "versionCode='$want' versionName='1.4.0'" <<<"$("$aapt2" dump badging "$APK")"
+      # A flavor's APK is in a directory of its own (apk/huawei/release), unlike its bundle. In a second copy, so that
+      # android-dist keeps the build signed below.
+      - run: |
+          rm -rf .ci-steps-fixtures/android-flavor && cp -R test/fixtures/android .ci-steps-fixtures/android-flavor
+          printf "\nandroid {\n  flavorDimensions = ['store']\n  productFlavors { google { }; huawei { applicationIdSuffix = '.huawei' } }\n}\n" >>.ci-steps-fixtures/android-flavor/app/build.gradle
+          mv "$RUNNER_TEMP/android-dist" "$RUNNER_TEMP/android-dist-main"
+      - id: flavor
+        uses: ./build/android
+        with:
+          working-directory: .ci-steps-fixtures/android-flavor
+          version: 1.4.0
+          flavor: huawei
+          format: apk
+      - name: the flavor's APK, and no other
+        env:
+          ID: ${{ steps.flavor.outputs.application-id }}
+          APK: ${{ steps.flavor.outputs.apk }}
+        run: |
+          [[ $ID == dev.cisteps.fixture.huawei && -f $APK && $APK == *-huawei.apk ]] || { echo "id=$ID apk=$APK"; exit 1; }
+          rm -rf "$RUNNER_TEMP/android-dist" && mv "$RUNNER_TEMP/android-dist-main" "$RUNNER_TEMP/android-dist"
       - id: keystore
         run: |
           d=$RUNNER_TEMP/keys && mkdir -p "$d"
