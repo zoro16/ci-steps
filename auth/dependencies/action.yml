@@ -1,0 +1,58 @@
+name: ci-steps/auth/dependencies
+description: >-
+  Give a job what it needs to install private dependencies, before setup/<language>: SSH keys for git repositories
+  (through auth/ssh), variables with registry tokens, and files the repository doesn't hold. Every input is optional,
+  and with none the action does nothing. All later steps of the job, and the code of the dependencies, can read these:
+  give tokens that may only read. Pair with auth/cleanup (if always()) on a runner that is used again.
+inputs:
+  ssh-key:
+    description: One or more private SSH keys (pass a secret). A deploy key needs its repository as comment, see auth/ssh.
+    required: false
+    default: ''
+  known-hosts:
+    description: known_hosts lines, for keys of other servers than GitHub.
+    required: false
+    default: ''
+  env:
+    description: >-
+      Variables for the package manager, one NAME=value per line (pass a secret), e.g. NPM_TOKEN=... for an .npmrc with
+      ${NPM_TOKEN}. Empty lines and lines that start with # are skipped.
+    required: false
+    default: ''
+  files:
+    description: >-
+      Files to write, one path=base64 per line (pass a secret), e.g. .env or android/app/google-services.json. Paths
+      are relative to working-directory. They replace files that exist.
+    required: false
+    default: ''
+  working-directory:
+    description: Directory the paths of files start from.
+    required: false
+    default: .
+  docker-build:
+    description: >-
+      true: don't export the variables of env, write each to a file for an image build (output secret-files). The
+      Dockerfile reads one with RUN --mount=type=secret,id=NAME,env=NAME.
+    required: false
+    default: 'false'
+outputs:
+  secret-files:
+    description: With docker-build, id=path lines for the input secret-files of build/docker and release/docker.
+    value: ${{ steps.deps.outputs.secret-files }}
+  ssh:
+    description: default when there is an ssh-key, for the input ssh of build/docker and release/docker.
+    value: ${{ steps.deps.outputs.ssh }}
+runs:
+  using: composite
+  steps:
+    - id: deps
+      shell: bash
+      env:
+        PRIVATE_KEY: ${{ inputs.ssh-key }}
+        KNOWN_HOSTS: ${{ inputs.known-hosts }}
+        GITHUB_TOKEN: ${{ github.token }}
+        DEPENDENCIES_ENV: ${{ inputs.env }}
+        FILES: ${{ inputs.files }}
+        WORKDIR: ${{ inputs.working-directory }}
+        DOCKER_BUILD: ${{ inputs.docker-build }}
+      run: '"$GITHUB_ACTION_PATH/dependencies.sh"'

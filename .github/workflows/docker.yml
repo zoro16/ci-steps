@@ -124,6 +124,12 @@ on:
         type: number
         default: 120
     secrets:
+      ssh-key:
+        description: SSH key for private git dependencies, read-only (README, "Private dependencies").
+        required: false
+      dependencies-env:
+        description: NAME=value lines for the image build, each a BuildKit secret with the id NAME (README, "Private dependencies").
+        required: false
       notify-webhooks:
         description: Webhook URLs for Slack, Teams, Google Chat, Discord or JSON, one per line (see notify/webhook). Empty = no messages.
         required: false
@@ -145,7 +151,7 @@ on:
 # Every job after version runs on !cancelled() && !failure(): the default (success()) would skip the whole rest of
 # the chain once any stage is skipped by an input, while failure() is true after any failure upstream. A job that hits
 # its time limit is neither: its result is cancelled. So each job needs every job before it, and none may be that.
-# No stage job gets a secret or an OIDC token.
+# No stage job gets an OIDC token, or a secret other than those the build needs to read private dependencies.
 jobs:
   version:
     runs-on: ubuntu-latest
@@ -215,6 +221,12 @@ jobs:
         with:
           persist-credentials: false
       - uses: $/setup/docker
+      - id: deps
+        uses: $/auth/dependencies
+        with:
+          ssh-key: ${{ secrets.ssh-key }}
+          env: ${{ secrets.dependencies-env }}
+          docker-build: 'true'
       - id: secrets
         name: empty build secrets (the real ones are for the release job only)
         env:
@@ -236,7 +248,10 @@ jobs:
           context: ${{ inputs.context }}
           file: ${{ inputs.file }}
           build-args: ${{ inputs.build-args }}
-          secret-files: ${{ steps.secrets.outputs.files }}
+          secret-files: |
+            ${{ steps.secrets.outputs.files }}
+            ${{ steps.deps.outputs.secret-files }}
+          ssh: ${{ steps.deps.outputs.ssh }}
           image: ci-steps/candidate:${{ github.run_id }}
       - name: save the image for the next stages (so they all test this exact image)
         env:
@@ -376,6 +391,12 @@ jobs:
         with:
           workload-identity-provider: ${{ inputs.gcp-workload-identity-provider }}
           service-account: ${{ inputs.gcp-service-account }}
+      - id: deps
+        uses: $/auth/dependencies
+        with:
+          ssh-key: ${{ secrets.ssh-key }}
+          env: ${{ secrets.dependencies-env }}
+          docker-build: 'true'
       - id: secrets
         name: build secrets from Secret Manager
         env:
@@ -412,7 +433,10 @@ jobs:
           context: ${{ inputs.context }}
           file: ${{ inputs.file }}
           build-args: ${{ inputs.build-args }}
-          secret-files: ${{ steps.secrets.outputs.files }}
+          secret-files: |
+            ${{ steps.secrets.outputs.files }}
+            ${{ steps.deps.outputs.secret-files }}
+          ssh: ${{ steps.deps.outputs.ssh }}
           platforms: ${{ inputs.platforms }}
           immutable-tags: ${{ inputs.immutable-tags }}
           sign: ${{ inputs.sign }}

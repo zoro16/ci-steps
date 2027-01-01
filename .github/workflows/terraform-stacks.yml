@@ -118,6 +118,12 @@ on:
         type: string
         default: always
     secrets:
+      ssh-key:
+        description: SSH key for private git dependencies, read-only (README, "Private dependencies").
+        required: false
+      dependencies-env:
+        description: NAME=value lines for the package manager, such as a read-only registry token (README, "Private dependencies").
+        required: false
       tf-vars:
         description: Values for Terraform variables, TF_VAR_<name>=<value> per line; only the driver sees them.
         required: false
@@ -151,6 +157,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: $/auth/dependencies
+        with:
+          ssh-key: ${{ secrets.ssh-key }}
+          env: ${{ secrets.dependencies-env }}
       - uses: $/setup/terraform
       - id: t
         uses: $/deploy/terraform-targets
@@ -239,6 +249,10 @@ jobs:
         with:
           fetch-depth: 2 # a pull request's merge commit and its parents: the driver comes from the base
           persist-credentials: false
+      - uses: $/auth/dependencies
+        with:
+          ssh-key: ${{ secrets.ssh-key }}
+          env: ${{ secrets.dependencies-env }}
       - uses: $/setup/terraform
       - uses: $/deploy/terraform
         with:
@@ -278,6 +292,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: $/auth/dependencies
+        with:
+          ssh-key: ${{ secrets.ssh-key }}
+          env: ${{ secrets.dependencies-env }}
       - uses: $/setup/terraform
       - uses: $/deploy/terraform
         with:

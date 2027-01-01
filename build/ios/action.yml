@@ -83,6 +83,9 @@ outputs:
   ipa:
     description: Path of the .ipa (signing manual or automatic).
     value: ${{ steps.build.outputs.ipa }}
+  dsyms:
+    description: Path of the archive's debug symbols (dSYM), zipped, for a crash reporter (signing manual or automatic).
+    value: ${{ steps.build.outputs.dsyms }}
   app:
     description: Path of the simulator .app, zipped (signing none).
     value: ${{ steps.build.outputs.app }}

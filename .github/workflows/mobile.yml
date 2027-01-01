@@ -124,6 +124,15 @@ on:
         type: number
         default: 120
     secrets:
+      ssh-key:
+        description: SSH key for private git dependencies, read-only (README, "Private dependencies").
+        required: false
+      dependencies-env:
+        description: NAME=value lines for the package manager, such as a read-only registry token (README, "Private dependencies").
+        required: false
+      build-files:
+        description: Files the app needs and the repository doesn't hold (.env, google-services.json, agconnect-services.json), one path=base64 per line (README, "Files for the build").
+        required: false
       android-keystore:
         description: Upload keystore, base64 (JKS or PKCS12).
         required: false
@@ -247,6 +256,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: $/auth/dependencies
+        with:
+          ssh-key: ${{ secrets.ssh-key }}
+          env: ${{ secrets.dependencies-env }}
+          files: ${{ secrets.build-files }}
+          working-directory: ${{ inputs.working-directory }}
       - if: needs.version.outputs.js == 'true'
         uses: $/setup/node
         with:
@@ -285,6 +300,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: $/auth/dependencies
+        with:
+          ssh-key: ${{ secrets.ssh-key }}
+          env: ${{ secrets.dependencies-env }}
+          files: ${{ secrets.build-files }}
+          working-directory: ${{ inputs.working-directory }}
       - if: needs.version.outputs.js == 'true'
         uses: $/setup/node
         with:
@@ -315,6 +336,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: $/auth/dependencies
+        with:
+          ssh-key: ${{ secrets.ssh-key }}
+          env: ${{ secrets.dependencies-env }}
+          files: ${{ secrets.build-files }}
+          working-directory: ${{ inputs.working-directory }}
       - if: needs.version.outputs.js == 'true'
         uses: $/setup/node
         with:
@@ -328,6 +355,9 @@ jobs:
           working-directory: ${{ inputs.working-directory }}
           framework: ${{ inputs.framework }}
           scheme: ${{ inputs.ios-scheme }}
+      # The Mac may be a runner that is used again.
+      - if: always()
+        uses: $/auth/cleanup
 
   integration-test:
     needs: [version, lint, unit-test, ios-unit-test]
@@ -340,6 +370,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: $/auth/dependencies
+        with:
+          ssh-key: ${{ secrets.ssh-key }}
+          env: ${{ secrets.dependencies-env }}
+          files: ${{ secrets.build-files }}
+          working-directory: ${{ inputs.working-directory }}
       - if: needs.version.outputs.js == 'true'
         uses: $/setup/node
         with:
@@ -365,6 +401,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: $/auth/dependencies
+        with:
+          ssh-key: ${{ secrets.ssh-key }}
+          env: ${{ secrets.dependencies-env }}
       - uses: $/setup/node
         with:
           working-directory: ${{ inputs.working-directory }}
@@ -387,6 +427,10 @@ jobs:
         with:
           fetch-depth: 0  # the secret scan reads every commit, not only the newest
           persist-credentials: false
+      - uses: $/auth/dependencies
+        with:
+          ssh-key: ${{ secrets.ssh-key }}
+          env: ${{ secrets.dependencies-env }}
       - if: needs.version.outputs.js == 'true'
         uses: $/setup/node
         with:
@@ -425,6 +469,12 @@ jobs:
         with:
           fetch-depth: 0  # the build number counts commits
           persist-credentials: false
+      - uses: $/auth/dependencies
+        with:
+          ssh-key: ${{ secrets.ssh-key }}
+          env: ${{ secrets.dependencies-env }}
+          files: ${{ secrets.build-files }}
+          working-directory: ${{ inputs.working-directory }}
       - if: needs.version.outputs.js == 'true'
         uses: $/setup/node
         with:
@@ -468,6 +518,17 @@ jobs:
           name: android-unsigned
           path: ${{ runner.temp }}/android
           if-no-files-found: error
+      # To read a crash report of a shrunk build. Google Play and the App Store get theirs inside the app's upload.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-symbols
+          path: |
+            ${{ inputs.working-directory }}/app/build/outputs/mapping
+            ${{ inputs.working-directory }}/app/build/generated/sourcemaps
+            ${{ inputs.working-directory }}/android/app/build/outputs/mapping
+            ${{ inputs.working-directory }}/android/app/build/generated/sourcemaps
+            ${{ inputs.working-directory }}/platforms/android/app/build/outputs/mapping
+          if-no-files-found: ignore
 
   ios:
     needs: [version, lint, unit-test, ios-unit-test, integration-test, static-analysis, vuln-scan]
@@ -486,6 +547,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: $/auth/dependencies
+        with:
+          ssh-key: ${{ secrets.ssh-key }}
+          env: ${{ secrets.dependencies-env }}
+          files: ${{ secrets.build-files }}
+          working-directory: ${{ inputs.working-directory }}
       - if: needs.version.outputs.js == 'true'
         uses: $/setup/node
         with:
@@ -515,12 +582,21 @@ jobs:
           name: ios-ipa
           path: ${{ steps.build.outputs.ipa }}
           if-no-files-found: error
+      - if: steps.build.outputs.dsyms != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-symbols
+          path: ${{ steps.build.outputs.dsyms }}
+          if-no-files-found: error
       - if: steps.build.outputs.app != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ios-simulator-app
           path: ${{ steps.build.outputs.app }}
           if-no-files-found: error
+      # The Mac may be a runner that is used again.
+      - if: always()
+        uses: $/auth/cleanup
 
   # The only job that sees the Android key: no checkout, no build, no dependencies.
   android-sign:

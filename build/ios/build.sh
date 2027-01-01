@@ -140,6 +140,10 @@ got_version=$(plist_get "$info" CFBundleShortVersionString) got_build=$(plist_ge
 if [[ -n ${ipa:-} ]]; then
   dest=$out/$bundle_id-$version-$build.ipa
   cp "$ipa" "$dest" && echo "ipa=$dest" >>"$GITHUB_OUTPUT"
+  # For crash reporters other than Apple's. A framework built without debug information has none.
+  if [[ -n $(find "$archive/dSYMs" -name '*.dSYM' -maxdepth 1 2>/dev/null | head -1) ]]; then
+    ditto -c -k --keepParent "$archive/dSYMs" "$out/$bundle_id-$version-$build.dSYMs.zip" && echo "dsyms=$out/$bundle_id-$version-$build.dSYMs.zip" >>"$GITHUB_OUTPUT"
+  fi
   echo "built $dest"
 fi
 { echo "version=$version"; echo "build-number=$build"; echo "bundle-id=$bundle_id"; echo "framework=$framework"; } >>"$GITHUB_OUTPUT"

@@ -30,6 +30,10 @@ inputs:
     description: BuildKit secrets, newline-separated id=path (RUN --mount=type=secret,id=<id> reads them; never stored in the image).
     required: false
     default: ''
+  ssh:
+    description: default = the job's ssh-agent (auth/ssh), for RUN --mount=type=ssh in the Dockerfile. Empty = none.
+    required: false
+    default: ''
   platforms:
     description: Target platforms (non-native ones need setup/docker with platforms).
     required: false
@@ -123,6 +127,7 @@ runs:
         target: ${{ inputs.target }}
         build-args: ${{ inputs.build-args }}
         secret-files: ${{ inputs.secret-files }}
+        ssh: ${{ inputs.ssh }}
         platforms: ${{ inputs.platforms }}
         # scan: push the index (with its attestations) by digest only; the tags follow once the scan has passed.
         tags: ${{ inputs.scan != 'true' && steps.meta.outputs.tags || '' }}
