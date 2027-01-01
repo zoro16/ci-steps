@@ -1,0 +1,29 @@
+Copyright (c) 2026-2027 zoro16 (https://github.com/zoro16). All rights reserved.
+
+ci-steps is published so that it can be read and so that GitHub Actions can run it
+for those who have permission. It is not open source software.
+
+1. No licence is given. Without the prior written permission of the copyright
+   holder, nobody may use, run, copy, modify, merge, publish, distribute,
+   sublicense or sell this software, or any part of it, or make works based on it.
+
+2. Exceptions. Section 1 does not take away
+   a. what GitHub's Terms of Service allow every user of a public repository:
+      to view it and to fork it on GitHub;
+   b. what the law allows without permission.
+
+3. Permission. The copyright holder may give permission in writing to a person or
+   an organization. It covers only them and what it names, cannot be passed on,
+   and can be withdrawn.
+
+4. Contributions. Whoever submits a change to this repository confirms that they
+   may do so, and gives the copyright holder the perpetual, worldwide, royalty-free
+   right to use, change and license it on any terms.
+
+5. Other people's work. Files that carry their own copyright or licence notice
+   stay under that licence. So do the tools, actions and images that this software
+   downloads or calls.
+
+6. No warranty. This software is provided "as is", without warranty of any kind,
+   express or implied. To the extent the law allows, the copyright holder is not
+   liable for any claim, damage or other liability that comes from it or its use.

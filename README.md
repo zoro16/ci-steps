@@ -2,7 +2,7 @@
 
 Reusable GitHub Actions **composite actions**, one per CI step (they run on Forgejo Actions too, see [Forgejo](#forgejo)). You choose which steps run and in what order. See [PLAN.md](PLAN.md) for the full roadmap.
 
-> **Status: released as `v1`** (`v1.0.0` to `v1.11.1`; `v1` follows the newest). Names, inputs and outputs are fixed for `v1`: `test/compat.sh` fails CI on any breaking change against the last release, and `self-release.yml` moves `v1` only to a commit whose self-test run passed. Pin `@v1`, or a commit SHA with its version as a comment (`@<sha> # v1.6.0`) and let Dependabot or Renovate bump it.
+> **Status: released as `v1`** (`v1.0.0` to `v1.12.0`; `v1` follows the newest). Names, inputs and outputs are fixed for `v1`: `test/compat.sh` fails CI on any breaking change against the last release, and `self-release.yml` moves `v1` only to a commit whose self-test run passed. Pin `@v1`, or a commit SHA with its version as a comment (`@<sha> # v1.6.0`) and let Dependabot or Renovate bump it.
 >
 > **What has been tested where:**
 > - **The self-test, on GitHub-hosted runners and under [nektos/act](https://github.com/nektos/act):** every action except the cloud logins, against real servers where it matters: OpenBao, Vault, OpenLDAP, an MIT KDC, Keycloak, k3s, Argo CD, Flux, a registry and a NuGet feed.
@@ -80,14 +80,14 @@ Reusable GitHub Actions **composite actions**, one per CI step (they run on Forg
 | **Mobile apps** | React Native, Expo, Capacitor (Ionic), Cordova or native: the framework is detected (`framework: auto`). JS/TS steps are the Node actions; the standard pipeline is [`mobile.yml`](#mobile-apps) |
 | `setup/android` | JDK (Temurin 17) and the Android SDK: the runner's, or the command-line tools (checksum-verified, metrics off); Gradle cache |
 | `lint/android` · `unit-test/android` | Android Lint with a SARIF report · JVM unit tests (`test<Variant>UnitTest`) with counts in the summary |
-| `integration-test/android` | Boot a headless emulator (KVM on Linux) and run end-to-end tests against it (Detox, Maestro, `connectedAndroidTest`); always stopped. *Not run yet* |
+| `integration-test/android` | Boot a headless emulator (KVM on Linux) and run end-to-end tests against it (Detox, Maestro, `connectedAndroidTest`); always stopped. Run on GitHub |
 | `version/build-number` | The store build number (versionCode, CFBundleVersion): commit count on main + offset. On a release it finds the main commit with the same tree, so production gets the number CD gave that build, and stops if CD built another version |
 | `build/android` | Expo prebuild / `cap sync` / `cordova prepare`, then the AAB and/or APK with versionName = X.Y.Z and versionCode = build number, set by a Gradle init script (no project file changes) and checked in the output |
 | `sign/android` | Sign AABs (jarsigner) and APKs (zipalign for 16 KB pages, apksigner v2/v3) with the upload key, replacing the debug signature; checks the certificate fingerprint. Meant for a job with no checkout |
 | `release/google-play` | Upload to a track with a service account (Edits API), staged rollout, release notes, mapping file; or move a versionCode Play already has to another track. A re-run finds its own upload |
 | `release/appgallery` | **Huawei AppGallery Connect**: upload the AAB/APK to the draft, wait for processing, optionally submit for review |
-| `setup/ios` · `unit-test/ios` | Xcode version and CocoaPods (from the Gemfile) · XCTest on the newest iPhone simulator (*not run yet*) |
-| `build/ios` | Archive and export the IPA with CFBundleShortVersionString = X.Y.Z and the build number; manual signing (a temporary keychain, deleted afterwards), automatic (App Store Connect key), or an unsigned simulator build for pull requests. *Not run yet* |
+| `setup/ios` · `unit-test/ios` | Xcode version and CocoaPods (from the Gemfile) · XCTest on the newest iPhone simulator |
+| `build/ios` | Archive and export the IPA with CFBundleShortVersionString = X.Y.Z and the build number; manual signing (a temporary keychain, deleted afterwards), automatic (App Store Connect key), or an unsigned simulator build for pull requests. Signing and export haven't run with a real certificate yet |
 | `release/app-store` | App Store Connect API key (no Apple ID): `upload` the IPA to TestFlight from Linux or macOS (Build Uploads API) and add tester groups; `submit` sends the uploaded build of a version for review |
 | **Docker** | |
 | `setup/docker` | Buildx with a builder of its own on a pinned BuildKit (+ QEMU, pinned, for other architectures) |
@@ -187,7 +187,7 @@ For the usual order, call one reusable workflow per project instead of listing s
 ```yaml
 jobs:
   ci:
-    uses: zoro16/ci-steps/.github/workflows/node.yml@v1    # or go, rust, ruby, dotnet, terraform, docker
+    uses: zoro16/ci-steps/.github/workflows/node.yml@v1    # or go, rust, ruby, dotnet, terraform (docker.yml also needs image, and packages: write)
     permissions: {contents: write, id-token: write, actions: read, security-events: write}
     with:
       working-directory: packages/api
@@ -211,7 +211,48 @@ Trade-off: every stage job checks out and runs setup again (installs come from a
 Release jobs restore no caches, because the stage jobs run dependency code and could have poisoned them. `dry-run: true` runs the release job without publishing. A different order, extra services or cloud auth for integration tests means using the actions directly. The pipelines call this repo's actions, and each other, as `$/<path>`: this repository at the commit the pipeline itself runs from. So `node.yml@<sha>` runs that commit throughout, and `node.yml@v1` runs what `v1` points at.
 - **Self-hosted runners** need version 2.336.0 (July 2026) or newer. Runners that update themselves have it.
 - **GitHub Enterprise Server** doesn't have `$/`, so the standard pipelines run on github.com and ghe.com only. The actions work there as before.
+- **A release that stopped halfway can be run again.** A package that is in the registry already, with the same contents, is no error; one with other contents is. A tag that GoReleaser left without a release is removed.
+- **A tag on a commit with its own workflow files:** the job's token may not create a tag on a commit whose files in `.github/workflows` differ from those on every branch (GitHub answers 403). That happens when a release job runs long after `main` moved on. Push the tag yourself and run the job again.
 - **A fork** runs its own actions without changes. One thing names this repo: `release.yml` accepts images signed by `zoro16/ci-steps`' `docker.yml`, so a fork's callers set `certificate-identity-regexp`.
+
+### Trusted publishing
+
+Without a token the release jobs publish with GitHub's OIDC token. Each registry has to be told which workflow file may do that, and they don't agree on what the file of a called workflow is:
+
+| Registry | Workflow file to enter for `<language>.yml@v1` called from your `release.yml` |
+|---|---|
+| npm | `release.yml`, of your repository |
+| crates.io | `release.yml`, of your repository |
+| RubyGems | `ruby.yml`, with *Workflow Repository Owner* `zoro16` and *Workflow Repository Name* `ci-steps` |
+| nuget.org | none works: it [accepts only a file of the package's own repository](https://github.com/NuGet/NuGetGallery/issues/11000). Use an API key, or the job below |
+
+If you set `environment`, enter it too. crates.io adds a trusted publisher only to a crate that exists, so publish its first version with a token.
+
+For nuget.org without a stored key, let `dotnet.yml` test (without `release`) and publish in a job of your own, with `release.yml` as the policy's workflow file:
+
+```yaml
+jobs:
+  test:
+    uses: zoro16/ci-steps/.github/workflows/dotnet.yml@v1
+    permissions: {contents: write, id-token: write, actions: read, security-events: write}
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions: {contents: write, id-token: write}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {fetch-depth: 0, persist-credentials: false}
+      - id: tag
+        uses: zoro16/ci-steps/version/tag@v1
+      - uses: zoro16/ci-steps/setup/dotnet@v1
+        with: {cache: 'false'}
+      - uses: zoro16/ci-steps/release/nuget@v1
+        with: {version: '${{ steps.tag.outputs.semver }}', user: my-nuget-profile}
+      - uses: zoro16/ci-steps/release/github@v1
+        with: {version: '${{ steps.tag.outputs.semver }}'}
+```
+
+Private packages: GitHub Packages takes a token that may write packages (a classic personal access token with `write:packages`), not the release job's own. Pass it as the language's secret, with `registry` (node), `gem-host` (ruby), `nuget-source` (dotnet). Rust has no GitHub registry; `registry-index` names a private one.
 
 ### Permissions a caller grants
 
@@ -283,8 +324,9 @@ and pass `version-config: services/api/GitVersion.yml` and `tag-prefix: api/v` t
 `deploy-gce.yml` (or the `deploy/gce` action after `auth/gcp`) deploys an image, pinned by digest, to a docker compose service on Compute Engine VMs:
 
 1. GitHub OIDC → Workload Identity → a service account with `compute.instances.setMetadata` and `compute.instances.get` on the VMs (nothing else: no SSH key, no OS Login, no open port).
+   [`examples/gce-vm/cd.yml`](examples/gce-vm/cd.yml) is a caller: build, push to Artifact Registry, development, staging. The VM logs in to the registry with its own service account, so the image must be in a Google registry.
 2. It sets instance metadata `ci-steps-deploy-<service>` = `{id, service, image}` on each VM.
-3. The ci-steps agent on the VM (`deploy/gce/agent`, a systemd service) sees the change at once (metadata `wait_for_change`), refuses images not pinned by digest or outside its `ALLOWED_IMAGES` (registry host matched exactly, path on a `/` boundary) and services outside `SERVICES`, logs in to Artifact Registry as the VM's service account, pulls, writes `IMAGE_<SERVICE>=<image>` to the compose project's `.env`, runs `docker compose up -d <service>` and waits for the healthcheck (container logs stay in the VM journal, never in the report).
+3. The ci-steps agent on the VM (`deploy/gce/agent`, a systemd service) sees the change at once (metadata `wait_for_change`), refuses images not pinned by digest or outside its `ALLOWED_IMAGES` (registry host matched exactly, path on a `/` boundary) and services outside `SERVICES`, logs in to Artifact Registry as the VM's service account, pulls, writes `IMAGE_<SERVICE>=<image>` to the compose project's `.env`, runs `docker compose up -d <service>` and waits until the containers run that image and are healthy; without a healthcheck, until they have run for ten seconds without a restart (container logs stay in the VM journal, never in the report).
 4. It reports `ok` or `failed: <reason>` in guest attribute `ci-steps/<service>`; the job waits for every VM and fails with the reason.
 
 VM setup (once): docker with compose, `jq`, the compose file with `image: ${IMAGE_DEVELOPMENT:-…}` per service, `/etc/ci-steps/agent.env` (`examples/gce-vm/agent.env`), `examples/gce-vm/install-agent.sh`, metadata `enable-guest-attributes=TRUE`, and the VM's service account allowed to read the registry. Because the VM pulls and the agent only accepts your registry, someone who can write the metadata still can't run an arbitrary image. Tested against a mock of the metadata server and GCE API (`deploy-gce` in the self-test), not yet on a real VM.
@@ -391,7 +433,7 @@ jobs:
       push-aws-role: arn:aws:iam::123456789012:role/ecr-push
       manifests-repository: my-org/k8s-manifests
       image-name: api                       # the image name the base Deployment uses
-      app-id: ${{ vars.MANIFESTS_APP_ID }}  # GitHub App with contents (+ pull requests) write on the manifests repo
+      app-id: ${{ vars.MANIFESTS_APP_ID }}  # GitHub App with contents write on the manifests repo
       dev-overlay: apps/api/overlays/dev
       staging-overlay: apps/api/overlays/staging
       apply: true                           # false: Argo CD / Flux applies the commits
@@ -416,13 +458,23 @@ jobs:
       promote-aws-role: arn:aws:iam::123456789012:role/ecr-promote
       manifests-repository: my-org/k8s-manifests
       image-name: api
-      app-id: ${{ vars.MANIFESTS_APP_ID }}
+      app-id: ${{ vars.MANIFESTS_APP_ID }}  # the App also needs pull requests write for this one
       production-overlay: apps/api/overlays/production   # opened as a pull request in the manifests repo
     secrets:
       app-private-key: ${{ secrets.MANIFESTS_APP_KEY }}
 ```
 
 The `permissions` are the most any job inside asks for (GitHub checks that before running); the stage jobs themselves only get `contents: read` (plus `security-events: write` for SARIF), and secrets only reach the jobs that push, deploy or release. Each deploy runs in a GitHub Environment (`dev`, `staging`, `production`; renamable with `*-environment`): add required reviewers there to gate staging or production, and trust that environment in each AWS role. If you limit `production` to certain branches, allow the release tags too. `ci.yml`, `cd.yml` and `release.yml` are built from `<language>.yml`, `docker.yml`, `deploy.yml` and `promote.yml`, which you can also call yourself for a different shape.
+
+The AWS roles and what each must trust and may do. `sub` starts with the repository's prefix, in one of [two formats](#the-sub-claim-two-formats), and `aud` is `sts.amazonaws.com`:
+
+| Role | `sub` ends with | Permissions |
+|---|---|---|
+| `push-aws-role` (`cd.yml`) | `:ref:refs/heads/main` | `ecr:GetAuthorizationToken`; on the image's repository `ecr:BatchCheckLayerAvailability`, `InitiateLayerUpload`, `UploadLayerPart`, `CompleteLayerUpload`, `PutImage`, `BatchGetImage`, `GetDownloadUrlForLayer` |
+| `promote-aws-role` (`release.yml`) | `:ref:refs/tags/v*` (with `StringLike`), or `:environment:<promote-environment>` if you set one | the same |
+| `dev-`, `staging-`, `production-aws-role` | `:environment:dev`, `:environment:staging`, `:environment:production` | `eks:DescribeCluster`, and an EKS access entry whose Kubernetes role may get, list, watch, create and patch what the overlay contains (`apply: true`), or only read it (Flux, below) |
+
+A job in a GitHub Environment has the environment in `sub` and no branch, so a role that trusts `ref:refs/heads/main` refuses it, and the other way round.
 
 How the pieces fit:
 - **Overlays pin the digest.** `deploy/manifests` sets `images: [{name: api, newName: <ECR repo>, newTag: <version>, digest: sha256:…}]` in the overlay's `kustomization.yaml`; kustomize then runs `<repo>@<digest>`, so a moved tag can't change what runs. Dev and staging are pushed to the manifests repo (retrying if another deploy pushed first); production is a pull request.
@@ -471,7 +523,7 @@ Releases follow GitHub Flow (trunk-based). Everything merges to `main`, CD deplo
 
 ### Mobile apps
 
-[`mobile.yml`](.github/workflows/mobile.yml) and [`mobile-release.yml`](.github/workflows/mobile-release.yml) build a React Native, Expo, Capacitor (Ionic), Cordova or native app for **Google Play**, **Huawei AppGallery** and the **App Store**. Copy the three callers from [`examples/mobile/`](examples/mobile):
+[`mobile.yml`](.github/workflows/mobile.yml) and [`mobile-release.yml`](.github/workflows/mobile-release.yml) build a React Native, Expo, Capacitor (Ionic), Cordova or native app for **Google Play**, **Huawei AppGallery** and the **App Store**. Copy the three callers from [`examples/mobile/`](examples/mobile). Cordova and Capacitor must be dependencies of the project (`cordova`, `@capacitor/cli` in `package.json`), not only installed on a laptop.
 
 - **`ci.yml`, on pull requests.** Runs JS lint, type check and tests (the Node actions), Android Lint and JVM unit tests, and the scans. Then builds both apps to prove they compile: an unsigned AAB and an iOS simulator build. No secrets.
 - **`cd.yml`, on every push to `main`** (`release: true`). Runs the same stages, then signs each build and uploads it to the store's testers: Play's internal track, the AppGallery draft and TestFlight. `versionName` and `CFBundleShortVersionString` are GitVersion's X.Y.Z. The build number is the commit count of `main` plus `build-number-offset`, the same on Android and iOS; set the offset above the last number you uploaded by hand.
@@ -490,7 +542,7 @@ What each store needs:
 - **AppGallery:** an AppGallery Connect API client (client ID and secret). If the app uses Google Play services, give it a `huawei` product flavor that uses HMS and set `huawei-flavor`. If that flavor has its own applicationId, give it to `mobile-release.yml` as `appgallery-package-name`. AAB uploads need AppGallery's app signing; otherwise set `appgallery-format: apk`.
 - **App Store:** an App Store Connect API key (key ID, issuer ID, `.p8`). For manual signing, also a distribution certificate (`.p12`) and the provisioning profiles. iOS jobs need a macOS runner; `runs-on-macos` picks it.
 
-Status: the Android actions ran locally on a fixture app (AGP 9 and 8). The store uploads ran against stubs of the three APIs. `build/ios`, `unit-test/ios` and the emulator haven't run yet, so expect fixes on an app's first iOS build.
+Status: both apps are built, and the Android one signed, in a test repository on GitHub, and the iOS unit tests and the emulator run there too. The store uploads ran against stubs of the three APIs only, and iOS signing has not run with a real certificate, so expect fixes on an app's first upload.
 
 ### Terraform stacks
 
@@ -552,7 +604,7 @@ Otherwise nothing is applied, and the run says to plan and apply by hand. This w
 | `plan TARGET --report FILE -- ARGS` | plan; write a Markdown report to FILE, and `changed=true\|false`, `summary=…` and `plan_id=…` to `GITHUB_OUTPUT` |
 | `apply TARGET --plan-id ID --report FILE -- ARGS` | plan again, and apply only if the plan's id is still ID; the same outputs |
 
-A plan id is a fingerprint of the plan's changes, so the same changes give the same id. No plan file is kept between the plan and the apply: it holds secrets in plain text, and the apply plans again anyway. `tf-vars` (`TF_VAR_<name>=<value>` lines) reaches only the driver. For production, pin the workflow by commit (`terraform-stacks.yml@<sha> # v1.11.1`); the actions it calls are of that same commit, as in every standard pipeline. GitHub only: the plan comments and reviews have no Forgejo version yet.
+A plan id is a fingerprint of the plan's changes, so the same changes give the same id. No plan file is kept between the plan and the apply: it holds secrets in plain text, and the apply plans again anyway. `tf-vars` (`TF_VAR_<name>=<value>` lines) reaches only the driver. For production, pin the workflow by commit (`terraform-stacks.yml@<sha> # v1.12.0`); the actions it calls are of that same commit, as in every standard pipeline. GitHub only: the plan comments and reviews have no Forgejo version yet.
 
 Status: tested against a stub driver and stubs of the GitHub API, OIDC and STS, and locally against a real driver with a stub `terraform`. It hasn't signed in to AWS yet.
 
@@ -621,7 +673,13 @@ A pull request can edit the files a scanner reads from the repository. Put them 
 
 ### Time limits
 
-Every job of a standard pipeline stops after two hours (`timeout-minutes`), instead of GitHub's six. A job that reaches its limit ends the run: nothing after it runs, and nothing is released. Chat messages report it like a failure.
+Every job of a standard pipeline stops after two hours at most, instead of GitHub's six. `ci.yml`, `cd.yml` (its image), `docker.yml`, `mobile.yml` and the language pipelines take another limit as `timeout-minutes`; in `terraform-stacks.yml` that is the limit of one target's plan or apply (60 minutes), and `role-duration-seconds` must be longer. The others are fixed: 120 minutes for a deploy and a store upload, 60 for a promotion and a rescan, 30 for the metrics and the Terraform cost. A job that reaches its limit ends the run: nothing after it runs, and nothing is released. Chat messages report it like a failure.
+
+### Checks to require
+
+`ci.yml`, `mobile.yml` and `terraform-stacks.yml` end with a job `result`, which fails when any job before it failed or was cancelled. Require that one check in the branch protection of `main` (*Settings → Rules*): for a caller whose job is `ci`, it is called `ci / result`. The other jobs come and go with the inputs, and a required check that doesn't run blocks every merge. A skipped one counts as passed.
+
+Don't put `paths:` on a workflow whose check is required: GitHub doesn't start it when nothing matches, and the pull request waits for the check forever. In a monorepo with one workflow per project, require a check of a workflow without `paths:`, such as one that calls `ci.yml` for the projects that changed.
 
 ### Checking your own workflows
 
@@ -677,6 +735,10 @@ The composite actions run on **Forgejo Actions** (and Gitea's), tested so far ag
 - Release actions rewrite the version in the checkout (`package.json`, `Cargo.toml`, `version.rb`) and don't commit it: the tag is the source of truth.
 - Env names like `PATH`, `LD_*`, `GITHUB_*` and `NODE_OPTIONS` are refused.
 
+## Licence
+
+All rights reserved: see [LICENSE](LICENSE). The repository is public so that it can be read and called, but using it needs the written permission of its owner.
+
 ## Development
 
 ```sh
@@ -704,6 +766,7 @@ CI (`.github/workflows/self-test.yml`) runs:
 - `auth/kubernetes` and `deploy/kubernetes` against k3s (kubeconfig and service-account token logins, a rollout, RBAC scoping, cleanup);
 - GitVersion, and vuln-scan against generated bad fixtures (the gates must fail);
 - `release/github` against a stub `gh` (`test/release-github.sh`) and a stub of Forgejo's API (`test/forgejo.sh`, which also covers the jq download);
+- what must not count as success (`test/outcomes.sh`): a deploy Argo CD or a VM hasn't made, a container that keeps crashing, Yarn 1's exit code, a cost Infracost could not work out, a message about jobs that didn't run;
 - what must not pass unnoticed (`test/guards.sh`): empty inputs, missing lockfiles, a `trivy.yaml` in the scanned repository, secrets among a program's arguments, a release tag of another commit;
 - `setup/rust` when `rustup` fails, and `vuln-scan/dotnet`'s severity threshold (`test/toolchains.sh`);
 - the Terraform stacks actions against a stub driver and stubs of the GitHub API, OIDC and STS (`test/terraform-stacks.sh`): the same role for plan and apply refused, an apply role that trusts pull requests caught, the targets of each event, the base branch's driver on pull requests, and the reviewed-plan checks (author's approval, approval of an older commit, read-only approvers, approvers who wrote or pushed a commit, comments written by people, an older plan);

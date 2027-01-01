@@ -2,6 +2,8 @@ name: deploy-gce
 # Deploy one image (pinned by digest) to a docker compose service on Compute Engine VMs. GitHub OIDC -> Workload Identity
 # -> service account, then either method agent (instance metadata, which the ci-steps agent on each VM applies; no SSH)
 # or method iap-ssh (IAP + OS Login SSH with sudo, nothing installed on the VM). See deploy/gce and auth/gcp-ssh.
+# The agent logs in with the VM's service account, so the image must be in a Google registry. Example:
+# examples/gce-vm/cd.yml.
 #   jobs:
 #     dev:
 #       needs: image
@@ -9,7 +11,7 @@ name: deploy-gce
 #       permissions: {contents: read, id-token: write}
 #       with:
 #         environment: dev
-#         image: ghcr.io/acme/app@${{ needs.image.outputs.digest }}   # digest: an output of docker.yml
+#         image: me-central2-docker.pkg.dev/my-prod-project/my-repo/app@${{ needs.image.outputs.digest }}   # docker.yml's
 #         workload-identity-provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
 #         service-account: ${{ vars.GCP_NONPROD_DEPLOY_SA }}
 #         project: my-nonprod-project

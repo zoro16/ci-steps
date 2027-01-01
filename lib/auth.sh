@@ -288,15 +288,22 @@ AUTH_UA='User-Agent: ci-steps (https://github.com/zoro16/ci-steps)'
 # nuget_api_key USER: NUGET_API_KEY (masked) from nuget.org trusted publishing. USER is the nuget.org profile name of
 # the policy's creator. CI_STEPS_NUGET_TOKEN_URL overrides the endpoint.
 nuget_api_key() {
-  local user=$1 url=${CI_STEPS_NUGET_TOKEN_URL:-https://www.nuget.org/api/v2/token} hdr body
+  local user=$1 url=${CI_STEPS_NUGET_TOKEN_URL:-https://www.nuget.org/api/v2/token} hdr body hint called
   [[ -n $user ]] || die "trusted publishing to nuget.org needs user: the nuget.org profile name of whoever created the policy"
   oidc_token https://www.nuget.org
   hdr=$(auth_header "Authorization: Bearer $OIDC_TOKEN")
   body=$(auth_json username "$user" tokenType ApiKey)
   auth_request "nuget.org" "$url" -X POST -H "@$hdr" -H 'Content-Type: application/json' -H "$AUTH_UA" --data-binary "@$body"
   NUGET_API_KEY=$(jq -r '.apiKey // empty' "$AUTH_BODY" 2>/dev/null || true)
-  [[ $AUTH_STATUS == 200 && -n $NUGET_API_KEY ]] || auth_refused "nuget.org" "HTTP $AUTH_STATUS $(auth_error)" \
-    "Check the trusted publishing policy on nuget.org (owner, repository, workflow file) and that user is its creator's profile name."
+  if [[ $AUTH_STATUS != 200 || -z $NUGET_API_KEY ]]; then
+    hint="Check the trusted publishing policy on nuget.org (owner, repository, workflow file) and that user is its creator's profile name."
+    # nuget.org looks at job_workflow_ref, the file this job is written in, and wants it in the package's repository.
+    called=$(auth_claims | sed -n 's/.*job_workflow_ref=\([^/]*\/[^/]*\)\/.*/\1/p')
+    if [[ -n $called && -n ${GITHUB_REPOSITORY:-} && $called != "$GITHUB_REPOSITORY" ]]; then
+      hint="nuget.org takes trusted publishing only from a workflow file in $GITHUB_REPOSITORY itself, and this job's is in $called (NuGet/NuGetGallery issue 11000). Use an API key (nuget-api-key), or release/nuget as a step of your own workflow: README, \"Trusted publishing\"."
+    fi
+    auth_refused "nuget.org" "HTTP $AUTH_STATUS $(auth_error)" "$hint"
+  fi
   mask "$NUGET_API_KEY"
   auth_clean
 }
@@ -318,7 +325,7 @@ rubygems_api_key() {
     --data-binary "@$body"
   RUBYGEMS_API_KEY=$(jq -r '.rubygems_api_key // empty' "$AUTH_BODY" 2>/dev/null || true)
   [[ $AUTH_STATUS == 20[01] && -n $RUBYGEMS_API_KEY ]] || auth_refused "RubyGems" "HTTP $AUTH_STATUS $(auth_error)" \
-    "Check the gem's trusted publisher on $host (repository, workflow file, environment)."
+    "Check the gem's trusted publisher on $host (repository, workflow file, environment). Released by ruby.yml, the workflow file is ruby.yml of workflow repository zoro16/ci-steps: README, \"Trusted publishing\"."
   mask "$RUBYGEMS_API_KEY"
   auth_clean
 }

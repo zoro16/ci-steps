@@ -174,7 +174,7 @@ if step "${run[@]}" COMMAND=plan TERRAFORM_ARGS='-parallelism=5' TF_VARS='TF_VAR
   && grep -q '^env TF_VAR_secret=s3cr3t ' "$CALLS" && grep -q '::add-mask::s3cr3t' "$work/log" && ! grep -q s3cr3t "$work/env" 2>/dev/null; then
   pass "plan: no state lock, extra args, TF_VAR_ values masked and only for the driver, outputs changed and plan-id"
 else fail "plan: $(tail -3 "$work/log"); $(cat "$work/out"); $(cat "$CALLS")"; fi
-if grep -qx 'files env= path= summary=' "$CALLS"; then pass "the driver gets none of the files that change later steps"; else fail "runner files: $(grep '^files' "$CALLS")"; fi
+if grep -qx 'files env=/dev/null path=/dev/null summary=/dev/null' "$CALLS"; then pass "the driver gets none of the files that change later steps"; else fail "runner files: $(grep '^files' "$CALLS")"; fi
 touch "$repo/stub/late-failure"
 if step "${run[@]}" COMMAND=plan; then fail "a plan that failed late passed"
 elif [[ $(o plan-id) == '' ]]; then pass "a plan that fails after it wrote its id has no id"; else fail "failed plan: plan-id=$(o plan-id)"; fi

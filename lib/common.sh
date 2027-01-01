@@ -48,7 +48,9 @@ mark_start() {
 mask() {
   local line
   while IFS= read -r line; do
-    [[ -n $line ]] && echo "::add-mask::${line//%/%25}"  # the runner decodes %25, %0A and %0D in a command
+    [[ -n $line ]] || continue
+    echo "::add-mask::${line//%/%25}"  # GitHub's runner decodes %25, %0A and %0D in a command
+    [[ $line != *%* ]] || echo "::add-mask::$line"  # Forgejo's masks the log with the text as it is
   done <<<"$1"
   return 0
 }
@@ -82,6 +84,21 @@ ssh_home() {
   fi
   [[ $home == /* && $home != "$HOME" ]] && printf '%s' "$home"
   return 0
+}
+
+# ssh_include CONFIG: have ssh read CONFIG; auth/cleanup takes it out again. ssh reads ~/.ssh/config from the account's
+# home directory, not $HOME (in a container job they differ: /root and /github/home), so it goes into both. Include must
+# come first: ssh uses the first value it finds for each option.
+ssh_include() {
+  local config=$1 home
+  for home in "$HOME" "$(ssh_home)"; do
+    [[ -n $home ]] || continue
+    mkdir -p "$home/.ssh" && chmod 700 "$home/.ssh"
+    if ! grep -qxF "Include $config" "$home/.ssh/config" 2>/dev/null; then
+      { printf 'Include %s\n' "$config"; cat "$home/.ssh/config" 2>/dev/null || true; } >"$home/.ssh/config.new" && mv "$home/.ssh/config.new" "$home/.ssh/config"
+    fi
+  done
+  echo "$config" >>"$(state_dir)/ssh-includes"
 }
 
 # export_secret NAME VALUE: mask it, add it to the job env and record the name so auth/cleanup can blank it.

@@ -5,7 +5,9 @@
 # tags v*, because release.yml runs on the tag. NOTIFY_WEBHOOKS must be a repository secret: that job has no environment.
 name: cd
 on: {push: {branches: [main]}}
-concurrency: {group: mobile-cd, cancel-in-progress: false}   # one upload at a time: build numbers only go up
+# One upload at a time, in order: build numbers only go up. Without queue: max GitHub keeps only the newest waiting run,
+# and a commit whose run was dropped has no build to release.
+concurrency: {group: mobile-cd, cancel-in-progress: false, queue: max}
 jobs:
   mobile:
     uses: zoro16/ci-steps/.github/workflows/mobile.yml@v1

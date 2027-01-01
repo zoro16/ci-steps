@@ -4,6 +4,13 @@
 source "$(dirname "${BASH_SOURCE[0]}")/../../lib/common.sh"
 [[ $LEVEL =~ ^(low|moderate|high|critical)$ ]] || die "fail-on must be low|moderate|high|critical"
 report=$(dotnet list package --vulnerable --include-transitive --format json)
+# A source that could not be asked (no vulnerability data, no network, no login) is a "problem" in the report, not an exit code.
+problems=$(jq -r '.problems[]? | "\(.level // "error"): \(.project // "") \(.text // "")"' <<<"$report")
+if [[ -n $problems ]]; then
+  echo "$problems"
+  ! grep -q '^error' <<<"$problems" || die "dotnet could not check every project: $(grep -m1 '^error' <<<"$problems")"
+  echo "::warning::dotnet list package: $(head -1 <<<"$problems")"
+fi
 # One line per finding: rank (0 low ... 3 critical; a severity we don't know counts as critical), then what it is.
 found=$(jq -r '["low", "moderate", "high", "critical"] as $s | .projects[] | .path as $p | .frameworks[]?
   | (.topLevelPackages[]?, .transitivePackages[]?) | .id as $id | .resolvedVersion as $v | .vulnerabilities[]?

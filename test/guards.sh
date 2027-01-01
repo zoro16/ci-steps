@@ -4,6 +4,7 @@
 # (vuln-scan/common), a config, version or file the tool would not have used (lint/docker, static-analysis/node,
 # release/nuget, build/android), URLs that only look like localhost, secrets with a % in the log, secrets among a program's
 # arguments, the commit a GoReleaser tag is made on, and the release rescan.yml picks.
+# shellcheck disable=SC2016 # the fakes' own variables
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 work=$(mktemp -d); work=$(cd "$work" && pwd -P)
@@ -28,7 +29,6 @@ refused() {
 }
 
 # --- the lockfile: this directory's, or the workspace's it belongs to
-# shellcheck disable=SC2016 # the fake's own variables
 for t in npm pnpm yarn; do printf '#!/bin/sh\necho "%s $*" >>"$CALLS"\n' "$t" >"$work/bin/$t"; done
 chmod +x "$work/bin/"*
 r=$work/repo; mkdir -p "$r/.git" "$r/packages/api"; echo '{"name": "api"}' >"$r/packages/api/package.json"
@@ -56,10 +56,10 @@ refused "nothing above the repository is read" 'no lockfile in' node "$r/package
 # --- the version cargo would publish. The fake reads Cargo.toml as cargo does: [package] only, both kinds of quotes.
 cat >"$work/bin/cargo" <<'FAKE'
 #!/bin/sh
-[ "$1" = metadata ] || { echo "cargo $*" >>"$CALLS"; exit 0; }
+[ "$1" = metadata ] || { echo "cargo $*" >>"$CALLS"; [ "$1" != publish ] || env | grep '^CARGO_REG' >>"$CALLS"; [ "$1" != publish ] || exit "${PUBLISH_RC:-0}"; exit 0; }
 v=$(awk '/^\[/ { p = ($0 ~ /^\[package\]/) } p && /^ *version/ { gsub(/^[^"\047]*["\047]|["\047].*$/, ""); print; exit }' Cargo.toml)
 jq -n --arg m "$PWD/Cargo.toml" --arg v "${WORKSPACE_VERSION:-$v}" --arg first "${FIRST_CRATE:-}" \
-  '{packages: ((if $first == "" then [] else [{name: "aaa", version: "0.1.0", manifest_path: $first}] end) + [{name: "fixture", version: $v, manifest_path: $m}])}'
+  '{target_directory: env.TARGET, packages: ((if $first == "" then [] else [{name: "aaa", version: "0.1.0", manifest_path: $first}] end) + [{name: "fixture", version: $v, manifest_path: $m}])}'
 FAKE
 chmod +x "$work/bin/cargo"; mkdir "$work/crate"
 # shellcheck disable=SC2120 # refused passes them
@@ -83,7 +83,6 @@ if crate FIRST_CRATE="$work/aaa/Cargo.toml" <<<$'[package]\nname = "fixture"\nve
 refused "release/crate: a package the workspace doesn't have" 'no package nope: set package' crate PACKAGE=nope <<<$'[package]\nname = "fixture"\nversion = "0.1.0"'
 
 # --- release/nuget: what dotnet pack made is the version asked for
-# shellcheck disable=SC2016 # the fake's own variables
 printf '#!/bin/sh\nfor o; do :; done\nmkdir -p "$o"; for p in $PACKS; do touch "$o/$p"; done\n' >"$work/bin/dotnet"; chmod +x "$work/bin/dotnet"
 nuget() { action release/nuget "$work" VERSION="$1" PACKAGE_DIR="${3:-}" PACKS="$2"; }
 if nuget 2.0.0-RC.1+build.5 'Lib.2.0.0-rc.1.nupkg Lib.2.0.0-rc.1.symbols.nupkg' && ! grep -q warning "$work/log"; then pass "release/nuget: the version asked for"; else fail "nuget: $(cat "$work/log")"; fi
@@ -156,6 +155,31 @@ if (cd "$work/scan" && env PATH="$work/bin:$PATH" GITHUB_OUTPUT="$work/out" GITH
   && ! grep 'aquasec/trivy' "$CALLS" | grep -v -- '--config /dev/null' >/dev/null && grep -q '^::warning file=trivy.yaml::' "$work/log"; then
   pass "vuln-scan/common: a trivy.yaml is not read, and says so"; else fail "trivy.yaml: $(cat "$work/log" "$CALLS" | tail -8)"; fi
 
+# --- auth/ldap: a DN without a password is an anonymous bind, which servers answer with success
+printf '#!/bin/sh\necho "${WHO:-dn:cn=svc}"\n' >"$work/bin/ldapwhoami"; chmod +x "$work/bin/ldapwhoami"
+# shellcheck disable=SC2120 # refused passes them
+ldap() { action auth/ldap "$work" GITHUB_ENV="$work/env" URL=ldaps://dc.example.test BIND_DN=cn=svc PASSWORD=pw START_TLS=false CA_CERT='' PREFIX=LDAP_ "$@"; }
+# shellcheck disable=SC2119
+if ldap && [[ $(o whoami) == dn:cn=svc ]]; then pass "auth/ldap: a bind"; else fail "ldap: $(cat "$work/log")"; fi
+refused "auth/ldap: no password" 'password is empty' ldap PASSWORD=
+refused "auth/ldap: an anonymous session" 'anonymous session' ldap WHO=anonymous
+
+# --- build/ios: the code of pods and the web build gets none of the signing secrets
+mkdir -p "$work/ios/App.xcodeproj"; touch "$work/ios/Podfile"
+printf '#!/bin/sh\necho Darwin\n' >"$work/bin/uname"; printf '#!/bin/sh\nenv >"$CALLS"; exit 9\n' >"$work/bin/pod"; chmod +x "$work/bin/uname" "$work/bin/pod"
+(cd "$work/ios" && env PATH="$work/bin:$PATH" GITHUB_OUTPUT="$work/out" FRAMEWORK=native VERSION=1.2.3 BUILD_NUMBER=7 CERTIFICATE=s3cret-c CERTIFICATE_PASSWORD=s3cret-p PROFILES=s3cret-f API_PRIVATE_KEY=s3cret-k \
+  "$root/build/ios/build.sh") >"$work/log" 2>&1 || true
+if ! grep -q '^BUILD_NUMBER=7' "$CALLS"; then fail "build/ios did not get to the pods: $(tail -3 "$work/log")"
+elif grep -q s3cret "$CALLS"; then fail "pod install sees $(grep s3cret "$CALLS")"; else pass "build/ios: pod install gets no signing secret"; fi
+rm "$work/bin/uname" "$work/bin/pod"
+
+# --- lib/mobile.sh: a tool of the project that the project doesn't have
+printf '#!/bin/sh\necho "npx $*" >>"$CALLS"\n[ -z "$NO_TOOL" ]\n' >"$work/bin/npx"; mkdir -p "$work/cdv/platforms/android"; echo '{}' >"$work/cdv/package.json"
+# shellcheck disable=SC2016 # expanded by the inner bash
+cordova() { : >"$CALLS"; (cd "$work/cdv" && env PATH="$work/bin:$PATH" NO_TOOL="$1" "$BASH" -euo pipefail -c 'source "$1/lib/common.sh"; source "$1/lib/mobile.sh"; mobile_prepare android cordova ""' _ "$root") >"$work/log" 2>&1; }
+if cordova '' && grep -qx 'npx --no-install cordova prepare android' "$CALLS"; then pass "cordova of the project"; else fail "cordova: $(cat "$work/log" "$CALLS")"; fi
+refused "cordova that isn't a dependency: what to add" 'npm install --save-dev cordova' cordova 1
+
 # --- URLs, masks
 argocd() { env SERVER="$1" TOKEN=t APP=web DIGEST="sha256:$(printf '%064d' 1)" REVISION='' TIMEOUT=0 APP_NAMESPACE='' GITHUB_OUTPUT="$work/out" "$root/deploy/argocd-wait/wait.sh" >"$work/log" 2>&1; }
 for u in http://localhost.evil.example http://127.0.0.1:x@evil.example http://argocd.example https://user@argocd.example; do
@@ -168,7 +192,7 @@ for u in https://vault.corp.example http://127.0.0.1:8200; do
 done
 # shellcheck disable=SC2016 # expanded by the inner bash
 got=$("$BASH" -c 'source "$1/lib/common.sh"; mask "$2"' _ "$root" $'postgres://u:p%25w@h/db\nline 2')
-if [[ $got == $'::add-mask::postgres://u:p%2525w@h/db\n::add-mask::line 2' ]]; then pass "a secret with a % is masked as it is"; else fail "mask: $got"; fi
+if [[ $got == $'::add-mask::postgres://u:p%2525w@h/db\n::add-mask::postgres://u:p%25w@h/db\n::add-mask::line 2' ]]; then pass "a secret with a % is masked, where the runner decodes the command and where it doesn't (Forgejo)"; else fail "mask: $got"; fi
 
 # --- secrets reach programs on stdin, in the environment or in files, never as arguments, and still arrive. The fake curl
 # and a wrapper of the real jq log their arguments; curl's stdin (headers, config) and body files go to $SENT.
@@ -197,7 +221,6 @@ if [ -n "$out" ]; then printf '%s' "$body" >"$out"; else printf '%s' "$body"; fi
 case $w in '') ;; *n*%*) printf '\n200' ;; *) printf 200 ;; esac
 FAKE
 chmod +x "$work/bin/jq" "$work/bin/curl"
-# shellcheck disable=SC2016 # the fake's own variables
 printf '#!/bin/sh\necho "kubectl $*" >>"$CALLS"\n[ "$2" != current-context ] || echo ci\n' >"$work/bin/kubectl"
 # hidden NAME EXPECTED VAR=value... SCRIPT: SCRIPT passes, EXPECTED went to curl, and no argument holds "s3cret".
 hidden() {
@@ -234,27 +257,67 @@ if (cd "$work" && env PATH="$work/bin:$PATH" GITHUB_ENV="$work/env" GITHUB_OUTPU
   && ! grep -qF s3cret "$CALLS" && [[ $("$real_jq" -r '"\(.users[0].user.token) \(.clusters[0].cluster | .server + " " + (."certificate-authority-data" | @base64d | split("\n")[1]))"' "$RUNNER_TEMP/ci-steps/kubeconfig") == 's3cret-sa https://k8s.example.test abc' ]]; then
   pass "auth/kubernetes token: no secret on a command line"; else fail "kubernetes token: $(cat "$work/log" "$CALLS" | tail -5)"; fi
 
-# --- steps of the standard pipelines. step FILE LINE: the script of the step that has LINE.
+# --- a release that stopped after publishing is run again: the same gem or crate is no error, another one is
+rubygem() { # VAR=value...: push the gem that holds {"gem":1}
+  printf '{"gem":1}' >"$work/app-1.2.3.gem"
+  action release/gem "$work" VERSION=1.2.3 TOKEN=s3cret-gem HOST=https://gems.example.test/acme DRY_RUN=false PREBUILT="$work/app-1.2.3.gem" ROLE='' VERSION_FILE='' GITHUB_STEP_SUMMARY="$work/summary" "$@"
+}
+printf '#!/bin/sh\necho "gem $*" >>"$CALLS"\n[ "$1" != push ] || [ -z "$PUSH_FAILS" ] || { echo "Repushing of gem versions is not allowed." >&2; exit 1; }\n' >"$work/bin/gem"; chmod +x "$work/bin/gem"
+: >"$SENT"
+if rubygem PUSH_FAILS='' && grep -q '^gem push --host https://gems.example.test/acme ' "$CALLS"; then pass "release/gem: to another host"; else fail "gem: $(cat "$work/log" "$CALLS")"; fi
+if rubygem PUSH_FAILS=1 REPLIES='{"/acme/gems/app-1.2.3.gem": {"gem": 1}}' && grep -q '^::notice::app-1.2.3.gem is on https://gems.example.test/acme already' "$work/log" && grep -qx 'Authorization: s3cret-gem' "$SENT" && ! grep -q s3cret "$CALLS"; then
+  pass "release/gem: a re-run"; else fail "gem re-run: $(cat "$work/log" "$CALLS")"; fi
+refused "release/gem: another gem with this version" 'with other contents' rubygem PUSH_FAILS=1 REPLIES='{"/acme/gems/app-1.2.3.gem": {"gem": 2}}'
+# The version constant: VERSION, in any place a gem has it, and no other.
+mkdir -p "$work/gem/lib/app"; touch "$work/gem/app.gemspec"
+printf '#!/bin/sh\nenv >"$CALLS"; touch app-1.2.3.gem; echo "  File: ${BUILT:-app-1.2.3.gem}"; touch "${BUILT:-app-1.2.3.gem}"\n' >"$work/bin/gem"
+# shellcheck disable=SC2120 # refused passes them
+build() { printf '%s\n' 'module App' '  API_VERSION = "7"' '  VERSION = "0.1.0".freeze' '  MIN_VERSION="3"' 'end' >"$work/gem/lib/app/version.rb"
+  action release/gem "$work/gem" VERSION=1.2.3 TOKEN=s3cret-gem HOST=https://rubygems.org DRY_RUN=true PREBUILT='' ROLE=r VERSION_FILE='' ACTIONS_ID_TOKEN_REQUEST_TOKEN=s3cret-oidc GITHUB_STEP_SUMMARY="$work/summary" "$@"; }
+# shellcheck disable=SC2119
+if build && [[ $(sed -n '2,4p' "$work/gem/lib/app/version.rb" | tr -d '\n') == '  API_VERSION = "7"  VERSION = "1.2.3".freeze  MIN_VERSION="3"' ]]; then pass "release/gem: only VERSION is set"; else fail "gem version: $(cat "$work/log" "$work/gem/lib/app/version.rb")"; fi
+if grep -q s3cret "$CALLS"; then fail "gem build sees $(grep s3cret "$CALLS")"; else pass "release/gem: the gemspec gets no token"; fi
+refused "release/gem: a gemspec with a version of its own" 'app-0.9.0.gem is not version 1.2.3' build BUILT=app-0.9.0.gem
+
+# --- steps of the standard pipelines, and later steps of actions. step FILE LINE: the script of the step that has LINE.
 step() { awk -v l="$2" '!on && index($0, l) { on = 1; next } on == 1 && /^ *run: \|/ { on = 2; next } on == 2 && !d { match($0, /^ */); d = RLENGTH }
-  on == 2 && /[^ ]/ { match($0, /^ */); if (RLENGTH < d) exit } on == 2 { print substr($0, d + 1) }' "$root/.github/workflows/$1" >"$work/step.sh"; [[ -s $work/step.sh ]] || fail "$1: no step '$2'"; }
+  on == 2 && /[^ ]/ { match($0, /^ */); if (RLENGTH < d) exit } on == 2 { print substr($0, d + 1) }' "$root/$1" >"$work/step.sh"; [[ -s $work/step.sh ]] || fail "$1: no step '$2'"; }
+step release/crate/action.yml 'INDEX: ${{'
+export TARGET=$work/target; mkdir -p "$TARGET/package"; echo crate >"$TARGET/package/fixture-1.2.3.crate"
+sum=$(if command -v sha256sum >/dev/null; then sha256sum "$TARGET/package/fixture-1.2.3.crate"; else shasum -a 256 "$TARGET/package/fixture-1.2.3.crate"; fi | cut -d' ' -f1)
+cargopub() { : >"$CALLS"; (cd "$work/crate" && env PATH="$work/bin:$PATH" GITHUB_ACTION_PATH="$root/release/crate" PACKAGE='' DRY_RUN=false TOKEN=s3cret-crate INDEX='' CRATE=fixture@1.2.3 "$@" "$BASH" -e -o pipefail "$work/step.sh") >"$work/log" 2>&1; }
+if cargopub && grep -qx 'cargo publish --allow-dirty --no-verify' "$CALLS" && grep -qx 'CARGO_REGISTRY_TOKEN=s3cret-crate' "$CALLS"; then pass "release/crate: to crates.io"; else fail "crate: $(cat "$work/log" "$CALLS")"; fi
+private=sparse+https://cargo.example.test/index/
+if cargopub INDEX=$private && grep -qx 'cargo publish --allow-dirty --no-verify --registry ci-steps' "$CALLS" && grep -qx "CARGO_REGISTRIES_CI_STEPS_INDEX=$private" "$CALLS" \
+  && grep -qx 'CARGO_REGISTRIES_CI_STEPS_TOKEN=s3cret-crate' "$CALLS" && ! grep -q '^CARGO_REGISTRY_TOKEN' "$CALLS"; then pass "release/crate: to another registry, with its token only"; else fail "crate registry: $(cat "$work/log" "$CALLS")"; fi
+refused "release/crate: another registry without a token" "needs the registry's token" cargopub INDEX=$private TOKEN=
+refused "release/crate: an index that isn't https" 'must be an https://' cargopub INDEX=http://cargo.example.test/index/
+if cargopub PUBLISH_RC=101 REPLIES="{\"index.crates.io/fi/xt/fixture\": {\"vers\": \"1.2.3\", \"cksum\": \"$sum\"}}" && grep -q '^::notice::fixture@1.2.3 is in the registry already' "$work/log"; then pass "release/crate: a re-run"; else fail "crate re-run: $(cat "$work/log")"; fi
+: >"$SENT"; if cargopub INDEX=$private PUBLISH_RC=101 REPLIES="{\"/index/fi/xt/fixture\": {\"vers\": \"1.2.3\", \"cksum\": \"$sum\"}}" && grep -qx 'Authorization: s3cret-crate' "$SENT"; then pass "release/crate: a re-run, another registry"; else fail "crate re-run, registry: $(cat "$work/log")"; fi
+refused "release/crate: another crate with this version" 'with other contents' cargopub PUBLISH_RC=101 REPLIES='{"/fi/xt/fixture": {"vers": "1.2.3", "cksum": "00"}}'
+if cargopub PUBLISH_RC=101 REPLIES='{"/fi/xt/fixture": {"vers": "1.2.2", "cksum": "00"}}'; then fail "crate: a failed publish passed"; else pass "release/crate: any other failure"; fi
 # go.yml: GoReleaser's tag, on this run's commit
 cat >"$work/bin/gh" <<'FAKE'
 #!/bin/sh
 echo "gh $*" >>"$CALLS"
-case "$2" in */commits/tags/*) [ -n "$TAGGED" ] || exit 1; echo "$TAGGED" ;; esac
+case "$*" in *commits/tags/*) [ -n "$TAGGED" ] || exit 1; echo "$TAGGED" ;; *releases/tags/*) [ -n "$RELEASED" ] ;; *git/refs\ -f*) [ -z "$FORBID" ] ;; esac
 FAKE
 chmod +x "$work/bin/gh"; git init -q "$work/gorepo"
 git -C "$work/gorepo" -c user.name=t -c user.email=t@example.test commit -q --allow-empty -m x; sha=$(git -C "$work/gorepo" rev-parse HEAD)
-step go.yml 'name: tag this commit'
-gotag() { : >"$CALLS"; (cd "$work/gorepo" && env PATH="$work/bin:$PATH" TAG=v1.2.3 GITHUB_REPOSITORY=acme/app GITHUB_SHA="$sha" "$@" "$BASH" -e -o pipefail "$work/step.sh") >"$work/log" 2>&1; }
+step .github/workflows/go.yml 'name: tag this commit'
+gotag() { : >"$CALLS"; (cd "$work/gorepo" && env PATH="$work/bin:$PATH" TAG=v1.2.3 GITHUB_OUTPUT="$work/out" GITHUB_REPOSITORY=acme/app GITHUB_SHA="$sha" "$@" "$BASH" -e -o pipefail "$work/step.sh") >"$work/log" 2>&1; }
 create="gh api repos/acme/app/git/refs -f ref=refs/tags/v1.2.3 -f sha=$sha"
 if gotag TAGGED='' DRY_RUN=false && grep -qF "$create" "$CALLS" && [[ $(git -C "$work/gorepo" rev-parse v1.2.3) == "$sha" ]]; then
   pass "go.yml creates the tag on GitHub, on this commit"; else fail "go tag: $(cat "$work/log" "$CALLS")"; fi
 if gotag TAGGED="$sha" DRY_RUN=false && ! grep -q git/refs "$CALLS"; then pass "go.yml: the tag is there already"; else fail "go tag exists: $(cat "$work/log" "$CALLS")"; fi
 refused "go.yml: the tag is another commit's" 'this commit was not released' gotag TAGGED="$(printf '%040d' 7)" DRY_RUN=false
 if gotag TAGGED='' DRY_RUN=true && [[ ! -s $CALLS ]]; then pass "go.yml: a dry run asks GitHub for nothing"; else fail "go tag dry run: $(cat "$CALLS")"; fi
+refused "go.yml: the job token may not create it: what to do" 'push the tag yourself (git tag v1.2.3' gotag TAGGED='' DRY_RUN=false FORBID=1
+step .github/workflows/go.yml "- if: failure() && steps.tag.outputs.created == 'true'"
+if gotag && grep -qx 'gh api -X DELETE repos/acme/app/git/refs/tags/v1.2.3' "$CALLS" && gotag RELEASED=1 && ! grep -q DELETE "$CALLS"; then
+  pass "go.yml: a tag without a release is taken back"; else fail "go untag: $(cat "$work/log" "$CALLS")"; fi
 # rescan.yml: which release's image
-step rescan.yml 'id: ref'
+step .github/workflows/rescan.yml 'id: ref'
 rescan() { # TAG-PREFIX, the latest release, the list
   : >"$work/out"; : >"$CALLS"
   env PATH="$work/bin:$PATH" IMAGE=ghcr.io/acme/api TAG='' PREFIX="$1" USERNAME='' GH_TOKEN=t API=https://api.example.test REPO=acme/app GITHUB_OUTPUT="$work/out" \
@@ -266,7 +329,7 @@ if rescan api/v '{"tag_name": "web/v3.1.0"}' '[{"tag_name": "web/v3.1.0"}, {"tag
 refused "rescan.yml: another project's releases only" 'no GitHub release api/vX.Y.Z' rescan api/v '{"tag_name": "web/v3.1.0"}' '[{"tag_name": "web/v3.1.0"}]'
 
 # mobile-release.yml: each store has the names it needs before anything is released
-step mobile-release.yml 'name: check inputs'
+step .github/workflows/mobile-release.yml 'name: check inputs'
 stores() { env STORES="$1" PACKAGE_NAME="$2" APPGALLERY_PACKAGE_NAME="$3" BUNDLE_ID="$4" "$BASH" -e -o pipefail "$work/step.sh" >"$work/log" 2>&1; }
 if stores 'google-play, appgallery' com.acme.app com.acme.app.huawei '' && stores appgallery '' com.acme.app.huawei '' && stores app-store '' '' com.acme.app; then
   pass "mobile-release.yml: a package name for each store"; else fail "mobile-release stores: $(cat "$work/log")"; fi

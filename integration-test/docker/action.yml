@@ -20,12 +20,18 @@ inputs:
 runs:
   using: composite
   steps:
+    # One project per job, also for the legs of a matrix on one machine. Compose takes lower case only.
+    - id: name
+      shell: bash
+      env:
+        JOB: ${{ github.job }}
+      run: echo "project=ci-steps-$GITHUB_RUN_ID-$(tr '[:upper:]' '[:lower:]' <<<"$JOB")-$RANDOM$RANDOM" >>"$GITHUB_OUTPUT"
     - id: up
       shell: bash
       env:
         IMAGE: ${{ inputs.image }}
         COMPOSE_FILE: ${{ inputs.compose-file }}
-        COMPOSE_PROJECT_NAME: ci-steps-${{ github.run_id }}-${{ github.job }}
+        COMPOSE_PROJECT_NAME: ${{ steps.name.outputs.project }}
         WAIT: ${{ inputs.wait-timeout }}
       run: docker compose up --detach --wait --wait-timeout "$WAIT"
     - shell: bash
@@ -38,12 +44,12 @@ runs:
       env:
         IMAGE: ${{ inputs.image }}
         COMPOSE_FILE: ${{ inputs.compose-file }}
-        COMPOSE_PROJECT_NAME: ci-steps-${{ github.run_id }}-${{ github.job }}
+        COMPOSE_PROJECT_NAME: ${{ steps.name.outputs.project }}
       run: docker compose ps --all; docker compose logs --no-color --tail 200
     - if: always()
       shell: bash
       env:
         IMAGE: ${{ inputs.image }}
         COMPOSE_FILE: ${{ inputs.compose-file }}
-        COMPOSE_PROJECT_NAME: ci-steps-${{ github.run_id }}-${{ github.job }}
+        COMPOSE_PROJECT_NAME: ${{ steps.name.outputs.project }}
       run: docker compose down --volumes --remove-orphans

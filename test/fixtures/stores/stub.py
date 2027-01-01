@@ -17,7 +17,7 @@ lock = threading.Lock()
 S = {  # state
     "play_edits": {}, "play_bundles": {}, "play_tracks": {}, "play_next_code": int(os.environ.get("STUB_PLAY_CODE", "103")),
     "asc_uploads": {}, "asc_files": {},
-    "asc_builds": {"b66": {"version": "1.4.0", "build": "66", "state": "INVALID", "polls": 0}}, "asc_versions": {}, "asc_submissions": {}, "asc_groups": {"g1": "Internal QA"},
+    "asc_builds": {"b66": {"version": "1.4.0", "build": "66", "state": "INVALID", "polls": 0}}, "asc_versions": {}, "asc_submissions": {}, "asc_groups": {"g1": "Internal QA", "g2": "Partners"},
     "agc_objects": {}, "agc_pkgs": {}, "agc_submit_tries": 0, "agc_submitted": [],
 }
 
@@ -234,7 +234,7 @@ class H(BaseHTTPRequestHandler):
             S["asc_builds"][mb.group(1)]["encryption"] = body["data"]["attributes"]["usesNonExemptEncryption"]
             return self.send(200, {"data": {"type": "builds", "id": mb.group(1)}})
         if path == f"/v1/apps/{app['id']}/betaGroups":
-            return self.send(200, {"data": [{"type": "betaGroups", "id": k, "attributes": {"name": v}} for k, v in S["asc_groups"].items()]})
+            return self.send(200, {"data": [{"type": "betaGroups", "id": k, "attributes": {"name": v, "isInternalGroup": v.startswith("Internal")}} for k, v in S["asc_groups"].items()]})
         mg = re.match(r"^/v1/betaGroups/(\w+)/relationships/builds$", path)
         if mg and m == "POST":
             S.setdefault("asc_group_builds", []).append([mg.group(1), body["data"][0]["id"]])

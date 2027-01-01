@@ -218,3 +218,17 @@ jobs:
       skip: ${{ inputs.skip }}
       build-args: ${{ inputs.build-args }}
       build-secrets: ${{ inputs.build-secrets }}
+
+  # The one check to require in the branch protection (README, "Checks to require"): the jobs above come and go with the inputs.
+  result:
+    needs: [check, workflows, node, go, rust, ruby, dotnet, terraform, image]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          if grep -qE 'failure|cancelled' <<<"$RESULTS"; then echo "::error::a job before this one failed or was cancelled"; exit 1; fi

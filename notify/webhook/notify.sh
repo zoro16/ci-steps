@@ -7,16 +7,23 @@ set -euo pipefail
 JOBS=${JOBS:-'{}'}
 results=$(jq -r 'to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | "\(.key): \(.value.result)"' <<<"$JOBS") \
   || die "jobs must be the JSON of needs, e.g. \${{ toJSON(needs) }}"
+skipped=$(jq -r '[to_entries[] | select(.value.result == "skipped") | .key] | join(", ")' <<<"$JOBS")
 if [[ -z $STATUS ]]; then
-  case $results in *': failure'*) STATUS=failure ;; *': cancelled'*) STATUS=cancelled ;; *) STATUS=success ;; esac
+  [[ $(jq length <<<"$JOBS") != 0 ]] || die "set status, or jobs (\${{ toJSON(needs) }} in a job with needs): without one there is no outcome to report"
+  case $results in
+    *': failure'*) STATUS=failure ;;
+    *': cancelled'*) STATUS=cancelled ;;
+    *) if jq -e 'all(.[]; .result == "skipped")' <<<"$JOBS" >/dev/null; then STATUS=skipped; else STATUS=success; fi ;;
+  esac
 fi
+results+=${skipped:+${results:+$'\n'}skipped: $skipped}
 DETAILS=$DETAILS${DETAILS:+${results:+$'\n'}}$results
 
 case $STATUS in
   success) icon=✅ color=Good ;;
   failure) icon=❌ color=Attention ;;
-  cancelled) icon=⚪ color=Default ;;
-  *) die "status must be success, failure or cancelled, not '$STATUS'" ;;
+  cancelled | skipped) icon=⚪ color=Default ;;
+  *) die "status must be success, failure, cancelled or skipped, not '$STATUS'" ;;
 esac
 url=${URL:-$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID}
 text="$icon $TITLE: $STATUS"

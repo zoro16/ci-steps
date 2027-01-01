@@ -10,7 +10,8 @@ inputs:
     required: false
     default: v
   ref:
-    description: Branch the tagged commit must be on.
+    description: >-
+      Branch the tagged commit must be on (refs/heads/<name>, fetched as origin/<name>). The standard pipelines pass the repository's default branch.
     required: false
     default: refs/heads/main
 outputs:

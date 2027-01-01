@@ -11,6 +11,7 @@ name: promote
 #     production:
 #       needs: release
 #       uses: zoro16/ci-steps/.github/workflows/deploy.yml@v1
+#       permissions: {contents: read, id-token: write}
 #       with: {environment: production, mode: pr, digest: '${{ needs.release.outputs.digest }}', version: '${{ needs.release.outputs.semver }}', ...}
 # The version comes from the tag (tag trigger: it must be <tag-prefix><semver> on main), or from GitVersion on the
 # branch: configure the branch in GitVersion.yml so it gets a stable version (label ''), or the release is tagged as a

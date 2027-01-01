@@ -78,7 +78,15 @@ elif [[ $(forge) == github ]]; then
     [[ ${DRAFT:-false} == true ]] && args+=(--draft)
     [[ $pre == true ]] && args+=(--prerelease)
     collect_assets
-    url=$(gh release create "$tag" "${args[@]}" ${assets[@]+"${assets[@]}"})
+    err=$(mktemp)
+    if ! url=$(gh release create "$tag" "${args[@]}" ${assets[@]+"${assets[@]}"} 2>"$err"); then
+      cat "$err" >&2
+      if [[ -z $ref ]] && grep -q 'HTTP 403' "$err"; then
+        die "could not create tag $tag. The job needs contents: write, and the job token can't tag a commit whose workflow files differ from those on every branch: then push the tag yourself (git tag $tag $TARGET && git push origin $tag) and run this again."
+      fi
+      die "could not create release $tag"
+    fi
+    cat "$err" >&2; rm -f "$err"
   fi
 else
   # Forgejo / Gitea: POST /repos/{owner}/{repo}/releases creates the tag at target_commitish too.

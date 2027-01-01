@@ -141,6 +141,9 @@ if [[ $MODE == upload ]]; then
         asc POST "$api/v1/betaGroups/$gid/relationships/builds" "$(jq -cn --arg b "$build" '{data: [{type: "builds", id: $b}]}')" \
           || die "add the build to group $g: $(api_error)"
         echo "added to TestFlight group $g"
+        if jq -e --arg id "$gid" 'any(.data[]?; .id == $id and .attributes.isInternalGroup == false)' <<<"$all" >/dev/null; then
+          echo "::warning::TestFlight group $g has external testers: they get build $BUILD_NUMBER only after Beta App Review. Submit it in App Store Connect (TestFlight > $g) unless this version has passed it before."
+        fi
       done
     fi
   fi

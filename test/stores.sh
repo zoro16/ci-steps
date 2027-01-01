@@ -72,6 +72,8 @@ if asc MODE=upload FILE="$work/app.ipa" TESTFLIGHT_GROUPS=' Internal QA ,' ENCRY
   && [[ $(state '.asc_group_builds[0] | join(" ")') == "g1 b103" ]] && [[ $(state '.asc_builds.b103.encryption') == false ]] \
   && [[ $(calls '[.[] | select(.path | startswith("/asc-upload/"))] | length') == 2 ]]; then pass "app store: upload in 2 parts, TestFlight group, export compliance"
 else fail "app store: upload: $(tail -3 "$work/a1.log")"; fi
+if ! grep -q 'Beta App Review' "$work/a1.log" && asc MODE=upload FILE="$work/app.ipa" TESTFLIGHT_GROUPS=Partners >"$work/a1b.log" 2>&1 && grep -q '^::warning::TestFlight group Partners has external testers' "$work/a1b.log"; then
+  pass "app store: an external TestFlight group waits for Beta App Review"; else fail "app store: external group: $(tail -3 "$work/a1b.log")"; fi
 if asc MODE=upload FILE="$work/app.ipa" >"$work/a2.log" 2>&1 && grep -q 'already has' "$work/a2.log" && [[ $(state '.asc_uploads | length') == 1 ]]; then
   pass "app store: a re-run doesn't upload again"; else fail "app store: re-run: $(tail -3 "$work/a2.log")"; fi
 if asc MODE=submit RELEASE_TYPE=MANUAL >"$work/a3.log" 2>&1 && [[ $(state '.asc_versions.v1 | "\(.state) \(.build) \(.releaseType)"') == "WAITING_FOR_REVIEW b103 MANUAL" ]]; then

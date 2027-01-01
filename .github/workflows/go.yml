@@ -106,6 +106,7 @@ jobs:
         uses: $/version/tag
         with:
           tag-prefix: ${{ inputs.tag-prefix }}
+          ref: refs/heads/${{ github.event.repository.default_branch }}
       - id: v
         if: github.ref_type != 'tag'
         uses: $/version
@@ -244,6 +245,7 @@ jobs:
       # GoReleaser reads the version from the tag. On a branch push it exists nowhere yet, and GitHub would create it on
       # whatever the default branch is at by the time the binaries are built: so it is created here, on this commit.
       - name: tag this commit
+        id: tag
         if: inputs.goreleaser
         env:
           TAG: v${{ needs.version.outputs.semver }}
@@ -255,13 +257,23 @@ jobs:
           if at=$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$TAG" --jq .sha 2>/dev/null); then
             [[ $at == "$GITHUB_SHA" ]] || { echo "::error::tag $TAG is of commit ${at:0:12}, not of this run's ${GITHUB_SHA:0:12}: this commit was not released. Give it a new version."; exit 1; }
           else
-            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" --jq .ref
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" --jq .ref \
+              || { echo "::error::could not create tag $TAG. The job token can't tag a commit whose workflow files differ from those on every branch: if that is so, push the tag yourself (git tag $TAG ${GITHUB_SHA:0:12} && git push origin $TAG) and run this again."; exit 1; }
+            echo "created=true" >>"$GITHUB_OUTPUT"
           fi
       - if: inputs.goreleaser
         uses: $/release/goreleaser
         with:
           working-directory: ${{ inputs.working-directory }}
           snapshot: ${{ inputs.dry-run }}
+      # A tag of a Go module is a published version: without its release, take it back.
+      - if: failure() && steps.tag.outputs.created == 'true'
+        env:
+          TAG: v${{ needs.version.outputs.semver }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --silent 2>/dev/null; then echo "release $TAG exists: the tag stays"; exit 0; fi
+          gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" && echo "GoReleaser failed: tag $TAG removed"
       - id: gh
         if: ${{ !inputs.goreleaser }}
         uses: $/release/github

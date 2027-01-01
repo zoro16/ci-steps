@@ -12,12 +12,13 @@ inputs:
       " # comment" is ignored. Empty = no-op.
     default: ''
   status:
-    description: success, failure or cancelled. Empty = from jobs.
+    description: success, failure, cancelled or skipped. Empty = from jobs; one of the two is needed.
     default: ''
   jobs:
     description: >
       The calling job's needs as JSON (toJSON(needs)). Gives the status when status is empty (failure if any job failed,
-      cancelled if any was cancelled, success otherwise) and lists the jobs that failed or were cancelled.
+      cancelled if any was cancelled, skipped if none ran, success otherwise) and lists the jobs that failed, were
+      cancelled or were skipped.
     default: '{}'
   title:
     description: First line of the message, e.g. "release api 1.4.0".

@@ -23,8 +23,10 @@ for f in .forgejo/workflows/*.yml .forgejo/workflows/*.yaml; do [[ -f $f ]] && f
 rc=0
 
 # uses: $/path is this repository at the running commit (GitHub, July 2026). actionlint 1.7.12 doesn't know it yet
-# (rhysd/actionlint#711): its two messages about that are left out, and only those.
-self_repo=(-ignore 'specifying action "\$/[^"@]+" in invalid format because ref is missing'
+# (rhysd/actionlint#711): its two messages about that are left out, and only those. Nor does it know concurrency's
+# queue: max (GitHub, May 2026).
+self_repo=(-ignore 'unexpected key "queue" for "concurrency" section'
+  -ignore 'specifying action "\$/[^"@]+" in invalid format because ref is missing'
   -ignore 'reusable workflow call "\$/\.github/workflows/[^"@]+" at "uses" is not following the format')
 if [[ ${ACTIONLINT:-true} == true ]]; then
   if (( ${#github[@]} + ${#forgejo[@]} == 0 )); then

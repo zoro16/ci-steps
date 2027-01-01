@@ -7,6 +7,7 @@
 # repository or organization only.
 name: cd
 on: {push: {branches: [main]}}
+# One upload at a time. Put the release tag on a commit that has a finished run of this workflow.
 concurrency: {group: mobile-cd, cancel-in-progress: false}
 jobs:
   android:

@@ -29,7 +29,14 @@ runs:
           npm) args=(npm audit --audit-level="$LEVEL"); [[ $PROD == true ]] && args+=(--omit=dev) ;;
           pnpm) args=(pnpm audit --audit-level "$LEVEL"); [[ $PROD == true ]] && args+=(--prod) ;;
           yarn) args=(yarn audit --level "$LEVEL"); [[ $PROD == true ]] && args+=(--groups dependencies) ;;
-          yarn-berry) args=(yarn npm audit --recursive --severity "$LEVEL"); [[ $PROD == true ]] && args+=(--environment production) ;;
+          yarn-berry) args=(yarn npm audit --all --recursive --severity "$LEVEL"); [[ $PROD == true ]] && args+=(--environment production) ;;
         esac
         echo "+ ${args[*]}"
-        "${args[@]}"
+        if [[ $pm != yarn ]]; then "${args[@]}"; exit; fi
+        # Yarn 1's --level only filters the list: it exits with the sum of the severities found (1 info, 2 low, 4 moderate,
+        # 8 high, 16 critical). 1 is also what it exits with when it could not ask, and then there is no count.
+        rc=0; out=$("${args[@]}") || rc=$?
+        echo "$out"
+        grep -q 'Packages audited: ' <<<"$out" || die "yarn audit did not finish (exit $rc)"
+        case $LEVEL in low) bits=30 ;; moderate) bits=28 ;; high) bits=24 ;; critical) bits=16 ;; esac
+        (((rc & bits) == 0)) || die "vulnerabilities at or above $LEVEL"

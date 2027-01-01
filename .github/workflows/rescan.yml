@@ -105,7 +105,7 @@ jobs:
           host=${IMAGE%%/*}
           # Public Docker Hub images need no login; every other registry does (auth/registry knows how).
           login=true; [[ $host =~ ^(docker\.io|index\.docker\.io)$ && -z $USERNAME ]] && login=false
-          { echo "image=$IMAGE:$TAG"; echo "host=$host"; echo "login=$login"; } >>"$GITHUB_OUTPUT"
+          { echo "image=$IMAGE:$TAG"; echo "name=-${IMAGE//[^A-Za-z0-9._-]/-}"; echo "host=$host"; echo "login=$login"; } >>"$GITHUB_OUTPUT"
       - if: inputs.aws-role != ''
         uses: $/auth/aws
         with:
@@ -126,10 +126,11 @@ jobs:
           licenses: 'false' # licences don't change after release; CI checked them
           source: registry # every platform, never a copy the runner's daemon may hold
           upload-sarif: ${{ inputs.codeql }}
+          category: trivy-image/${{ inputs.image }}
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sarif-rescan
+          name: sarif-rescan${{ steps.ref.outputs.name }}
           path: ${{ runner.temp }}/ci-steps-*/*.sarif
           if-no-files-found: ignore
       - if: always()

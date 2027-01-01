@@ -59,6 +59,11 @@ report Severe
 bad_at "vuln-scan/dotnet: an unknown severity counts as critical" critical 1
 echo '{"version": 1, "problems": [{"level": "error", "text": "No assets file was found"}]}' >"$work/report"
 if audit high; then fail "a report without projects passed"; else pass "vuln-scan/dotnet: a report without projects (no restore) fails"; fi
+report Low; problem() { jq --arg l "$1" '.problems = [{project: "/w/App.csproj", level: $l, text: "The source has no vulnerability data"}]' "$work/report" >"$work/r" && mv "$work/r" "$work/report"; }
+problem warning
+if audit high && grep -q '^::warning::dotnet list package: warning: /w/App.csproj The source has no vulnerability data' "$work/log"; then pass "vuln-scan/dotnet: a source without vulnerability data is a warning"; else fail "problem: $(cat "$work/log")"; fi
+problem error
+if audit high; then fail "a project that was not checked passed"; elif grep -q 'could not check every project: error: /w/App.csproj' "$work/log"; then pass "vuln-scan/dotnet: a project that was not checked fails"; else fail "problem, error: $(cat "$work/log")"; fi
 if audit severe; then fail "fail-on: severe passed"; elif grep -q 'fail-on must be' "$work/log"; then pass "vuln-scan/dotnet: fail-on is checked"; else fail "fail-on: $(cat "$work/log")"; fi
 
 if (( fails > 0 )); then echo "$fails toolchain check(s) failed"; exit 1; fi

@@ -1,7 +1,8 @@
 name: ci-steps/deploy/manifests
 description: >-
   GitOps deploy step: set an image in a Kustomize overlay of a manifests repository (images: newName / newTag /
-  digest), or in a Helm values file (repository / tag / digest), and push the change (retrying on concurrent pushes) or open a pull request. Apply the result with
+  digest), or in a Helm values file (repository / tag / digest), and push the change (retrying on concurrent pushes) or open a pull request, from a
+  branch ci-steps/deploy/<overlay>/<image>-<tag or digest>. Apply the result with
   auth/kubernetes + deploy/kubernetes on the checkout this leaves at outputs.path, or let Argo CD / Flux sync it.
   Needs git, jq and yq (all on GitHub-hosted runners).
 inputs:
