@@ -24,7 +24,7 @@ inputs:
     required: false
     default: ''
   revision:
-    description: Manifests commit deploy/manifests wrote (its commit output). Recommended; without it, only a sync that finishes after the wait began counts.
+    description: Manifests commit deploy/manifests wrote (its commit output). Recommended; without it, only a sync that finishes after the wait began counts, for the same commit too. Another commit synced in its place counts only with a digest.
     required: false
     default: ''
   timeout:

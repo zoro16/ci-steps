@@ -87,8 +87,13 @@ runs:
         if [[ -n $INDEX ]]; then
           [[ $INDEX =~ ^(sparse\+)?https:// ]] || die "registry-index must be an https:// or sparse+https:// URL, not '$INDEX'"
           [[ -n $TOKEN || $DRY_RUN == true ]] || die "registry-index needs the registry's token"
-          export CARGO_REGISTRIES_CI_STEPS_INDEX=$INDEX CARGO_REGISTRIES_CI_STEPS_TOKEN=$TOKEN CARGO_REGISTRIES_CI_STEPS_CREDENTIAL_PROVIDER=cargo:token
-          flags+=(--registry ci-steps)
+          # cargo refuses a registry that package.publish doesn't name, so it gets that name.
+          registry=$(cargo metadata --no-deps --format-version 1 | jq -r --arg n "${CRATE%@*}" '[.packages[] | select(.name == $n) | .publish // []] | .[0] // []
+            | if . == [] or index("ci-steps") then "ci-steps" else join(" ") end')
+          [[ $registry =~ ^[A-Za-z0-9_-]+$ ]] || die "package.publish of ${CRATE%@*} names several registries ($registry): registry-index can't tell which of them it is. Name one, or add ci-steps."
+          key=CARGO_REGISTRIES_$(tr 'a-z-' 'A-Z_' <<<"$registry")
+          export "${key}_INDEX=$INDEX" "${key}_TOKEN=$TOKEN" "${key}_CREDENTIAL_PROVIDER=cargo:token"
+          flags+=(--registry "$registry")
         elif [[ $DRY_RUN != true ]]; then
           # Trusted publishing (lib/auth.sh): a 30-minute token, revoked as soon as cargo publish is done.
           if [[ -z $TOKEN ]]; then crates_io_token; TOKEN=$CRATES_IO_TOKEN; trap crates_io_revoke EXIT; fi

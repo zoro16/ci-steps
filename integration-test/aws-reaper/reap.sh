@@ -86,11 +86,16 @@ done_=$(grep -oE 'Nuke complete: [0-9]+ failed, [0-9]+ skipped, [0-9]+ finished'
 found=$(sed -E 's/.* ([0-9]+) nukeable.*/\1/' <<<"$scan")
 # Resources that could not be removed: aws-nuke stops with "failed" and lists them after this line, with no summary.
 failed=$(awk '/There are resources in failed state/ { on = 1; next } on && / - failed$/ { n++ } END { print n + 0 }' "$tmp/log")
-{ echo "found=${found:-0}"; echo "failed=$failed"; } >>"$GITHUB_OUTPUT"
+# A type it could not list counts as having no resources, and the run ends well: say which.
+not_listed=$(grep -E 'listing failed|item queue is full' "$tmp/log") || not_listed=''
+unlisted=$(grep -oE 'resource_type="?[A-Za-z0-9]+' <<<"$not_listed" | sed 's/.*[="]//' | sort -u | tr '\n' ' ') || unlisted=''
+unlisted=${unlisted% }
+{ echo "found=${found:-0}"; echo "failed=$failed"; echo "unlisted=$unlisted"; } >>"$GITHUB_OUTPUT"
 if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
   {
     echo "### aws-nuke on $ACCOUNT_ID ($mode)"
     echo "${scan:-no scan result}${done_:+. $done_}"
+    [[ -z $unlisted ]] || printf '\n**Not listed**, so what is left of these types is not known: %s\n\n' "$unlisted"
     if grep -qE ' - (would remove|removed|failed)' "$tmp/log"; then
       echo '<details><summary>Resources</summary>' && echo && echo '```'
       grep -E ' - (would remove( after dependencies)?|removed|failed)$' "$tmp/log" \
@@ -102,4 +107,10 @@ fi
 ((failed == 0)) || die "$failed resource(s) could not be removed (listed above, each followed by its reason)"
 ((status == 0)) || die "aws-nuke failed (exit $status)$(grep -iE 'error|abort' "$tmp/log" | tail -1 | sed 's/^/: /')"
 [[ -n $scan ]] || die "aws-nuke reported no scan result"
+if [[ -n $not_listed ]]; then
+  # Some services can't be listed in every account (closed to new customers, not subscribed), so this alone only warns.
+  ! grep -qE 'ExpiredToken|InvalidClientTokenId' <<<"$not_listed" || die "the AWS session ended during the scan: $unlisted not listed. Give the role a longer session (role-duration-seconds of auth/aws)."
+  [[ $scan != 'Scan complete: 0 total,'* ]] || die "aws-nuke could list nothing: may the role read the account?"
+  echo "::warning::aws-nuke could not list ${unlisted:-every resource}: resources of these types may be left. Give the role the permission to list them, or name them in exclude."
+fi
 echo "${scan}${done_:+; $done_}"

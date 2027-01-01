@@ -41,6 +41,9 @@ outputs:
   failed:
     description: How many could not be removed (0 on a dry run).
     value: ${{ steps.reap.outputs.failed }}
+  unlisted:
+    description: Resource types that could not be listed, space-separated, so what is left of them is not known. Empty = every type was.
+    value: ${{ steps.reap.outputs.unlisted }}
 runs:
   using: composite
   steps:

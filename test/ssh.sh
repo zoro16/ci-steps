@@ -117,6 +117,30 @@ ssh://git@git.example.test/acme/tools.git|git@git.example.test git-upload-pack '
 ssh://git@git.example.test:2222/acme/tools-core.git|git@$alias_p git-upload-pack '/acme/tools-core.git'
 EOF
 
+# A user's key whose comment names an owner: that owner's https URLs go through it (Go and Terraform ask over https),
+# a deploy key of one of its repositories still comes first, and everything else stays as it is.
+first=$(env_get GIT_CONFIG_COUNT)
+ssh-keygen -q -t ed25519 -N '' -C git@github.com:acme -f "$t/owner" </dev/null
+run auth/ssh/ssh.sh PRIVATE_KEY="$(cat "$t/owner" "$t/deploy")" KNOWN_HOSTS="$KNOWN" GIT_CONFIG_COUNT='' || bad "owner key: $(tail -3 "$t/job/log")"
+remember_agent
+owner=$(sed -n 's|^Key \([0-9]*\): https URLs of github.com/acme use it too$|ci-steps-\1.github.com|p' "$t/job/log")
+lib=$(sed -n 's|^Key \([0-9]*\): deploy key for github.com/acme/lib$|ci-steps-\1.github.com|p' "$t/job/log")
+git_env=(GIT_CONFIG_COUNT="$(env_get GIT_CONFIG_COUNT)")
+for ((i = 0; i < $(env_get GIT_CONFIG_COUNT); i++)); do git_env+=("GIT_CONFIG_KEY_$i=$(env_get "GIT_CONFIG_KEY_$i")" "GIT_CONFIG_VALUE_$i=$(env_get "GIT_CONFIG_VALUE_$i")"); done
+while IFS='|' read -r u want; do
+  got=$(env "${git_env[@]}" git ls-remote --get-url "$u")
+  [[ -n $owner && $got == "$want" ]] && ok "owner key: $u -> $got" || bad "owner key '$owner': $u -> '$got', not '$want'"
+done <<EOF
+https://github.com/acme/mod.git|git@$owner:acme/mod.git
+git@github.com:acme/mod|git@$owner:acme/mod
+ssh://git@github.com/acme/mod|ssh://git@$owner/acme/mod
+https://github.com/acme/lib|git@$lib:acme/lib
+https://github.com/acme-tools/x|https://github.com/acme-tools/x
+https://x-access-token@github.com/acme/mod|https://x-access-token@github.com/acme/mod
+EOF
+g=$(ssh -T -F "$t/job/home/.ssh/config" -G github.com | grep '^identityfile ' | sed 's|.*/||' | tr '\n' ' ')
+[[ $g == *key-* ]] && ok "github.com is still offered it" || bad "github.com offers: $g"
+
 # A second auth/ssh in the same job adds its rewrites after the first one's.
 first=$(env_get GIT_CONFIG_COUNT)
 run auth/ssh/ssh.sh PRIVATE_KEY="$(cat "$t/deploy")" KNOWN_HOSTS="$KNOWN" GIT_CONFIG_COUNT="$first" || bad "second auth/ssh: $(tail -3 "$t/job/log")"

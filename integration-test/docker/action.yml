@@ -38,6 +38,8 @@ runs:
       env:
         IMAGE: ${{ inputs.image }}
         COMMAND: ${{ inputs.command }}
+        COMPOSE_FILE: ${{ inputs.compose-file }}  # so that `docker compose exec api ...` in the command finds this stack
+        COMPOSE_PROJECT_NAME: ${{ steps.name.outputs.project }}
       run: bash -euo pipefail -c "$COMMAND"
     - if: failure()
       shell: bash

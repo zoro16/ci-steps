@@ -34,6 +34,30 @@ NuGetPackageSourceCredentials_acme=Username=ci;Password=${tok}x"$'\r' \
   && ok "variables are exported, and masked, also the token inside a value" || bad "variables"
 run auth/cleanup/cleanup.sh && grep -qx 'NPM_TOKEN=' "$t/job/env" && ok "cleanup blanks them" || bad "cleanup: variables"
 
+# What is no secret stays readable: with "acme" masked, the runner would drop the job output com.acme.shop.
+new_job
+deps DEPENDENCIES_ENV="ORG_GRADLE_PROJECT_gprUser=acme
+CARGO_NET_GIT_FETCH_WITH_CLI=true
+GOPRIVATE=github.com/acme/*
+BUNDLE_GEMS__EXAMPLE__COM=ci-bot:Sh0rt!pass
+NuGetPackageSourceCredentials_acme=Username=ci;Password=0ther!pass
+GOPROXY=https://ci:g0proxy-pw@proxy.example.com,direct" \
+  && ! grep -qE '^::add-mask::(acme|true|github.com/acme/\*|ci|)$' "$t/job/log" && grep -qx acme "$t/job/env" \
+  && grep -qx '::add-mask::Sh0rt!pass' "$t/job/log" && grep -qx '::add-mask::0ther!pass' "$t/job/log" && grep -qx '::add-mask::g0proxy-pw' "$t/job/log" \
+  && ok "user names, true and Go's module patterns aren't masked; a short password inside a value is" || bad "masks"
+# The names and values next to those are secrets.
+new_job
+deps DEPENDENCIES_ENV="GOOGLE_MAPS_API_KEY=AIza-short
+GORELEASER_KEY=gr-short
+REGISTRY_PASSWORD=8675309
+NEXUS_USER=ci:n3xus-pw
+PROXY_USER=$tok-as-a-user-name" \
+  && for v in AIza-short gr-short 8675309 ci:n3xus-pw n3xus-pw "$tok-as-a-user-name"; do grep -qxF "::add-mask::$v" "$t/job/log" || { bad "not masked: $v"; break; }; done \
+  && ok "GOOGLE_ and GORELEASER_ names, long numbers and a user name that holds a token are masked"
+new_job
+deps DEPENDENCIES_ENV="GOPRIVATE=github.com/acme/*"
+run auth/cleanup/cleanup.sh && grep -qx 'GOPRIVATE=' "$t/job/env" && ok "cleanup blanks those too" || bad "cleanup: plain variables"
+
 new_job
 deps DOCKER_BUILD=true DEPENDENCIES_ENV="NPM_TOKEN=$tok" && [[ ! -s $t/job/env ]] && silent "$tok" \
   && f=$(sed -n 's/^NPM_TOKEN=//p' "$t/job/out") && [[ $(cat "$f") == "$tok" && -n $(find "$f" -perm 600) ]] \
@@ -45,6 +69,8 @@ new_job
 $tok" && grep -q "entry 2 isn't NAME=value" "$t/job/log" && ! grep -qF "$tok" "$t/job/log" \
   && ok "a line without a name is refused, and not shown" || bad "a bad line"
 new_job
+! deps DEPENDENCIES_ENV="ORG_GRADLE_PROJECT_gpr.key=$tok" && grep -q 'letters, digits and _ only' "$t/job/log" && ! grep -qF "$tok" "$t/job/log" && ok "a name with a dot: what a name may have" || bad "gpr.key"
+new_job
 ! deps DEPENDENCIES_ENV='NODE_OPTIONS=--require /tmp/x' && grep -q reserved "$t/job/log" && ok "a variable of the runner is refused" || bad "NODE_OPTIONS"
 
 new_job
@@ -54,6 +80,12 @@ android/app/google-services.json=$(b64 '{"project_info": {}}')" \
   && ok "files are written below working-directory" || bad "files"
 run auth/cleanup/cleanup.sh && [[ ! -e $t/job/app/.env && ! -e $t/job/app/android/app/google-services.json && -d $t/job/app/android ]] \
   && ok "cleanup removes them" || bad "cleanup: files"
+
+new_job
+deps WORKDIR=app FILES="ios/My App/GoogleService-Info.plist=$(b64 '<plist/>')" && [[ $(cat "$t/job/app/ios/My App/GoogleService-Info.plist") == '<plist/>' ]] \
+  && run auth/cleanup/cleanup.sh && [[ ! -e "$t/job/app/ios/My App/GoogleService-Info.plist" ]] && ok "a path with a space, and its cleanup" || bad "a path with a space"
+new_job
+! deps WORKDIR=app FILES="a\$b=$(b64 x)" && grep -q 'path of entry 1 has a character' "$t/job/log" && ok "another character in a path: the path is named, not the base64" || bad "path character"
 
 for p in ../out /etc/x a/../../out .git/hooks/pre-commit; do
   new_job

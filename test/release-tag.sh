@@ -10,15 +10,19 @@ root=$PWD
 YQ=mikefarah/yq:4.55.1@sha256:fa87b3ad7c976c0bed64906caf15d7038da29b47d70259a613aa7694de6dc71b
 yq() { if [[ -n ${YQ_BIN:-} ]]; then command "$YQ_BIN" "$@"; else docker run --rm -i -v "$PWD:/w:ro" -w /w "$YQ" "$@"; fi; }
 n=0
+# shellcheck disable=SC2016 # expressions of the workflows
 for wf in promote mobile-release node go rust ruby dotnet terraform docker; do
   f=.github/workflows/$wf.yml
   got=$(yq -o=json -I=0 '.jobs.version | [
     ([.steps[] | select(.id == "tag")][0] | [.uses, .if]),
     ([.steps[] | select(.id == "v")][0].if),
-    ([.steps[] | select(.uses // "" | test("^actions/checkout@"))][0].with."fetch-depth")]' "$f")
-  want="[[\"\$/version/tag\",\"github.ref_type == 'tag'\"],\"github.ref_type != 'tag'\",0]"
+    ([.steps[] | select(.uses // "" | test("^actions/checkout@"))][0].with."fetch-depth"),
+    ([.steps[] | select(.id == "tag")][0].with.ref)]' "$f")
+  # The branch the tag must be on: the one CD signs on, or the default branch unless the caller names another.
+  case $wf in promote|mobile-release) ref='${{ inputs.signed-ref }}' ;; *) ref='refs/heads/${{ inputs.release-branch || github.event.repository.default_branch }}' ;; esac
+  want="[[\"\$/version/tag\",\"github.ref_type == 'tag'\"],\"github.ref_type != 'tag'\",0,\"$ref\"]"
   if [[ $got == "$want" ]]; then echo "✓ $wf.yml: release tags through version/tag"
-  else echo "✗ $wf.yml's version job: got $got, want $want (version/tag on tags, GitVersion otherwise, fetch-depth 0)"; n=$((n + 1)); fi
+  else echo "✗ $wf.yml's version job: got $got, want $want (version/tag on tags, GitVersion otherwise, fetch-depth 0, the branch)"; n=$((n + 1)); fi
 done
 
 d=$(mktemp -d); trap 'rm -rf "$d"' EXIT

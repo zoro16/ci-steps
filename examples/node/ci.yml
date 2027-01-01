@@ -12,3 +12,6 @@ jobs:
       language: node
       working-directory: .       # where the project lives
       # skip: integration-test   # without a test:integration script in package.json (here and in release.yml)
+    # secrets:
+    #   ssh-key: ${{ secrets.DEPENDENCIES_SSH_KEY }}            # private dependencies: README, "Private dependencies"
+    #   dependencies-env: ${{ secrets.DEPENDENCIES_ENV }}

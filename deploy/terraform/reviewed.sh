@@ -24,6 +24,8 @@ esac
 n=$(jq -r '.[0].number' <<<"$pr") head=$(jq -r '.[0].head.sha' <<<"$pr") author=$(jq -r '.[0].user.login' <<<"$pr")
 branch=$(jq -r '.[0].head.ref' <<<"$pr") from=$(jq -r '.[0].head.repo.full_name // empty' <<<"$pr")
 echo "pull request #$n by $author, last commit ${head:0:12}"
+base=$(jq -r '.[0].base.ref' <<<"$pr")
+[[ -z ${GITHUB_REF:-} || refs/heads/$base == "$GITHUB_REF" ]] || die "#$n was merged into $base, not into ${GITHUB_REF#refs/heads/}. $manual"
 [[ $from == "$repo" ]] || die "#$n comes from ${from:-a deleted fork}, not from a branch of $repo. $manual"
 
 # Who the change is from: whoever opened the pull request, wrote one of its commits (git's author and committer, which

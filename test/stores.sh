@@ -74,7 +74,7 @@ if asc MODE=upload FILE="$work/app.ipa" TESTFLIGHT_GROUPS=' Internal QA ,' ENCRY
 else fail "app store: upload: $(tail -3 "$work/a1.log")"; fi
 if ! grep -q 'Beta App Review' "$work/a1.log" && asc MODE=upload FILE="$work/app.ipa" TESTFLIGHT_GROUPS=Partners >"$work/a1b.log" 2>&1 && grep -q '^::warning::TestFlight group Partners has external testers' "$work/a1b.log"; then
   pass "app store: an external TestFlight group waits for Beta App Review"; else fail "app store: external group: $(tail -3 "$work/a1b.log")"; fi
-if asc MODE=upload FILE="$work/app.ipa" >"$work/a2.log" 2>&1 && grep -q 'already has' "$work/a2.log" && [[ $(state '.asc_uploads | length') == 1 ]]; then
+if asc MODE=upload FILE="$work/app.ipa" >"$work/a2.log" 2>&1 && grep -q '^::warning::App Store Connect already has' "$work/a2.log" && grep -q 'nothing was uploaded' <<<"$(tail -1 "$GITHUB_STEP_SUMMARY")" && [[ $(state '.asc_uploads | length') == 1 ]]; then
   pass "app store: a re-run doesn't upload again"; else fail "app store: re-run: $(tail -3 "$work/a2.log")"; fi
 if asc MODE=submit RELEASE_TYPE=MANUAL >"$work/a3.log" 2>&1 && [[ $(state '.asc_versions.v1 | "\(.state) \(.build) \(.releaseType)"') == "WAITING_FOR_REVIEW b103 MANUAL" ]]; then
   pass "app store: submit 1.4.0 (103) for review"; else fail "app store: submit: $(tail -3 "$work/a3.log")"; fi
@@ -91,6 +91,14 @@ if asc MODE=submit >"$work/a4.log" 2>&1 && [[ $(submitted) == "WAITING_FOR_REVIE
 submission '["v1"]' false
 if asc MODE=submit >"$work/a5.log" 2>&1 && grep -q 'already in the submission' "$work/a5.log" && [[ $(submitted) == "WAITING_FOR_REVIEW v1" ]]; then
   pass "app store: added by an earlier run"; else fail "app store: earlier run: $(submitted) $(tail -3 "$work/a5.log")"; fi
+# One version is open at a time: a new app's 1.0, or a rejected one. Apple takes no second, so it gets this number.
+for s in PREPARE_FOR_SUBMISSION REJECTED; do
+  curl -fsS -X POST -d "{\"asc_versions\": {\"v0\": {\"version\": \"1.3.0\", \"state\": \"READY_FOR_DISTRIBUTION\"}, \"v1\": {\"version\": \"1.0\", \"state\": \"$s\"}}, \"asc_submissions\": {}}" "$stub/_state"
+  if asc MODE=submit >"$work/a6.log" 2>&1 && grep -q '^::notice::App Store version 1.0 was open' "$work/a6.log" && [[ $(state '.asc_versions | "\(length) \(.v1.version) \(.v1.state) \(.v1.build) \(.v1.releaseType) \(.v0.version)"') == "2 1.4.0 WAITING_FOR_REVIEW b103 AFTER_APPROVAL 1.3.0" ]]; then
+    pass "app store: the open version ($s) gets the number"; else fail "app store: open version: $(state '.asc_versions | tojson') $(tail -3 "$work/a6.log")"; fi
+done
+curl -fsS -X POST -d '{"asc_versions": {"v0": {"version": "1.3.0", "state": "READY_FOR_DISTRIBUTION"}}, "asc_submissions": {}}' "$stub/_state"
+if asc MODE=submit >"$work/a7.log" 2>&1 && grep -q '^created App Store version 1.4.0' "$work/a7.log"; then pass "app store: none is open: a new one"; else fail "app store: new version: $(tail -3 "$work/a7.log")"; fi
 expect_fail 'has no build 1.4.0 (104)' "app store: submit a build that was never uploaded" asc MODE=submit BUILD_NUMBER=104
 expect_fail 'HTTP 401' "app store: a key the API doesn't know" asc MODE=submit KEY_ID=WRONGKEY1
 expect_fail 'rejected build 1.4.0 (66) before: INVALID' "app store: a re-run of a build Apple found invalid" asc MODE=upload BUILD_NUMBER=66 FILE="$work/app.ipa"

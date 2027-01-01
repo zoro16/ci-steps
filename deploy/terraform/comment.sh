@@ -2,7 +2,7 @@
 # Show the driver's report (or a failure note) in the step summary and on the pull request. MODE plan: one comment per
 # target, created or updated, whose first line records the commit and the plan id (what a merge may apply). MODE
 # apply: a new comment with the result on the merged pull request. Without PR_NUMBER only the summary is written.
-# Env: MODE, TARGET, REPORT, PR_NUMBER, HEAD_SHA, PLAN_ID, CHANGED, GH_TOKEN.
+# Env: MODE, TARGET, REPORT, PR_NUMBER, HEAD_SHA, PLAN_ID, CHANGED, TF_VARS (values that must not be shown), GH_TOKEN.
 # shellcheck source=lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../lib/common.sh"
 # shellcheck source=deploy/terraform/lib.sh
@@ -11,6 +11,14 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 : "${TARGET:?}" "${REPORT:?}" "${MODE:?}"
 run="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-}/actions/runs/${GITHUB_RUN_ID:-}"
 [[ -s $REPORT ]] || printf '❌ **%s**: terraform failed, see the [log](%s)\n' "$TARGET" "$run" >"$REPORT"
+# The runner hides the tf-vars values in the log only, and Terraform prints a variable that isn't marked sensitive. Values
+# shorter than six characters (true, a count) would blot out unrelated text.
+while IFS= read -r line; do
+  value=${line#*=}
+  [[ $line == *=* && ${#value} -ge 6 ]] || continue
+  jq -Rsrj --arg v "$value" '($v | tojson | .[1:-1]) as $quoted | split($v) | join("***") | split($quoted) | join("***")' "$REPORT" >"$REPORT.hidden"
+  cat "$REPORT.hidden" >"$REPORT"; rm "$REPORT.hidden"
+done <<<"${TF_VARS:-}"
 cat "$REPORT" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
 [[ ${PR_NUMBER:-} =~ ^[0-9]+$ ]] || exit 0
 if [[ $(forge) != github ]]; then echo "::warning::no pull request comment on Forgejo: the plan is in the job summary"; exit 0; fi

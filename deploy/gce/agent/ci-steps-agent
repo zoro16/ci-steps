@@ -30,7 +30,7 @@ report() { # service value
 
 # Prints a reason and returns 1 on failure.
 run() { # service image
-  local svc=$1 image=$2 host token var cid cids state states last='' same=0 need=5 i ok=0
+  local svc=$1 image=$2 host token var cid cids='' state states last='' same=0 need=5 i ok=0
   [[ " $SERVICES " == *" $svc "* ]] || { echo "service $svc is not in SERVICES"; return 1; }
   [[ $image =~ ^[a-z0-9.-]+(:[0-9]+)?/[a-z0-9._/-]+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$ ]] || { echo "image is not pinned by digest"; return 1; }
   host=${image%%/*}
@@ -50,7 +50,10 @@ run() { # service image
     echo "could not write $COMPOSE_DIR/.env"; return 1
   fi
   (cd "$COMPOSE_DIR" && docker compose up -d --no-deps "$svc" >/dev/null 2>&1) || { echo "docker compose up failed"; return 1; }
-  cids=$(cd "$COMPOSE_DIR" && docker compose ps -aq "$svc")
+  # -a: also one that has stopped again. It lists what `docker compose run` left behind too: not the service.
+  for cid in $(cd "$COMPOSE_DIR" && docker compose ps -aq "$svc"); do
+    [[ $(docker inspect -f '{{index .Config.Labels "com.docker.compose.oneoff"}}' "$cid" 2>/dev/null) == True ]] || cids+="$cid "
+  done
   [[ -n $cids ]] || { echo "docker compose started no container for $svc"; return 1; }
   for cid in $cids; do
     [[ $(docker inspect -f '{{.Config.Image}}' "$cid" 2>/dev/null) == "$image" ]] \

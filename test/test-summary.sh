@@ -45,6 +45,9 @@ check ios $'Test Suite \'All tests\' passed at 10:00.\n\t Executed 5 tests, with
   "unit tests: 2 passed, 1 failed, 2 skipped; $none"
 check ios $'Test Suite \'All tests\' passed at 10:00.\n\t Executed 0 tests, with 0 failures (0 unexpected) in 0.0 (0.0) seconds\n◇ Test run started.\n✔ Test add() passed after 0.001 seconds.\n✘ Test sub() failed after 0.001 seconds with 1 issue.\n➜ Test later() skipped.\n✘ Test run with 3 tests in 1 suite failed after 0.002 seconds with 1 issue.' \
   "unit tests: 1 passed, 1 failed, 1 skipped; $none"
+# XCTest's own lines about a skipped test are in its totals already.
+xc=$'Test Case \'-[AppTests.A testA]\' skipped (0.001 seconds).\nTest Case \'-[AppTests.A testB]\' passed (0.001 seconds).\nTest Suite \'All tests\' passed at 10:00.\n\t'
+check ios "$xc Executed 5 tests, with 1 test skipped and 0 failures (0 unexpected) in 0.1 (0.2) seconds" "unit tests: 4 passed, 0 failed, 1 skipped; $none"
 check node $'> a@1.0.0 test\nTests:       2 passed, 2 total\n> b@1.0.0 test\nTests:       1 skipped, 3 passed, 4 total' "unit tests: 5 passed, 0 failed, 1 skipped; $none"
 check node 'no summary here' ''
 # No test ran: a warning, on top of the summary if there is one.
@@ -70,6 +73,9 @@ empty node $'Tests:       4 passed, 4 total\nTests:       0 total' no
 empty node $'Tests:       2 skipped, 2 total\nTests:       0 total' yes
 empty go '{"Action":"pass","Package":"x","Test":"TestA"}' no
 empty ios $'Executed 0 tests, with 0 failures (0 unexpected) in 0.0 (0.0) seconds\n✔ Test run with 2 tests in 1 suite passed after 0.001 seconds.' no
+empty ios $'Test Case \'-[A t]\' skipped (0.001 seconds).\nExecuted 2 tests, with 1 test skipped and 0 failures (0 unexpected) in 0.0 (0.0) seconds' no
+empty android $'> Task :app:processDebugUnitTestJavaRes NO-SOURCE\n> Task :app:testDebugUnitTest NO-SOURCE\nBUILD SUCCESSFUL in 3s' yes
+empty android $'> Task :app:testDebugUnitTest FROM-CACHE\n> Task :lib:testDebugUnitTest NO-SOURCE\nBUILD SUCCESSFUL in 3s' no
 empty ios 'Executed 0 tests, with 0 failures (0 unexpected) in 0.0 (0.0) seconds' yes
 # lib/run.sh keeps the command's status and output, and warns only about a run that passed.
 runs() { (cd "$t" && env RUNNER_TEMP="$t" COUNT_TESTS=terraform WORKING_DIRECTORY=w COMMAND="$1" "$BASH" "$OLDPWD/lib/run.sh" 2>&1); }

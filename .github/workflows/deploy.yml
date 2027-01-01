@@ -172,7 +172,9 @@ jobs:
           ARGOCD_APP: ${{ inputs.argocd-application }}
           ARGOCD_SERVER: ${{ inputs.argocd-server }}
           FLUX_KS: ${{ inputs.flux-kustomization }}
+          FLUX_HR: ${{ inputs.flux-helm-release }}
         run: |
+          [[ -z $FLUX_HR || -n $FLUX_KS ]] || { echo "::error::flux-helm-release needs flux-kustomization, the Kustomization that applies it: without it nothing waits for the release"; exit 1; }
           if [[ -n $ARGOCD_APP ]]; then
             [[ $MODE != pr ]] || { echo "::error::argocd-application needs mode push: a pull request is deployed only once merged"; exit 1; }
             [[ -n $ARGOCD_SERVER ]] || { echo "::error::argocd-application needs argocd-server"; exit 1; }
@@ -258,6 +260,7 @@ jobs:
           manifests: ${{ steps.manifests.outputs.path }}/${{ inputs.overlay }}
           namespace: ${{ inputs.namespace }}
           timeout: ${{ inputs.timeout }}
+          digest: ${{ inputs.digest }}
       - if: inputs.flux-kustomization != ''
         uses: $/deploy/flux-wait
         with:

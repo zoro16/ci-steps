@@ -198,7 +198,7 @@ no "a driver that isn't executable is named" 'not executable' terraform/run.sh "
 chmod +x "$repo/scripts/tf"
 
 echo "== plan comments and reviewed plans"
-pr7="{\"number\": 7, \"merged_at\": \"2026-12-27T10:00:00Z\", \"merge_commit_sha\": \"$merge\", \"head\": {\"sha\": \"$head\", \"ref\": \"change/it\", \"repo\": {\"full_name\": \"o/r\"}}, \"user\": {\"login\": \"alice\"}}"
+pr7="{\"number\": 7, \"merged_at\": \"2026-12-27T10:00:00Z\", \"merge_commit_sha\": \"$merge\", \"head\": {\"sha\": \"$head\", \"ref\": \"change/it\", \"repo\": {\"full_name\": \"o/r\"}}, \"base\": {\"ref\": \"main\"}, \"user\": {\"login\": \"alice\"}}"
 commit() { printf '{"sha": "%s", "author": {"login": "%s"}, "committer": {"login": "%s"}}' "$@"; }
 pushed() { printf '{"after": "%s", "activity_type": "push", "actor": {"login": "%s"}}' "$@"; }
 # work_of COMMITS PUSHES: who wrote and who pushed pull request 7.
@@ -243,6 +243,8 @@ else fail "branch reused: $(tail -3 "$work/log")"; fi
 work_of "$(commit "$head" alice web-flow)" "$(pushed "$head" alice)"
 state "{\"pulls\": {\"7\": $(jq -c '.head.repo.full_name = "mallory/r"' <<<"$pr7")}}"
 no "a pull request from a fork applies nothing" 'comes from mallory/r' "${r[@]}"
+state "{\"pulls\": {\"7\": $(jq -c '.base.ref = "scratch"' <<<"$pr7")}}"
+no "a pull request merged into another branch applies nothing" 'was merged into scratch, not into main' "${r[@]}"
 state "{\"pulls\": {\"7\": $pr7}}"
 state "{\"reviews\": {\"7\": [$approved, $(review bob CHANGES_REQUESTED "$head" MEMBER 2026-12-27T09:30:00Z)]}}"
 no "changes requested after an approval apply nothing" 'changes requested by bob' "${r[@]}"
@@ -271,6 +273,14 @@ else fail "apply comment with a silent curl failure: $(tail -3 "$work/log")"; fi
 if step terraform/comment.sh "${main_env[@]}" MODE=apply PR_NUMBER=7 REPORT="$work/report.md" \
   && [[ $(get '.comments["7"] | map(select(.body | startswith("<!-- ci-steps:terraform-apply target="))) | length') == 1 ]]; then
   pass "apply: its result is a new comment on the merged pull request"; else fail "apply comment: $(tail -2 "$work/log")"; fi
+# A variable that isn't marked sensitive is in the plan: its value must reach neither the comment nor the summary.
+printf 'url = "s3cr3t-hook/%%"\njson = "{\\"k\\":\\"v\\"}"\nregion = "true" 42\npin = "86753091"\n' >"$work/secret.md"; : >"$work/summary"
+if step terraform/comment.sh "${main_env[@]}" MODE=apply PR_NUMBER=7 REPORT="$work/secret.md" TF_VARS='TF_VAR_url=s3cr3t-hook/%
+TF_VAR_json={"k":"v"}
+TF_VAR_on=true
+TF_VAR_pin=86753091
+TF_VAR_n=42' && got=$(get '.comments["7"] | last | .body') && [[ $got == *'url = "***"'*'json = "***"'*'region = "true" 42'*'pin = "***"'* ]] && grep -qF 'url = "***"' "$work/summary" && ! grep -q s3cr3t "$work/summary"; then
+  pass "the values of tf-vars are in neither the comment nor the summary"; else fail "tf-vars shown: ${got:-} $(cat "$work/summary" "$work/log")"; fi
 : >"$work/empty.md"
 if step terraform/comment.sh "${main_env[@]}" MODE=apply REPORT="$work/empty.md" && grep -q 'terraform failed, see the \[log\](https://github.example/o/r/actions/runs/42)' "$work/summary"; then
   pass "a run without a report says so in the summary"; else fail "no report: $(cat "$work/summary")"; fi

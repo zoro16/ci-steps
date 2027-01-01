@@ -58,11 +58,14 @@ echo "+ npm ${args[*]}"
 pkg="$name@$VERSION" already=''
 # published: this very package is in the registry, so an earlier run got this far (or the answer got lost).
 published() {
-  local there here
+  local there file=${PACKAGE:-} d
   there=$(npm view "$pkg" dist.integrity --registry "$REGISTRY" 2>/dev/null) && [[ $there == sha512-* ]] || return 1
-  if [[ -n ${PACKAGE:-} ]]; then here=sha512-$(openssl dgst -sha512 -binary "$PACKAGE" | base64 | tr -d '\n')
-  else here=$(npm pack --dry-run --json 2>/dev/null | jq -r '[.. | .integrity? // empty][0] // empty'); fi
-  [[ $here == "$there" ]] || die "$pkg is in the registry with other contents: give this commit a new version"
+  if [[ -z $file ]]; then  # a file, not pack --json: the package's own scripts print to the same output
+    d=$(mktemp -d "$(state_dir)/pack.XXXXXX") && npm pack --pack-destination "$d" >/dev/null 2>&1 || return 1
+    file=$(find "$d" -name '*.tgz' | head -1)
+    [[ -n $file ]] || return 1
+  fi
+  [[ sha512-$(openssl dgst -sha512 -binary "$file" | base64 | tr -d '\n') == "$there" ]] || die "$pkg is in the registry with other contents: give this commit a new version"
 }
 npm "${args[@]}" || {
   rc=$?

@@ -1,5 +1,5 @@
 # Copy to .github/workflows/release.yml in a node repository (GitHub Flow): a release tag on main (v1.2.3) runs the
-# node stages again on the tagged commit, then packs the npm package, publishes it to npm (trusted publishing, or
+# node stages again on the tagged commit, then packs the npm package (build it in the script prepack), publishes it to npm (trusted publishing, or
 # NPM_TOKEN) and creates the GitHub release. The tag is the version, and it must be on a commit of main (a tag
 # anywhere else fails). Protect the tags with a ruleset on refs/tags/v*. Shipping an image instead? Use ../image/.
 # Still releasing from a production branch? Use on: {push: {branches: [production]}} and copy ../GitVersion.yml, so
@@ -13,6 +13,9 @@ jobs:
     with:
       release: true
       environment: release       # optional: a GitHub Environment with required reviewers before publishing
+      # access: restricted       # a scoped package's first version, from a private repository: restricted or public
+      # registry: https://npm.pkg.github.com   # instead of npmjs.com; npm-token then needs write:packages
     secrets:
-      npm-token: ${{ secrets.NPM_TOKEN }}               # omit for npm trusted publishing
+      npm-token: ${{ secrets.NPM_TOKEN }}               # omit for trusted publishing (README: what npm asks for)
+      # ssh-key, dependencies-env: as in ci.yml, when the dependencies are private
       notify-webhooks: ${{ secrets.NOTIFY_WEBHOOKS }}   # optional: Slack / Teams / Google Chat / Discord, one per line

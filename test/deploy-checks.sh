@@ -54,6 +54,8 @@ check fail 'flux-kustomization needs mode push' -- FLUX_KS=apps MODE=pr "${eks[@
 check fail 'flux-kustomization with apply' -- FLUX_KS=apps APPLY=true "${eks[@]}"
 check fail 'flux-kustomization with argocd-application' -- FLUX_KS=apps ARGOCD_APP=api-dev ARGOCD_SERVER=https://argocd.example "${eks[@]}"
 check fail 'flux-kustomization needs aws-role, aws-region and cluster' -- FLUX_KS=apps REGION=eu-west-1 CLUSTER=dev
+check fail 'flux-helm-release needs flux-kustomization' -- FLUX_HR=api "${eks[@]}"
+check pass '' -- FLUX_KS=apps FLUX_HR=api "${eks[@]}"
 check pass '' -- FLUX_KS=flux-system/apps "${eks[@]}"
 check pass '' -- FLUX_KS=apps OVERLAY=apps/api/values-dev.yaml "${eks[@]}"
 

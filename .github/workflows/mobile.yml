@@ -1,5 +1,5 @@
 name: mobile
-# Standard pipeline for a mobile app (React Native, Expo, Capacitor / Ionic, Cordova, Flutter or native) for Android
+# Standard pipeline for a mobile app (React Native, Expo, Capacitor / Ionic, Cordova or native) for Android
 # (Google Play, Huawei AppGallery) and iOS (App Store). CI on pull requests: JS lint, type check and tests, Android
 # Lint and JVM tests, scans, and builds that prove both apps compile (unsigned, simulator). CD on main (release true):
 # the same builds signed and uploaded to each store's testers (Play internal track, TestFlight, the AppGallery
@@ -24,11 +24,11 @@ on:
         type: string
         default: ''
       working-directory:
-        description: App root (package.json, pubspec.yaml or the native project).
+        description: App root (package.json or the native project).
         type: string
         default: .
       framework:
-        description: auto, react-native, expo, capacitor, cordova, flutter or native.
+        description: auto, react-native, expo, capacitor, cordova or native. (Not Flutter - nothing here installs its SDK.)
         type: string
         default: auto
       platforms:
@@ -109,6 +109,10 @@ on:
         default: false
       testflight-groups:
         description: TestFlight groups to hand CD builds to, comma-separated. Empty = groups with automatic distribution only.
+        type: string
+        default: ''
+      uses-non-exempt-encryption:
+        description: Export compliance answer for the TestFlight build, true | false. Empty = the app's Info.plist has it (ITSAppUsesNonExemptEncryption). Without an answer TestFlight hands the build to no one.
         type: string
         default: ''
       runs-on-macos:
@@ -207,6 +211,8 @@ jobs:
           STORES: ${{ inputs.stores }}
           RELEASE: ${{ inputs.release }}
         run: |
+          PLATFORMS=${PLATFORMS// /}
+          [[ $RELEASE != true || -n ${STORES//[, ]/} ]] || echo "::warning::stores is empty: the builds are signed and kept as artifacts, not uploaded to a store"
           for s in ${SKIP//,/ }; do
             case $s in lint|unit-test|integration-test|static-analysis|vuln-scan) echo "skipping $s" ;;
               *) echo "::error::skip: unknown stage '$s' (lint, unit-test, integration-test, static-analysis, vuln-scan)"; exit 1 ;;
@@ -405,6 +411,8 @@ jobs:
         with:
           ssh-key: ${{ secrets.ssh-key }}
           env: ${{ secrets.dependencies-env }}
+          files: ${{ secrets.build-files }}  # the type check may import one
+          working-directory: ${{ inputs.working-directory }}
       - uses: $/setup/node
         with:
           working-directory: ${{ inputs.working-directory }}
@@ -479,10 +487,11 @@ jobs:
         uses: $/setup/node
         with:
           working-directory: ${{ inputs.working-directory }}
+          cache: ${{ !inputs.release }}  # as for Gradle: nothing from a shared cache in builds that ship
       - uses: $/setup/android
         with:
           java-version: ${{ inputs.java-version }}
-          cache: ${{ !inputs.release }}  # no shared Gradle cache in builds that ship
+          cache: ${{ !inputs.release }}
       - id: play
         uses: $/build/android
         with:
@@ -557,6 +566,7 @@ jobs:
         uses: $/setup/node
         with:
           working-directory: ${{ inputs.working-directory }}
+          cache: ${{ !inputs.release }}  # as for Gradle: nothing from a shared cache in builds that ship
       - uses: $/setup/ios
         with:
           xcode-version: ${{ inputs.xcode-version }}
@@ -708,6 +718,7 @@ jobs:
           version: ${{ needs.ios.outputs.version }}
           build-number: ${{ needs.ios.outputs.build-number }}
           testflight-groups: ${{ inputs.testflight-groups }}
+          uses-non-exempt-encryption: ${{ inputs.uses-non-exempt-encryption }}
           key-id: ${{ secrets.asc-key-id }}
           issuer-id: ${{ secrets.asc-issuer-id }}
           private-key: ${{ secrets.asc-private-key }}

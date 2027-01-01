@@ -58,13 +58,14 @@ case ${LANGUAGE:-} in
     # Swift Testing: "✔ Test run with 12 tests in 2 suites passed after 0.1 seconds.", "✘ Test add() failed after ...".
     # XCTest: "Executed 5 tests, with 1 failure (0 unexpected) in 0.01 (0.02) seconds" after "Test Suite 'All tests' ..."
     # per test bundle; it says "Executed 0 tests" in a bundle that has only Swift Testing's.
-    if has 'Executed [0-9]+ tests?, with [0-9]+ failures?|Test run with [0-9]+ tests?'; then
+    # With skipped tests: "Executed 5 tests, with 1 test skipped and 0 failures (0 unexpected) in ...".
+    if has 'Executed [0-9]+ tests?, with ([0-9]+ tests? skipped and )?[0-9]+ failures?|Test run with [0-9]+ tests?'; then
       t=$(n 'Test run with [0-9]+ tests?')
       f=$(grep -vF 'Test run with' <<<"$clean" | grep -cE '^[^A-Za-z]*Test .* failed after ')
-      s=$(grep -cE '^[^A-Za-z]*Test .* skipped' <<<"$clean")
+      s=$(grep -vE "^[^A-Za-z]*Test [Cc]ase '" <<<"$clean" | grep -cE '^[^A-Za-z]*Test .* skipped')  # XCTest's are in its totals
       p=$((t - f - s))
       all=$(awk '/Test Suite .(All|Selected) tests. (passed|failed)/ {w = 1; next} w && /Executed [0-9]+ tests?, with/ {print; w = 0}' <<<"$clean")
-      clean=${all:-$(grep -E 'Executed [0-9]+ tests?, with [0-9]+ failures?' <<<"$clean" | tail -1)}
+      clean=${all:-$(grep -E 'Executed [0-9]+ tests?, with ([0-9]+ tests? skipped and )?[0-9]+ failures?' <<<"$clean" | tail -1)}
       t=$(n 'Executed [0-9]+'); xf=$(n 'with [0-9]+ failures?|and [0-9]+ failures?'); xs=$(n '[0-9]+ tests? skipped')
       p=$((p + t - xf - xs)) f=$((f + xf)) s=$((s + xs))
     fi ;;
@@ -75,6 +76,9 @@ nothing=''
 if [[ -n $p ]]; then [[ $p != 0 || $f != 0 ]] || nothing=1
 else
   case ${LANGUAGE:-} in
+    android)  # Gradle writes no report then; UP-TO-DATE and FROM-CACHE have none either, but did run once
+      t=$(grep -E '^> Task .*:test([A-Za-z0-9]*UnitTest)?( |$)' <<<"$clean")
+      if [[ -n $t ]] && ! grep -qv ' NO-SOURCE$' <<<"$t"; then nothing=1; fi ;;
     dotnet) if has 'No test (matches the given testcase filter|is available)' && ! has '(Passed|succeeded): +[0-9]'; then nothing=1; fi ;;
     go)
       ran=$(grep -E '^(ok|FAIL)[[:space:]]' <<<"$clean" | grep -v '\[no tests to run\]')

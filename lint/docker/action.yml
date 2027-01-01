@@ -18,7 +18,7 @@ runs:
         THRESHOLD: ${{ inputs.fail-on }}
       run: |
         set -euo pipefail
-        HADOLINT=hadolint/hadolint:v2.16.1@sha256:e34c5043282e5d76212d5aff8e0cf002fb9348d6ccf19bd487b4a4675a16ff6d
+        HADOLINT=hadolint/hadolint:v2.17.0@sha256:fcfb13bca1f605f3eb57d6afe57feb3451d1d4cbdfee1d3bdeeb3e7275b0f569
         # The Dockerfile goes in on stdin and the config is copied in, not bind mounts, so this also works with
         # docker-in-docker runners. The image is empty but for hadolint: / is the only directory to copy to.
         cfg=''
@@ -30,11 +30,13 @@ runs:
           if [[ -n $cfg ]] && ! docker cp "$cfg" "$id:/hadolint.yaml" >/dev/null; then docker rm -f "$id" >/dev/null; return 1; fi
           docker start -ai "$id" <"$1"
         }
-        rc=0
+        rc=0 n=0
         while IFS= read -r f; do
           [[ -z $f ]] && continue
+          n=$((n + 1))
           echo "::group::hadolint $f"
           lint "$f" | sed "s|^-:|$f:|" || rc=1
           echo "::endgroup::"
         done <<<"$DOCKERFILES"
+        [[ $n != 0 ]] || { echo "::error::dockerfiles is empty: nothing was linted"; exit 1; }
         exit $rc

@@ -105,7 +105,7 @@ jobs:
           host=${IMAGE%%/*}
           # Public Docker Hub images need no login; every other registry does (auth/registry knows how).
           login=true; [[ $host =~ ^(docker\.io|index\.docker\.io)$ && -z $USERNAME ]] && login=false
-          { echo "image=$IMAGE:$TAG"; echo "name=-${IMAGE//[^A-Za-z0-9._-]/-}"; echo "host=$host"; echo "login=$login"; } >>"$GITHUB_OUTPUT"
+          { echo "image=$IMAGE:$TAG"; ref="$IMAGE-$TAG"; echo "name=-${ref//[^A-Za-z0-9._-]/-}"; echo "host=$host"; echo "login=$login"; } >>"$GITHUB_OUTPUT"
       - if: inputs.aws-role != ''
         uses: $/auth/aws
         with:

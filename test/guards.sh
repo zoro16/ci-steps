@@ -59,7 +59,7 @@ cat >"$work/bin/cargo" <<'FAKE'
 [ "$1" = metadata ] || { echo "cargo $*" >>"$CALLS"; [ "$1" != publish ] || env | grep '^CARGO_REG' >>"$CALLS"; [ "$1" != publish ] || exit "${PUBLISH_RC:-0}"; exit 0; }
 v=$(awk '/^\[/ { p = ($0 ~ /^\[package\]/) } p && /^ *version/ { gsub(/^[^"\047]*["\047]|["\047].*$/, ""); print; exit }' Cargo.toml)
 jq -n --arg m "$PWD/Cargo.toml" --arg v "${WORKSPACE_VERSION:-$v}" --arg first "${FIRST_CRATE:-}" \
-  '{target_directory: env.TARGET, packages: ((if $first == "" then [] else [{name: "aaa", version: "0.1.0", manifest_path: $first}] end) + [{name: "fixture", version: $v, manifest_path: $m}])}'
+  '{target_directory: env.TARGET, packages: ((if $first == "" then [] else [{name: "aaa", version: "0.1.0", manifest_path: $first}] end) + [{name: "fixture", version: $v, manifest_path: $m, publish: ((env.PUBLISH_TO // "null") | fromjson)}])}'
 FAKE
 chmod +x "$work/bin/cargo"; mkdir "$work/crate"
 # shellcheck disable=SC2120 # refused passes them
@@ -99,6 +99,12 @@ if [[ $(typecheck TSCONFIG='{"files": [], "references": [{"path": "./tsconfig.ap
   && [[ $(typecheck TSCONFIG='{"files": ["./a.ts"]}') == '--no-install tsc --noEmit' && $(typecheck TSCONFIG='error TS18003: No inputs' TSC_RC=2) == '--no-install tsc --noEmit' ]]; then
   pass "typecheck: a list of projects is built, anything else only checked"; else fail "typecheck: $(cat "$work/log" "$CALLS")"; fi
 
+# --- lib/run-script.sh: an optional script of a package.json that can't be read isn't a missing script
+mkdir "$work/rs"; script() { (cd "$work/rs" && env -u COMMAND SCRIPT=typecheck OPTIONAL=true "$root/lib/run-script.sh") >"$work/log" 2>&1; }
+refused "static-analysis/node in a directory without package.json" 'no readable package.json' script
+echo '{"scripts": {},}' >"$work/rs/package.json"; refused "static-analysis/node: a package.json that isn't JSON" 'no readable package.json' script
+echo '{"name": "x"}' >"$work/rs/package.json"; if script && grep -q "^::notice::no 'typecheck' script" "$work/log"; then pass "static-analysis/node: no typecheck script"; else fail "run-script: $(cat "$work/log")"; fi
+
 # --- build/android: where Gradle puts what it builds. The fake writes the files in OUT; aapt2 reads the version back.
 app=$work/android; mkdir -p "$app/app" "$work/sdk/build-tools/36.0.0"; touch "$app/settings.gradle"
 # shellcheck disable=SC2016
@@ -128,19 +134,22 @@ if hadolint && ! grep -qE -- '--config|docker cp' "$CALLS" && grep -q '^Dockerfi
 echo 'ignored: [DL3006]' >"$work/df/.hadolint.yaml"
 if hadolint && grep -q '^docker create .* hadolint --config /hadolint.yaml ' "$CALLS" && grep -q '^ignored: \[DL3006\]' "$CALLS"; then pass "lint/docker: .hadolint.yaml is used"; else fail "hadolint config: $(cat "$work/log" "$CALLS")"; fi
 if hadolint LINT_RC=1; then fail "lint/docker hid a finding"; elif hadolint CP_FAILS=1; then fail "lint/docker passed without its config"; else pass "lint/docker: a finding fails, and so does a config that can't be passed on"; fi
+refused "lint/docker without a file" 'nothing was linted' hadolint DOCKERFILES=
 rm "$work/bin/docker"
 
 # --- deploy/kubernetes
 cat >"$work/bin/kubectl" <<'FAKE'
 #!/bin/sh
 echo "kubectl $*" >>"$CALLS"
-[ "$1" != apply ] || echo '{"kind": "Deployment", "metadata": {"name": "web", "namespace": "prod"}}'
+[ "$1" != apply ] || echo '{"kind": "Deployment", "metadata": {"name": "web", "namespace": "prod"}, "spec": {"template": {"spec": {"containers": [{"image": "x/web@sha256:'"$(printf '%064d' 1)"'"}]}}}}'
 FAKE
 chmod +x "$work/bin/kubectl"; echo '{}' >"$work/web.yaml"
-k8s() { action deploy/kubernetes "$work" NAMESPACE='' TIMEOUT=60s WAIT=true FIELD_MANAGER=ci MANIFESTS="$1"; }
+k8s() { action deploy/kubernetes "$work" NAMESPACE='' TIMEOUT=60s WAIT=true FIELD_MANAGER=ci MANIFESTS="$1" DIGEST="${2:-}"; }
 refused "deploy/kubernetes with empty manifests" 'nothing was applied' k8s $'\n\n'
 refused "deploy/kubernetes with no manifests" 'nothing was applied' k8s ''
 if k8s web.yaml && grep -q '^kubectl rollout status -n prod Deployment/web' "$CALLS"; then pass "deploy/kubernetes applies and waits"; else fail "kubernetes: $(cat "$work/log")"; fi
+if k8s web.yaml "sha256:$(printf '%064d' 1)"; then pass "deploy/kubernetes: with the image asked for"; else fail "kubernetes, digest: $(cat "$work/log")"; fi
+refused "deploy/kubernetes: applied without the image asked for" 'nothing that was applied has image digest' k8s web.yaml "sha256:$(printf '%064d' 2)"
 
 # --- a repository can't configure its own scan. The fake docker shows how Trivy and gitleaks are called.
 cat >"$work/bin/docker" <<'FAKE'
@@ -174,11 +183,25 @@ elif grep -q s3cret "$CALLS"; then fail "pod install sees $(grep s3cret "$CALLS"
 rm "$work/bin/uname" "$work/bin/pod"
 
 # --- lib/mobile.sh: a tool of the project that the project doesn't have
-printf '#!/bin/sh\necho "npx $*" >>"$CALLS"\n[ -z "$NO_TOOL" ]\n' >"$work/bin/npx"; mkdir -p "$work/cdv/platforms/android"; echo '{}' >"$work/cdv/package.json"
+printf '#!/bin/sh\necho "npx $*" >>"$CALLS"\n[ -z "$NO_TOOL" ] || { echo "$NO_TOOL"; exit 1; }\n' >"$work/bin/npx"; mkdir -p "$work/cdv/platforms/android"; touch "$work/cdv/platforms/android/build.gradle"; echo '{}' >"$work/cdv/package.json"
 # shellcheck disable=SC2016 # expanded by the inner bash
 cordova() { : >"$CALLS"; (cd "$work/cdv" && env PATH="$work/bin:$PATH" NO_TOOL="$1" "$BASH" -euo pipefail -c 'source "$1/lib/common.sh"; source "$1/lib/mobile.sh"; mobile_prepare android cordova ""' _ "$root") >"$work/log" 2>&1; }
 if cordova '' && grep -qx 'npx --no-install cordova prepare android' "$CALLS"; then pass "cordova of the project"; else fail "cordova: $(cat "$work/log" "$CALLS")"; fi
 refused "cordova that isn't a dependency: what to add" 'npm install --save-dev cordova' cordova 1
+mkdir -p "$work/cdv/node_modules/.bin"; touch "$work/cdv/node_modules/.bin/cordova"
+refused "cordova that is one, and stops: its own message" 'Could not find installation of TypeScript' cordova 'Could not find installation of TypeScript'
+if grep -q 'npm install' "$work/log"; then fail "a tool that is there is called missing: $(cat "$work/log")"; fi
+# A file from build-files in a directory that is generated: the project wouldn't be.
+rm "$work/cdv/platforms/android/build.gradle"; refused "cordova: platforms/android with no project in it" 'exists but has no android project' cordova ''
+mkdir -p "$work/expo/android/app" "$work/expo/ios"; touch "$work/expo/android/app/google-services.json"
+# shellcheck disable=SC2016 # expanded by the inner bash
+expo() { : >"$CALLS"; (cd "$work/expo" && env PATH="$work/bin:$PATH" NO_TOOL='' "$BASH" -euo pipefail -c 'source "$1/lib/common.sh"; source "$1/lib/mobile.sh"; mobile_prepare "$2" expo ""' _ "$root" "$1") >"$work/log" 2>&1; }
+refused "expo: android/ with only google-services.json" 'Put it beside package.json' expo android
+refused "expo: ios/ with no project in it" 'exists but has no ios project' expo ios
+touch "$work/expo/android/settings.gradle.kts"; mkdir "$work/expo/ios/App.xcodeproj"
+if expo android && [[ ! -s $CALLS ]] && expo ios && [[ ! -s $CALLS ]]; then pass "expo: native projects that are committed are used"; else fail "expo: $(cat "$work/log" "$CALLS")"; fi
+rm -r "$work/expo/android"; expo android || true
+if grep -qx 'npx --no-install expo prebuild --platform android --no-install' "$CALLS"; then pass "expo: generated where there is none"; else fail "expo prebuild: $(cat "$work/log" "$CALLS")"; fi
 
 # --- URLs, masks
 argocd() { env SERVER="$1" TOKEN=t APP=web DIGEST="sha256:$(printf '%064d' 1)" REVISION='' TIMEOUT=0 APP_NAMESPACE='' GITHUB_OUTPUT="$work/out" "$root/deploy/argocd-wait/wait.sh" >"$work/log" 2>&1; }
@@ -277,6 +300,10 @@ build() { printf '%s\n' 'module App' '  API_VERSION = "7"' '  VERSION = "0.1.0".
 # shellcheck disable=SC2119
 if build && [[ $(sed -n '2,4p' "$work/gem/lib/app/version.rb" | tr -d '\n') == '  API_VERSION = "7"  VERSION = "1.2.3".freeze  MIN_VERSION="3"' ]]; then pass "release/gem: only VERSION is set"; else fail "gem version: $(cat "$work/log" "$work/gem/lib/app/version.rb")"; fi
 if grep -q s3cret "$CALLS"; then fail "gem build sees $(grep s3cret "$CALLS")"; else pass "release/gem: the gemspec gets no token"; fi
+one() { build VERSION_FILE=lib/app/other.rb; }
+printf 'module App\n  GEM_VERSION = "0.1.0"\nend\n' >"$work/gem/lib/app/other.rb"
+if one && grep -qx '  GEM_VERSION = "1.2.3"' "$work/gem/lib/app/other.rb"; then pass "release/gem: GEM_VERSION, when it is the only one"; else fail "GEM_VERSION: $(cat "$work/log" "$work/gem/lib/app/other.rb")"; fi
+printf 'API_VERSION = "7"\nMIN_VERSION = "3"\n' >"$work/gem/lib/app/other.rb"; refused "release/gem: two constants, and neither is VERSION" 'no VERSION = "..."' one; rm "$work/gem/lib/app/other.rb"
 refused "release/gem: a gemspec with a version of its own" 'app-0.9.0.gem is not version 1.2.3' build BUILT=app-0.9.0.gem
 
 # --- steps of the standard pipelines, and later steps of actions. step FILE LINE: the script of the step that has LINE.
@@ -290,6 +317,9 @@ if cargopub && grep -qx 'cargo publish --allow-dirty --no-verify' "$CALLS" && gr
 private=sparse+https://cargo.example.test/index/
 if cargopub INDEX=$private && grep -qx 'cargo publish --allow-dirty --no-verify --registry ci-steps' "$CALLS" && grep -qx "CARGO_REGISTRIES_CI_STEPS_INDEX=$private" "$CALLS" \
   && grep -qx 'CARGO_REGISTRIES_CI_STEPS_TOKEN=s3cret-crate' "$CALLS" && ! grep -q '^CARGO_REGISTRY_TOKEN' "$CALLS"; then pass "release/crate: to another registry, with its token only"; else fail "crate registry: $(cat "$work/log" "$CALLS")"; fi
+if cargopub INDEX=$private PUBLISH_TO='["acme-crates"]' && grep -q -- '--registry acme-crates$' "$CALLS" && grep -qx "CARGO_REGISTRIES_ACME_CRATES_INDEX=$private" "$CALLS" && grep -qx 'CARGO_REGISTRIES_ACME_CRATES_TOKEN=s3cret-crate' "$CALLS"; then
+  pass "release/crate: under the name package.publish has"; else fail "crate publish list: $(cat "$work/log" "$CALLS")"; fi
+refused "release/crate: package.publish with several names" 'names several registries (a b)' cargopub INDEX=$private PUBLISH_TO='["a", "b"]'
 refused "release/crate: another registry without a token" "needs the registry's token" cargopub INDEX=$private TOKEN=
 refused "release/crate: an index that isn't https" 'must be an https://' cargopub INDEX=http://cargo.example.test/index/
 if cargopub PUBLISH_RC=101 REPLIES="{\"index.crates.io/fi/xt/fixture\": {\"vers\": \"1.2.3\", \"cksum\": \"$sum\"}}" && grep -q '^::notice::fixture@1.2.3 is in the registry already' "$work/log"; then pass "release/crate: a re-run"; else fail "crate re-run: $(cat "$work/log")"; fi
@@ -300,22 +330,22 @@ if cargopub PUBLISH_RC=101 REPLIES='{"/fi/xt/fixture": {"vers": "1.2.2", "cksum"
 cat >"$work/bin/gh" <<'FAKE'
 #!/bin/sh
 echo "gh $*" >>"$CALLS"
-case "$*" in *commits/tags/*) [ -n "$TAGGED" ] || exit 1; echo "$TAGGED" ;; *releases/tags/*) [ -n "$RELEASED" ] ;; *git/refs\ -f*) [ -z "$FORBID" ] ;; esac
+case "$*" in *commits/tags/*) [ -n "$TAGGED" ] || exit 1; echo "$TAGGED" ;; *releases\?per_page*) echo "${RELEASED:-false}"; [ "$RELEASED" != unknown ] ;; *git/refs\ -f*) [ -z "$FORBID" ] ;; esac
 FAKE
 chmod +x "$work/bin/gh"; git init -q "$work/gorepo"
 git -C "$work/gorepo" -c user.name=t -c user.email=t@example.test commit -q --allow-empty -m x; sha=$(git -C "$work/gorepo" rev-parse HEAD)
 step .github/workflows/go.yml 'name: tag this commit'
-gotag() { : >"$CALLS"; (cd "$work/gorepo" && env PATH="$work/bin:$PATH" TAG=v1.2.3 GITHUB_OUTPUT="$work/out" GITHUB_REPOSITORY=acme/app GITHUB_SHA="$sha" "$@" "$BASH" -e -o pipefail "$work/step.sh") >"$work/log" 2>&1; }
+gotag() { : >"$CALLS"; : >"$work/out"; (cd "$work/gorepo" && env PATH="$work/bin:$PATH" TAG=v1.2.3 GITHUB_OUTPUT="$work/out" GITHUB_REPOSITORY=acme/app GITHUB_SHA="$sha" "$@" "$BASH" -e -o pipefail "$work/step.sh") >"$work/log" 2>&1; }
 create="gh api repos/acme/app/git/refs -f ref=refs/tags/v1.2.3 -f sha=$sha"
 if gotag TAGGED='' DRY_RUN=false && grep -qF "$create" "$CALLS" && [[ $(git -C "$work/gorepo" rev-parse v1.2.3) == "$sha" ]]; then
-  pass "go.yml creates the tag on GitHub, on this commit"; else fail "go tag: $(cat "$work/log" "$CALLS")"; fi
-if gotag TAGGED="$sha" DRY_RUN=false && ! grep -q git/refs "$CALLS"; then pass "go.yml: the tag is there already"; else fail "go tag exists: $(cat "$work/log" "$CALLS")"; fi
+  [[ $(o created) == true ]] && pass "go.yml creates the tag on GitHub, on this commit, and says so for the step that takes it back"; else fail "go tag: $(cat "$work/log" "$CALLS")"; fi
+if gotag TAGGED="$sha" DRY_RUN=false && ! grep -q git/refs "$CALLS" && [[ -z $(o created) ]]; then pass "go.yml: the tag is there already"; else fail "go tag exists: $(cat "$work/log" "$CALLS")"; fi
 refused "go.yml: the tag is another commit's" 'this commit was not released' gotag TAGGED="$(printf '%040d' 7)" DRY_RUN=false
 if gotag TAGGED='' DRY_RUN=true && [[ ! -s $CALLS ]]; then pass "go.yml: a dry run asks GitHub for nothing"; else fail "go tag dry run: $(cat "$CALLS")"; fi
 refused "go.yml: the job token may not create it: what to do" 'push the tag yourself (git tag v1.2.3' gotag TAGGED='' DRY_RUN=false FORBID=1
 step .github/workflows/go.yml "- if: failure() && steps.tag.outputs.created == 'true'"
-if gotag && grep -qx 'gh api -X DELETE repos/acme/app/git/refs/tags/v1.2.3' "$CALLS" && gotag RELEASED=1 && ! grep -q DELETE "$CALLS"; then
-  pass "go.yml: a tag without a release is taken back"; else fail "go untag: $(cat "$work/log" "$CALLS")"; fi
+if gotag && grep -qx 'gh api -X DELETE repos/acme/app/git/refs/tags/v1.2.3' "$CALLS" && gotag RELEASED=true && ! grep -q DELETE "$CALLS" && gotag RELEASED=unknown && ! grep -q DELETE "$CALLS"; then
+  pass "go.yml: a tag without a release, or a draft, is taken back"; else fail "go untag: $(cat "$work/log" "$CALLS")"; fi
 # rescan.yml: which release's image
 step .github/workflows/rescan.yml 'id: ref'
 rescan() { # TAG-PREFIX, the latest release, the list
@@ -323,7 +353,7 @@ rescan() { # TAG-PREFIX, the latest release, the list
   env PATH="$work/bin:$PATH" IMAGE=ghcr.io/acme/api TAG='' PREFIX="$1" USERNAME='' GH_TOKEN=t API=https://api.example.test REPO=acme/app GITHUB_OUTPUT="$work/out" \
     REPLIES="{\"/latest\": $2, \"per_page=100\": $3}" "$BASH" -e -o pipefail "$work/step.sh" >"$work/log" 2>&1
 }
-if rescan v '{"tag_name": "v3.1.0"}' '[]' && [[ $(o image) == ghcr.io/acme/api:3.1.0 ]]; then pass "rescan.yml: the latest release"; else fail "rescan: $(cat "$work/log" "$work/out")"; fi
+if rescan v '{"tag_name": "v3.1.0"}' '[]' && [[ $(o image) == ghcr.io/acme/api:3.1.0 && $(o name) == -ghcr.io-acme-api-3.1.0 ]]; then pass "rescan.yml: the latest release"; else fail "rescan: $(cat "$work/log" "$work/out")"; fi
 if rescan api/v '{"tag_name": "web/v3.1.0"}' '[{"tag_name": "web/v3.1.0"}, {"tag_name": "api/v2.1.0-rc.1", "prerelease": true}, {"tag_name": "api/v2.0.0"}]' && [[ $(o image) == ghcr.io/acme/api:2.0.0 ]]; then
   pass "rescan.yml in a monorepo: this project's newest release"; else fail "rescan monorepo: $(cat "$work/log" "$work/out")"; fi
 refused "rescan.yml: another project's releases only" 'no GitHub release api/vX.Y.Z' rescan api/v '{"tag_name": "web/v3.1.0"}' '[{"tag_name": "web/v3.1.0"}]'
@@ -335,6 +365,21 @@ if stores 'google-play, appgallery' com.acme.app com.acme.app.huawei '' && store
   pass "mobile-release.yml: a package name for each store"; else fail "mobile-release stores: $(cat "$work/log")"; fi
 refused "mobile-release.yml: Google Play without its package name" 'store google-play needs package-name' stores google-play '' com.acme.app.huawei ''
 refused "mobile-release.yml: AppGallery without one" 'store appgallery needs package-name' stores appgallery '' '' ''
+refused "mobile-release.yml: no store" 'stores is empty' stores ' , ' com.acme.app '' ''
+# node.yml: a build in prepublishOnly, which npm pack doesn't run
+step .github/workflows/node.yml 'name: pack'
+printf '#!/bin/sh\necho "npm $*" >>"$CALLS"\n' >"$work/bin/npm"; chmod +x "$work/bin/npm"; mkdir -p "$work/npmpkg"
+packs() { : >"$CALLS"; echo "{\"scripts\": $1}" >"$work/npmpkg/package.json"; (cd "$work/npmpkg" && env PATH="$work/bin:$PATH" VERSION=1.2.3 "$BASH" -e -o pipefail "$work/step.sh") >"$work/log" 2>&1; }
+refused "node.yml: a package built in prepublishOnly" 'Call the script prepack' packs '{"prepublishOnly": "npm run build"}'
+if packs null && packs '{"prepack": "npm run build", "prepublishOnly": "npm test"}' && packs '{"prepare": "tsc"}' && grep -q '^npm pack --pack-destination' "$CALLS"; then pass "node.yml: and in prepack or prepare"; else fail "pack: $(cat "$work/log")"; fi
+rm "$work/bin/npm"
+# the artifact's name of a project in a directory
+step .github/workflows/node.yml "id: names"
+names() { : >"$work/out"; env DIR="$1" GITHUB_OUTPUT="$work/out" "$BASH" -e -o pipefail "$work/step.sh" && o suffix; }
+if [[ $(names .) == '' && $(names ./) == '' && $(names services/api) == -services-api && $(names './my app/') == -my-app ]]; then pass "node.yml: an artifact name per project"; else fail "names: $(names .) $(names ./) $(names services/api) $(names './my app/')"; fi
+step .github/workflows/docker.yml "id: names"
+names() { : >"$work/out"; env CONTEXT="$1" FILE="$2" GITHUB_OUTPUT="$work/out" "$BASH" -e -o pipefail "$work/step.sh" && o suffix; }
+if [[ $(names . '') == '' && $(names services/api '') == -services-api && $(names . web/Dockerfile) == -web-Dockerfile ]]; then pass "docker.yml: an artifact name per image"; else fail "names: $(names . '') $(names . web/Dockerfile)"; fi
 
 # --- no checkout, no tree; and a process that has ended isn't running
 # shellcheck disable=SC2016 # expanded by the inner bash
@@ -349,6 +394,22 @@ if [[ -r /proc/self/status ]]; then
   if [[ -d /proc/$p && -z $got ]]; then pass "a zombie doesn't count as running"; else fail "zombie $p: '$got' ($(ls -d "/proc/$p" 2>&1))"; fi
   kill "$parent" 2>/dev/null || true
 fi
+
+# --- test/outdated.sh: a newer version counts once it has been out long enough, and an unreadable list is no "ok"
+mkdir "$work/rel"
+ago() { jq -nr --argjson d "$1" 'now - $d * 86400 | floor | todate'; }
+for r in $(awk '$1 == "tool" && $4 ~ /github\.com/ { split($4, p, "/"); print p[4] "_" p[5] }' "$root/lib/tools.txt") kubernetes_kubernetes hashicorp_terraform \
+  aquasecurity_trivy gitleaks_gitleaks zizmorcore_zizmor rhysd_actionlint hadolint_hadolint goodwithtech_dockle koalaman_shellcheck moby_buildkit; do
+  echo "[{\"tag_name\": \"v0.0.1\", \"draft\": false, \"prerelease\": false, \"published_at\": \"$(ago 400)\"}]" >"$work/rel/$r.json"
+done
+outdated() { env CI_STEPS_RELEASES="$work/rel" "$BASH" "$root/test/outdated.sh" >"$work/log" 2>&1; }
+if outdated; then pass "outdated.sh: all pins current"; else fail "outdated.sh: $(cat "$work/log")"; fi
+release() { jq -n --arg t "$1" --arg d "$(ago "$2")" --argjson p "$3" --arg old "$(ago 400)" '[{tag_name: $t, draft: false, prerelease: $p, published_at: $d},
+  {tag_name: "v0.0.1", draft: false, prerelease: false, published_at: $old}]' >"$work/rel/sigstore_cosign.json"; }
+release v99.0.0 5 false; if outdated; then pass "outdated.sh: a release of five days doesn't count"; else fail "outdated.sh, young: $(cat "$work/log")"; fi
+release v99.0.0 90 true; if outdated; then pass "outdated.sh: nor does a pre-release"; else fail "outdated.sh, pre-release: $(cat "$work/log")"; fi
+release v99.0.0 40 false; refused "outdated.sh: a tool that is behind" 'OLD: cosign' outdated
+echo '{"message": "rate limit"}' >"$work/rel/sigstore_cosign.json"; refused "outdated.sh: an answer that is no list" 'FAIL: cosign' outdated
 
 if (( fails )); then echo "$fails check(s) failed"; exit 1; fi
 echo "all guard checks passed"

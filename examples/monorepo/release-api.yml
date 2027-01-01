@@ -13,5 +13,5 @@ jobs:
       version-config: services/api/GitVersion.yml
       tag-prefix: api/v       # the same prefix as tag-prefix in the GitVersion config
       release: true
-    secrets:
+    secrets:                  # no npm-token: trusted publishing (README: what npm asks for)
       notify-webhooks: ${{ secrets.NOTIFY_WEBHOOKS }}

@@ -32,6 +32,12 @@ on:
       infracost-api-key:
         description: Infracost API key (free at infracost.io). Missing (e.g. fork pull requests) = the check is skipped.
         required: false
+      ssh-key:
+        description: Private SSH key(s) for modules from private git repositories (auth/dependencies).
+        required: false
+      dependencies-env:
+        description: Variables for reading private modules, one NAME=value per line (auth/dependencies). Infracost reads the token of a private registry from INFRACOST_TERRAFORM_CLOUD_TOKEN, and its host from INFRACOST_TERRAFORM_CLOUD_HOST, not from TF_TOKEN_*.
+        required: false
     outputs:
       monthly-cost:
         description: Total monthly cost of the pull request, USD.
@@ -58,6 +64,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: $/auth/dependencies
+        with:
+          ssh-key: ${{ secrets.ssh-key }}
+          env: ${{ secrets.dependencies-env }}
       - id: cost
         uses: $/cost/terraform
         with:

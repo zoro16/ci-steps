@@ -13,4 +13,5 @@ jobs:
       release: true
       environment: release       # optional: a GitHub Environment with required reviewers before publishing
     secrets:
+      # ssh-key, dependencies-env: as in ci.yml, when the dependencies are private
       notify-webhooks: ${{ secrets.NOTIFY_WEBHOOKS }}   # optional: Slack / Teams / Google Chat / Discord, one per line

@@ -1,5 +1,5 @@
 # Copy to .github/workflows/ci.yml in a terraform repository: every pull request runs the terraform stages
-# (version -> lint -> unit-test -> integration-test -> static-analysis -> vuln-scan). Nothing is published.
+# (version -> lint -> unit-test -> integration-test -> vuln-scan). Nothing is published.
 # Two modes: publish a package with release.yml next to this file, or ship an image with ../image/ (ci.yml with
 # docker: true, cd.yml, release.yml).
 name: ci
@@ -12,6 +12,9 @@ jobs:
       language: terraform
       working-directory: .       # where the project lives
       skip: integration-test   # the default for terraform: integration tests usually need cloud credentials
+    # secrets:
+    #   ssh-key: ${{ secrets.DEPENDENCIES_SSH_KEY }}            # private dependencies: README, "Private dependencies"
+    #   dependencies-env: ${{ secrets.DEPENDENCIES_ENV }}
 
   # Monthly cost of the change as a pull request comment (Infracost; add secret INFRACOST_API_KEY, free at infracost.io).
   cost:

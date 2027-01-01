@@ -1,7 +1,7 @@
 name: ci-steps/release/gem
 description: >
   Set the gem version (VERSION in lib/**/version.rb), build it and push it to RubyGems. With no token it uses RubyGems
-  trusted publishing (OIDC, needs id-token write and trusted-publisher-role). Run setup/ruby first.
+  trusted publishing (OIDC, needs id-token write). Run setup/ruby first.
 inputs:
   version:
     description: Version, e.g. steps.version.outputs.semver. RubyGems pre-releases use dots (1.2.0.rc.1); a SemVer '-' becomes '.pre.'.
@@ -11,7 +11,7 @@ inputs:
     required: false
     default: .
   version-file:
-    description: File holding VERSION = "...". Empty = the single lib/**/version.rb.
+    description: File holding VERSION = "..." (or one other constant that ends in _VERSION). Empty = the single lib/**/version.rb.
     required: false
     default: ''
   token:
@@ -19,7 +19,7 @@ inputs:
     required: false
     default: ''
   trusted-publisher-role:
-    description: RubyGems trusted publisher role token (rg_oidc_akr_…), for trusted publishing.
+    description: An OIDC API key role of RubyGems (rg_oidc_akr_…), to use instead of a trusted publisher. Empty = the trusted publisher set up on the gem.
     required: false
     default: ''
   host:
@@ -88,8 +88,12 @@ runs:
           [[ $n == 1 ]] || die "found $n lib/**/version.rb files; set version-file"
         fi
         # The constant VERSION itself, not API_VERSION or MIN_RUBY_VERSION.
-        grep -qE "(^|[^A-Za-z0-9_])VERSION *= *['\"]" "$file" || die "no VERSION = \"...\" in $file"
-        rewrite "$file" sed -E "s/(^|[^A-Za-z0-9_])(VERSION *= *)['\"][^'\"]*['\"]/\1\2\"$gem_version\"/"
+        const=VERSION
+        if ! grep -qE "(^|[^A-Za-z0-9_])VERSION *= *['\"]" "$file"; then  # or the one there is, such as GEM_VERSION
+          const=$(grep -oE "[A-Z][A-Z0-9_]*_VERSION *= *['\"]" "$file" | sed 's/ *=.*//') || const=''
+          [[ -n $const && $const != *$'\n'* ]] || die "no VERSION = \"...\" in $file"
+        fi
+        rewrite "$file" sed -E "s/(^|[^A-Za-z0-9_])($const *= *)['\"][^'\"]*['\"]/\1\2\"$gem_version\"/"
         specs=(./*.gemspec)
         [[ ${#specs[@]} == 1 && -f ${specs[0]} ]] || die "expected one .gemspec in $(pwd), found $(ls ./*.gemspec 2>/dev/null | wc -l | tr -d ' ')"
         # The commit's date in the archive, not the clock: the same commit gives the same gem. A gemspec is code: it gets

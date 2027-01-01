@@ -53,7 +53,8 @@ runs "and stays" 1.4.3
 git -C "$work/w" pull -q "$m" main && yq -i '(.images[] | select(.name == "api") | .newTag) = "latest"' "$work/w/$overlay/kustomization.yaml"
 c commit -qam latest && c push -q "$m" main
 if deploy "$overlay" api 1.0.0; then runs "a tag that isn't a version is replaced" 1.0.0; else fail "over latest: $(tail -2 "$work/log")"; fi
-if deploy "$overlay" new-image 1.0.0; then pass "an image the overlay doesn't have yet"; else fail "new image: $(tail -2 "$work/log")"; fi
+if deploy "$overlay" new-image 1.0.0 && grep -q '^::warning::kustomization.yaml had no images entry for new-image' "$work/log" && deploy "$overlay" new-image 1.0.1 && ! grep -q '^::warning' "$work/log"; then
+  pass "an image the overlay doesn't have yet: added, with a warning"; else fail "new image: $(tail -2 "$work/log")"; fi
 
 # Pull requests: two images with the same tag in one overlay are two pull requests. The fake API answers with the branch.
 # shellcheck disable=SC2016 # the fake's own variables
@@ -72,6 +73,8 @@ deploy "$values" image 2.0.1 || fail "helm: $(cat "$work/log")"
 if [[ $(helm) == 2.0.1@sha256:* ]]; then pass "a values file whose tag holds the digest"; else fail "helm tag: $(helm)"; fi
 refused "an older version in a values file is refused" "$values" image 2.0.0
 if deploy "$values" image 2.0.2 && [[ $(helm) == 2.0.2@* ]]; then pass "a newer one is deployed"; else fail "helm newer: $(helm) $(tail -2 "$work/log")"; fi
+
+if deploy "$values" api.image 2.0.3 && grep -q '^::warning::.* had no api.image' "$work/log"; then pass "a key the values file doesn't have: a warning"; else fail "helm key: $(tail -2 "$work/log")"; fi
 
 if (( fails )); then echo "$fails check(s) failed"; exit 1; fi
 echo "all manifests checks passed"

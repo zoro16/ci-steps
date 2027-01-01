@@ -11,7 +11,7 @@ inputs:
       written next to its file as <name>-signed.aab / .apk.
     required: true
   keystore:
-    description: Keystore (JKS or PKCS12), base64-encoded, e.g. secrets.ANDROID_KEYSTORE (base64 -w0 upload.jks).
+    description: Keystore (JKS or PKCS12), base64-encoded, e.g. secrets.ANDROID_KEYSTORE (base64 <upload.jks | tr -d '\n').
     required: true
   keystore-password:
     description: Keystore password.
