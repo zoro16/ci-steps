@@ -274,11 +274,12 @@ if step terraform/comment.sh "${main_env[@]}" MODE=apply PR_NUMBER=7 REPORT="$wo
   && [[ $(get '.comments["7"] | map(select(.body | startswith("<!-- ci-steps:terraform-apply target="))) | length') == 1 ]]; then
   pass "apply: its result is a new comment on the merged pull request"; else fail "apply comment: $(tail -2 "$work/log")"; fi
 # A variable that isn't marked sensitive is in the plan: its value must reach neither the comment nor the summary.
-printf 'url = "s3cr3t-hook/%%"\njson = "{\\"k\\":\\"v\\"}"\nregion = "true" 42\n' >"$work/secret.md"; : >"$work/summary"
+printf 'url = "s3cr3t-hook/%%"\njson = "{\\"k\\":\\"v\\"}"\nregion = "true" 42\npin = "86753091"\n' >"$work/secret.md"; : >"$work/summary"
 if step terraform/comment.sh "${main_env[@]}" MODE=apply PR_NUMBER=7 REPORT="$work/secret.md" TF_VARS='TF_VAR_url=s3cr3t-hook/%
 TF_VAR_json={"k":"v"}
 TF_VAR_on=true
-TF_VAR_n=42' && got=$(get '.comments["7"] | last | .body') && [[ $got == *'url = "***"'*'json = "***"'*'region = "true" 42'* ]] && grep -qF 'url = "***"' "$work/summary" && ! grep -q s3cr3t "$work/summary"; then
+TF_VAR_pin=86753091
+TF_VAR_n=42' && got=$(get '.comments["7"] | last | .body') && [[ $got == *'url = "***"'*'json = "***"'*'region = "true" 42'*'pin = "***"'* ]] && grep -qF 'url = "***"' "$work/summary" && ! grep -q s3cr3t "$work/summary"; then
   pass "the values of tf-vars are in neither the comment nor the summary"; else fail "tf-vars shown: ${got:-} $(cat "$work/summary" "$work/log")"; fi
 : >"$work/empty.md"
 if step terraform/comment.sh "${main_env[@]}" MODE=apply REPORT="$work/empty.md" && grep -q 'terraform failed, see the \[log\](https://github.example/o/r/actions/runs/42)' "$work/summary"; then

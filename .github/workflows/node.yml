@@ -295,7 +295,7 @@ jobs:
           VERSION: ${{ needs.version.outputs.semver }}
         run: |
           # npm runs prepublishOnly for npm publish in the project only, and this package is published from the release job.
-          if jq -e '.scripts | has("prepublishOnly") and (has("prepack") or has("prepare") | not)' package.json >/dev/null; then
+          if jq -e '.scripts // {} | has("prepublishOnly") and (has("prepack") or has("prepare") | not)' package.json >/dev/null; then
             echo "::error::package.json builds in prepublishOnly, which npm pack doesn't run: the package would lack its build output. Call the script prepack: npm runs that for pack and for publish."
             exit 1
           fi

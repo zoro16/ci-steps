@@ -45,6 +45,17 @@ GOPROXY=https://ci:g0proxy-pw@proxy.example.com,direct" \
   && ! grep -qE '^::add-mask::(acme|true|github.com/acme/\*|ci|)$' "$t/job/log" && grep -qx acme "$t/job/env" \
   && grep -qx '::add-mask::Sh0rt!pass' "$t/job/log" && grep -qx '::add-mask::0ther!pass' "$t/job/log" && grep -qx '::add-mask::g0proxy-pw' "$t/job/log" \
   && ok "user names, true and Go's module patterns aren't masked; a short password inside a value is" || bad "masks"
+# The names and values next to those are secrets.
+new_job
+deps DEPENDENCIES_ENV="GOOGLE_MAPS_API_KEY=AIza-short
+GORELEASER_KEY=gr-short
+REGISTRY_PASSWORD=8675309
+NEXUS_USER=ci:n3xus-pw
+PROXY_USER=$tok-as-a-user-name" \
+  && for v in AIza-short gr-short 8675309 ci:n3xus-pw n3xus-pw "$tok-as-a-user-name"; do grep -qxF "::add-mask::$v" "$t/job/log" || { bad "not masked: $v"; break; }; done \
+  && ok "GOOGLE_ and GORELEASER_ names, long numbers and a user name that holds a token are masked"
+new_job
+deps DEPENDENCIES_ENV="GOPRIVATE=github.com/acme/*"
 run auth/cleanup/cleanup.sh && grep -qx 'GOPRIVATE=' "$t/job/env" && ok "cleanup blanks those too" || bad "cleanup: plain variables"
 
 new_job

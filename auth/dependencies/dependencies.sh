@@ -16,7 +16,11 @@ fi
 # plain NAME VALUE: no secret, so it isn't masked. The runner replaces a masked value wherever it stands, and drops every job
 # output that has it: with "acme" masked, bundle-id com.acme.shop never reaches the next job.
 plain() {
-  [[ $2 =~ ^(true|false|[0-9]+)$ || $1 =~ ([Uu]ser|USER)([Nn]ame|NAME)?$ ]] || [[ $1 == GO* && $2 != *@* ]]
+  case $1 in  # Go's own, by name: GOOGLE_API_KEY and GORELEASER_KEY are secrets
+    GOPRIVATE|GOPROXY|GONOPROXY|GOSUMDB|GONOSUMDB|GOINSECURE|GOFLAGS|GOVCS|GOTOOLCHAIN) [[ $2 != *@* ]] && return ;;
+    *[Uu]ser|*USER|*[Uu]ser[Nn]ame|*USERNAME) [[ $2 != *:* && ${#2} -lt 30 ]] && return ;;  # longer, or a:b, may hold a token
+  esac
+  [[ $2 =~ ^(true|false|[0-9]{1,5})$ ]]  # a long number may be a password
 }
 # parts VALUE: the secrets inside a value, which some tools print alone: a long token, the password of user:password, of a
 # URL or of Username=x;Password=y.

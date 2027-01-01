@@ -334,7 +334,7 @@ and pass `version-config: services/api/GitVersion.yml` and `tag-prefix: api/v` t
 Every pipeline that installs or builds takes two secrets, and hands them to each job that needs them:
 
 - **`ssh-key`**: for dependencies in private git repositories on GitHub. Use a deploy key without write access, one per repository, and [name it after its repository](#ssh-keys-for-private-git-dependencies); several keys go into one secret, one after the other. git then uses it for that repository's `https://` addresses too, which is what Go and Terraform ask for. For many repositories, take one key of a machine user and name it after their owner (`ssh-keygen -C git@github.com:acme`): then it serves all `https://github.com/acme/…` addresses.
-- **`dependencies-env`**: `NAME=value` lines, which become masked variables for the package manager. A name has letters, digits and `_` only. `true`, `false`, numbers, Go's `GO…` variables and names that end in `user` or `username` aren't masked: the runner hides a masked value everywhere, and drops every job output that contains it.
+- **`dependencies-env`**: `NAME=value` lines, which become masked variables for the package manager. A name has letters, digits and `_` only. `true`, `false`, numbers of up to five digits, `GOPRIVATE` and Go's other settings, and names that end in `user` or `username` aren't masked: the runner hides a masked value everywhere, and drops every job output that contains it.
 
 ```yaml
 jobs:
@@ -654,7 +654,7 @@ That last check exists because the workflow isn't the boundary: on a pull reques
 
 Different role names aren't enough on their own; what counts is what each role can reach:
 - **The plan role is read-only all the way down.** Plans don't take the state lock (`-lock=false`; the apply plans again under the lock), so the plan role needs to read the state (`s3:GetObject`, `kms:Decrypt`) but not write the lock table. If the stacks' providers assume a role in each account, a plan must assume a read-only one there. A plan role that may assume the role the providers apply with has the apply role's power under another name. The driver chooses the providers' role, for example from the command it was given.
-- **Values from `tf-vars`** are replaced by `***` in the plan comment and the summary. Mark such variables `sensitive = true` all the same: a value the plan shows in another form (encoded, or in part) isn't recognised.
+- **Values from `tf-vars`** of six characters or more are replaced by `***` in the plan comment and the summary. Mark such variables `sensitive = true` all the same: a value the plan shows in another form (encoded, or in part) isn't recognised.
 - **Read-only still reads secrets.** The state and the plan hold every secret the stacks manage, in plain text, so a pull request can read them through the plan role.
 - **The apply role** may assume the roles that change things, and nothing but `branch` can assume it.
 
