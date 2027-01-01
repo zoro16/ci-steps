@@ -107,6 +107,8 @@ jobs:
         run: test/test-summary.sh
       - name: what must not count as success (Argo CD and VM deploys, Yarn 1 audits, costs, messages)
         run: test/outcomes.sh
+      - name: private dependencies (variables, BuildKit secrets, files, SSH key)
+        run: test/dependencies.sh
       - name: shellcheck
         run: docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.12.0@sha256:58f379f5dc85dd049c9795f66706745f7cf9c8638f5149f4a5b87c0d42de4149 -x lib/*.sh test/*.sh ./*/*/*.sh deploy/gce/agent/ci-steps-agent
 
@@ -569,6 +571,40 @@ jobs:
         with:
           context: test/fixtures/docker
           image: ci-steps/fixture:test
+      # Private dependencies in an image build: the Dockerfile reads the variable and the SSH agent, the image has neither.
+      - run: |
+          d=.ci-steps-fixtures/private && mkdir -p "$d"
+          cat >"$d/Dockerfile" <<'EOF'
+          FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
+          RUN apk add --no-cache openssh-client-default
+          RUN --mount=type=secret,id=DEP_TOKEN,env=DEP_TOKEN --mount=type=ssh \
+            printf %s "$DEP_TOKEN" | sha256sum | grep -q 1fcf54b9279a023a093dce91ebeb6a5021fa13138c6de78c15238f215db9a0f8 && ssh-add -l | grep -q 'self-test key' && echo built >/built
+          EOF
+          ssh-keygen -q -t ed25519 -N '' -C 'self-test key' -f "$RUNNER_TEMP/dep-key"
+          { echo 'DEP_KEY<<EOF'; cat "$RUNNER_TEMP/dep-key"; echo EOF; } >>"$GITHUB_ENV"
+      - id: deps
+        uses: ./auth/dependencies
+        with:
+          ssh-key: ${{ env.DEP_KEY }}
+          env: DEP_TOKEN=made-up-read-only-value
+          docker-build: 'true'
+      - uses: ./build/docker
+        with:
+          context: .ci-steps-fixtures/private
+          image: ci-steps/private:test
+          cache: ''
+          secret-files: ${{ steps.deps.outputs.secret-files }}
+          ssh: ${{ steps.deps.outputs.ssh }}
+      - uses: ./auth/cleanup
+      - run: |
+          [[ $(docker run --rm ci-steps/private:test cat /built) == built ]]
+          docker save ci-steps/private:test -o "$RUNNER_TEMP/private.tar" && mkdir "$RUNNER_TEMP/private" && tar -xf "$RUNNER_TEMP/private.tar" -C "$RUNNER_TEMP/private"
+          n=0
+          while IFS= read -r f; do
+            n=$((n + 1))
+            if grep -qa made-up-read-only-value <(gzip -dc "$f" 2>/dev/null || cat "$f"); then echo "::error::the image holds the variable: $f"; exit 1; fi
+          done < <(find "$RUNNER_TEMP/private" -type f)
+          ((n > 3)) || { echo "::error::only $n files in the saved image"; exit 1; }
       - uses: ./unit-test/docker
         with:
           image: ${{ steps.build.outputs.image }}
@@ -1263,7 +1299,7 @@ jobs:
               apk add --no-cache jq curl git python3 openssl yq-go libstdc++ openssh-client-default openssh-keygen >/dev/null \
                 && git config --global --add safe.directory /w || exit 1
               rc=0
-              for t in guards outcomes portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins flux-wait deploy-checks ssh oci container reaper curl-ok build-number npm-publish manifests release-github toolchains; do
+              for t in guards outcomes dependencies portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins flux-wait deploy-checks ssh oci container reaper curl-ok build-number npm-publish manifests release-github toolchains; do
                 echo "::group::test/$t.sh"
                 bash "test/$t.sh" || { rc=1; echo "::error::test/$t.sh failed on bash 3.2 with BusyBox"; }
                 echo "::endgroup::"
@@ -1301,7 +1337,7 @@ jobs:
           # The scripts start with "#!/usr/bin/env bash": put /bin/bash ahead of Homebrew's bash 5.
           mkdir -p "$RUNNER_TEMP/bash-3.2" && ln -sf /bin/bash "$RUNNER_TEMP/bash-3.2/bash" && export PATH="$RUNNER_TEMP/bash-3.2:$PATH"
           rc=0
-          for t in guards outcomes portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins flux-wait deploy-checks ssh oci container reaper curl-ok build-number npm-publish manifests release-github toolchains; do
+          for t in guards outcomes dependencies portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins flux-wait deploy-checks ssh oci container reaper curl-ok build-number npm-publish manifests release-github toolchains; do
             echo "::group::test/$t.sh"
             /bin/bash "test/$t.sh" || { rc=1; echo "::error::test/$t.sh failed on macOS bash 3.2"; }
             echo "::endgroup::"

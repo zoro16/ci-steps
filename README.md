@@ -30,6 +30,7 @@ Reusable GitHub Actions **composite actions**, one per CI step (they run on Forg
 | `lint/workflows` | Checks the repository's own CI: actionlint and zizmor (script injection, unpinned or impostor actions, excessive permissions, persisted credentials) over `.github/workflows`, `.forgejo/workflows` and every `action.yml`. `ci.yml` runs it (`workflow-lint`) |
 | `auth/aws` · `auth/azure` · `auth/gcp` | Cloud login with GitHub OIDC (IAM role · Entra ID federated credential, which also exports `ARM_*` for Terraform · Workload Identity Federation), exchanged by ci-steps' own scripts (`lib/auth.sh`) |
 | `auth/gcp-ssh` | **IAP + OS Login SSH** as the Workload Identity service account: short-lived OS Login key, host keys pinned from guest attributes, ssh config with an IAP ProxyCommand (ssh, scp, Ansible by VM name; no public IP, no port 22, no stored key) |
+| `auth/dependencies` | What a job needs to install **private dependencies**: SSH keys (through `auth/ssh`), variables with registry tokens, and files the repository doesn't hold. The standard pipelines run it before each `setup/<language>` ([how](#private-dependencies)) |
 | `auth/ssh` | **SSH keys** (deploy keys or a user key) in an ssh-agent for private git dependencies or an ssh deploy, with the host keys pinned: GitHub's from its API, or yours. A deploy key named after its repository serves that repository only, so several work side by side |
 | `auth/oci` | **Oracle Cloud** for the OCI CLI, SDKs and Terraform: the job's GitHub OIDC token exchanged at an IAM identity domain for a one-hour session token (UPST) bound to a key made for the job, or an API signing key |
 | `auth/registry` | `docker login`: ECR/ACR/Artifact Registry use the cloud session, ghcr.io the job token, others username/password |
@@ -319,6 +320,47 @@ and pass `version-config: services/api/GitVersion.yml` and `tag-prefix: api/v` t
 
 `docker.yml` (and `ci.yml`) take `build-args` and `build-secrets`. Build secrets are BuildKit secrets read from GCP Secret Manager, `id=projects/<project>/secrets/<name>[/versions/<v>]`, one per line; the Dockerfile reads them with `RUN --mount=type=secret,id=<id>` and they never land in an image layer. Only the release job reads them (it needs `gcp-workload-identity-provider`, and `gcp-service-account` with `secretmanager.secretAccessor`); pull-request builds get empty files, so stage jobs, which run untrusted code, never see a secret. For a frontend that bakes its env file into the bundle (Vite, CRA), build one image per environment.
 
+`cd.yml` takes both too, with `gcp-workload-identity-provider` and `gcp-service-account`. Private packages need neither: see the next section.
+
+### Private dependencies
+
+Every pipeline that installs or builds takes two secrets, and hands them to each job that needs them:
+
+- **`ssh-key`**: for dependencies in private git repositories on GitHub. Use a deploy key without write access, one per repository, and [name it after its repository](#ssh-keys-for-private-git-dependencies); several keys go into one secret, one after the other. git then uses it for that repository's `https://` addresses too, which is what Go asks for.
+- **`dependencies-env`**: `NAME=value` lines, which become masked variables for the package manager.
+
+```yaml
+jobs:
+  ci:
+    uses: zoro16/ci-steps/.github/workflows/ci.yml@v1
+    permissions: {contents: write, packages: write, id-token: write, actions: read, security-events: write}
+    with: {language: node, docker: true}
+    secrets:
+      ssh-key: ${{ secrets.DEPENDENCIES_SSH_KEY }}
+      dependencies-env: ${{ secrets.DEPENDENCIES_ENV }}     # NPM_TOKEN=...
+```
+
+| Language | `dependencies-env` | In the repository |
+|---|---|---|
+| node | `NPM_TOKEN=<token>` | `.npmrc`: `@acme:registry=https://npm.pkg.github.com` and `//npm.pkg.github.com/:_authToken=${NPM_TOKEN}` |
+| go | `GOPRIVATE=github.com/acme/*` | nothing; the code comes with `ssh-key` |
+| rust | `CARGO_REGISTRIES_<NAME>_TOKEN=<token>`; with `ssh-key`, `CARGO_NET_GIT_FETCH_WITH_CLI=true` | `.cargo/config.toml` with the registry's index |
+| ruby | `BUNDLE_RUBYGEMS__PKG__GITHUB__COM=<user>:<token>` | `source "https://rubygems.pkg.github.com/acme"` in the `Gemfile` |
+| dotnet | `NuGetPackageSourceCredentials_<source>=Username=<user>;Password=<token>` | `nuget.config` with that source |
+| terraform | `TF_TOKEN_app_terraform_io=<token>` | modules from git come with `ssh-key` |
+| Gradle (mobile) | `ORG_GRADLE_PROJECT_<property>=<token>` | the repository's `credentials` read that property |
+
+In an image build nothing is exported. Each variable is a BuildKit secret with its name as the id, and the key is the build's SSH agent, in pull requests as well as in the release:
+
+```dockerfile
+RUN --mount=type=secret,id=NPM_TOKEN,env=NPM_TOKEN npm ci
+RUN --mount=type=ssh bundle install
+```
+
+(`env=` needs `# syntax=docker/dockerfile:1` at the top of the file. The image needs an SSH client and GitHub's host key in `known_hosts`. Only the first of several deploy keys works in there, because git in the build doesn't know the names.)
+
+**Who can read them:** the jobs run the pull request's code and that of every dependency, so anyone who can push a branch can read these secrets. Give tokens that can only read packages. Pull requests from forks get no secrets, so they fail at the install; Dependabot's get only those you also store under *Settings → Secrets → Dependabot*.
+
 ### Compute Engine VMs without SSH
 
 `deploy-gce.yml` (or the `deploy/gce` action after `auth/gcp`) deploys an image, pinned by digest, to a docker compose service on Compute Engine VMs:
@@ -544,6 +586,22 @@ What each store needs:
 
 Status: both apps are built, and the Android one signed, in a test repository on GitHub, and the iOS unit tests and the emulator run there too. The store uploads ran against stubs of the three APIs only, and iOS signing has not run with a real certificate, so expect fixes on an app's first upload.
 
+#### Files for the build
+
+`.env`, `google-services.json`, `GoogleService-Info.plist` and `agconnect-services.json` often aren't in the repository. Put them in one secret, `build-files`, a line `path=base64` for each, with paths from `working-directory`:
+
+```sh
+for f in .env android/app/google-services.json android/app/agconnect-services.json ios/App/GoogleService-Info.plist; do
+  echo "$f=$(base64 <"$f" | tr -d '\n')"
+done | gh secret set BUILD_FILES
+```
+
+Pass it as `build-files: ${{ secrets.BUILD_FILES }}` to `mobile.yml`, in `ci.yml` as well as `cd.yml`. They are written before the app is checked, tested and built. What they hold ends up in the app, where anyone can read it: no server keys.
+
+#### Crash reports
+
+Google Play and App Store Connect get the symbols with the upload. For another service, such as Sentry or Crashlytics, the run keeps them as artifacts: `android-symbols` (R8's `mapping.txt`, React Native's source map) and `ios-symbols` (dSYM).
+
 ### Terraform stacks
 
 `terraform-stacks.yml` is for a repository of Terraform root modules ("stacks"), each applied in several environments, where a script in the repository (the *driver*, `scripts/tf` by default) knows the targets, where their state is and how CI treats them. ci-steps runs the pipeline around the driver, and the driver stays the repository's, so a laptop and CI run the same commands. For a module, use `terraform.yml`. Caller: [examples/terraform-stacks/terraform.yml](examples/terraform-stacks/terraform.yml).
@@ -766,6 +824,7 @@ CI (`.github/workflows/self-test.yml`) runs:
 - `auth/kubernetes` and `deploy/kubernetes` against k3s (kubeconfig and service-account token logins, a rollout, RBAC scoping, cleanup);
 - GitVersion, and vuln-scan against generated bad fixtures (the gates must fail);
 - `release/github` against a stub `gh` (`test/release-github.sh`) and a stub of Forgejo's API (`test/forgejo.sh`, which also covers the jq download);
+- what private dependencies need (`test/dependencies.sh`): variables, BuildKit secrets, files inside the project only, and nothing of them in the log;
 - what must not count as success (`test/outcomes.sh`): a deploy Argo CD or a VM hasn't made, a container that keeps crashing, Yarn 1's exit code, a cost Infracost could not work out, a message about jobs that didn't run;
 - what must not pass unnoticed (`test/guards.sh`): empty inputs, missing lockfiles, a `trivy.yaml` in the scanned repository, secrets among a program's arguments, a release tag of another commit;
 - `setup/rust` when `rustup` fails, and `vuln-scan/dotnet`'s severity threshold (`test/toolchains.sh`);

@@ -32,4 +32,7 @@ jobs:
       asc-key-id: ${{ secrets.ASC_KEY_ID }}
       asc-issuer-id: ${{ secrets.ASC_ISSUER_ID }}
       asc-private-key: ${{ secrets.ASC_PRIVATE_KEY }}
+      # build-files: ${{ secrets.BUILD_FILES }}              # .env, google-services.json, ...: path=base64 lines (README)
+      # dependencies-env: ${{ secrets.DEPENDENCIES_ENV }}    # private packages: NAME=value lines
+      # ssh-key: ${{ secrets.DEPENDENCIES_SSH_KEY }}         # private git dependencies
       notify-webhooks: ${{ secrets.NOTIFY_WEBHOOKS }}

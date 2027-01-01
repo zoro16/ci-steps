@@ -58,6 +58,12 @@ on:
         type: number
         default: 120
     secrets:
+      ssh-key:
+        description: SSH key for private git dependencies, read-only (README, "Private dependencies").
+        required: false
+      dependencies-env:
+        description: NAME=value lines for the package manager, such as a read-only registry token (README, "Private dependencies").
+        required: false
       notify-webhooks:
         description: Webhook URLs for Slack, Teams, Google Chat, Discord or JSON, one per line (see notify/webhook). Empty = no messages.
         required: false
@@ -120,6 +126,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: $/auth/dependencies
+        with:
+          ssh-key: ${{ secrets.ssh-key }}
+          env: ${{ secrets.dependencies-env }}
       - uses: $/setup/terraform
         with:
           working-directory: ${{ inputs.working-directory }}
@@ -138,6 +148,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: $/auth/dependencies
+        with:
+          ssh-key: ${{ secrets.ssh-key }}
+          env: ${{ secrets.dependencies-env }}
       - uses: $/setup/terraform
         with:
           working-directory: ${{ inputs.working-directory }}
@@ -156,6 +170,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: $/auth/dependencies
+        with:
+          ssh-key: ${{ secrets.ssh-key }}
+          env: ${{ secrets.dependencies-env }}
       - uses: $/setup/terraform
         with:
           working-directory: ${{ inputs.working-directory }}

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Undo what ci-steps auth actions did in this job: revoke Vault/OpenBao tokens, docker logout, az logout, kdestroy,
 # remove OS Login keys, stop ssh-agents, remove ssh includes and the ~/.oci/config link, blank exported env vars (incl.
-# AWS/ARM/GCP/OCI ones), wipe state (kubeconfig, keytab, CA files, ssh and OCI keys).
+# AWS/ARM/GCP/OCI ones), remove files auth/dependencies wrote, wipe state (kubeconfig, keytab, CA files, ssh and OCI keys).
 # Never fails the job: problems are reported as warnings.
 # shellcheck source=lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../lib/common.sh"
@@ -76,6 +76,11 @@ if [[ -f $dir/oci-links ]]; then
     # Only the link auth/oci made: one that still points into this job's state directory.
     if [[ -L $l && $(readlink "$l") == "$dir"/* ]]; then rm -f "$l" && echo "Removed $l"; fi
   done
+fi
+
+if [[ -f $dir/written-files ]]; then
+  # What auth/dependencies wrote into the project.
+  sort -u "$dir/written-files" | while IFS= read -r f; do rm -f "$f" && echo "Removed ${f##*/}"; done
 fi
 
 if [[ -f $dir/exported ]]; then
