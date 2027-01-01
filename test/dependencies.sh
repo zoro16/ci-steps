@@ -4,7 +4,7 @@
 # shellcheck disable=SC2015,SC1078,SC1079 # "check && ok || bad": ok and bad always succeed, so only one of them runs; values of several lines
 set -euo pipefail
 cd "$(dirname "$0")/.."
-root=$PWD t=$(mktemp -d) n=0 checks=0
+root=$PWD t=$(mktemp -d) n=0 checks=0 f=none
 trap 'rm -rf "$t"' EXIT
 ok() { checks=$((checks + 1)); echo "✓ $1"; }
 bad() { checks=$((checks + 1)); n=$((n + 1)); echo "✗ $1"; sed 's/^/    /' "$t/job/log"; }

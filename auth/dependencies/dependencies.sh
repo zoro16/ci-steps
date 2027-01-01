@@ -6,6 +6,7 @@
 source "$(dirname "${BASH_SOURCE[0]}")/../../lib/common.sh"
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+PRIVATE_KEY=${PRIVATE_KEY:-} FILES=${FILES:-}  # bash 5 stops at ${X//a/} of an unset X, bash 3.2 doesn't
 
 if [[ -n ${PRIVATE_KEY//[[:space:]]/} ]]; then
   "$here/../ssh/ssh.sh"
