@@ -578,7 +578,7 @@ jobs:
           FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
           RUN apk add --no-cache openssh-client-default
           RUN --mount=type=secret,id=DEP_TOKEN,env=DEP_TOKEN --mount=type=ssh \
-            test "$DEP_TOKEN" = made-up-read-only-value && ssh-add -l | grep -q 'self-test key' && echo built >/built
+            printf %s "$DEP_TOKEN" | sha256sum | grep -q 1fcf54b9279a023a093dce91ebeb6a5021fa13138c6de78c15238f215db9a0f8 && ssh-add -l | grep -q 'self-test key' && echo built >/built
           EOF
           ssh-keygen -q -t ed25519 -N '' -C 'self-test key' -f "$RUNNER_TEMP/dep-key"
           { echo 'DEP_KEY<<EOF'; cat "$RUNNER_TEMP/dep-key"; echo EOF; } >>"$GITHUB_ENV"
@@ -599,9 +599,12 @@ jobs:
       - run: |
           [[ $(docker run --rm ci-steps/private:test cat /built) == built ]]
           docker save ci-steps/private:test -o "$RUNNER_TEMP/private.tar" && mkdir "$RUNNER_TEMP/private" && tar -xf "$RUNNER_TEMP/private.tar" -C "$RUNNER_TEMP/private"
-          for f in $(find "$RUNNER_TEMP/private" -type f); do
-            if (gzip -dc "$f" 2>/dev/null || cat "$f") | grep -qa made-up-read-only-value; then echo "::error::the image holds the variable: $f"; exit 1; fi
-          done
+          n=0
+          while IFS= read -r f; do
+            n=$((n + 1))
+            if grep -qa made-up-read-only-value <(gzip -dc "$f" 2>/dev/null || cat "$f"); then echo "::error::the image holds the variable: $f"; exit 1; fi
+          done < <(find "$RUNNER_TEMP/private" -type f)
+          ((n > 3)) || { echo "::error::only $n files in the saved image"; exit 1; }
       - uses: ./unit-test/docker
         with:
           image: ${{ steps.build.outputs.image }}
