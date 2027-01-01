@@ -76,11 +76,12 @@ case "$*" in
   logs*) echo "a log line" ;;
 esac
 FAKE
+SED=$(command -v sed); export SED
 cat >"$work/bin/sed" <<'FAKE'
 #!/bin/sh
 # The agent runs on Linux; macOS's own sed has another -i.
-[ "$1" = -i ] || exec /usr/bin/sed "$@"
-/usr/bin/sed "$2" "$3" >"$3.new" && cat "$3.new" >"$3" && rm "$3.new"
+[ "$1" = -i ] || exec "$SED" "$@"
+"$SED" "$2" "$3" >"$3.new" && cat "$3.new" >"$3" && rm "$3.new"
 FAKE
 chmod +x "$work/bin/"*; mkdir "$work/compose"; image=europe-docker.pkg.dev/acme/apps/web@$D
 agent() { # STATES [VAR=value...]
