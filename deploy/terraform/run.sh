@@ -36,8 +36,9 @@ out=$(mktemp)
 echo "+ ${DRIVER:?} ${args[*]}"
 set +e
 # The plan runs the pull request's code (providers, external data sources): it gets none of the files that change the
-# steps after this one. That is no isolation, the job is the same: README, "Terraform stacks".
-env -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_STEP_SUMMARY -u GITHUB_STATE GITHUB_OUTPUT="$out" "$DRIVER_PATH" "${args[@]}"
+# steps after this one (/dev/null, so that a driver that writes a summary still works). That is no isolation, the job is
+# the same: README, "Terraform stacks".
+env GITHUB_ENV=/dev/null GITHUB_PATH=/dev/null GITHUB_STEP_SUMMARY=/dev/null GITHUB_STATE=/dev/null GITHUB_OUTPUT="$out" "$DRIVER_PATH" "${args[@]}"
 rc=$?
 set -e
 value() { sed -n "s/^$1=//p" "$out" | tail -1; }

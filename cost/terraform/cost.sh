@@ -43,6 +43,13 @@ trap 'git worktree remove --force "$base" >/dev/null 2>&1 || true' EXIT
 "$bin" diff "${args[@]}" --compare-to "$out/base.json" --format json --out-file "$out/diff.json" \
   || die "infracost failed on the pull request"
 
+# A project it could not read (a missing variable, a module it can't fetch) counts as 0, and the exit code is 0 too.
+errors() { jq -r '.projects[]? | .name as $n | .metadata.errors[]? | "\($n): \(.message | tostring | gsub("\n"; " "))"' "$1"; }
+bad=$(errors "$out/diff.json")
+[[ -z $bad ]] || { echo "$bad"; die "infracost could not price every project: $(head -1 <<<"$bad")"; }
+bad=$(errors "$out/base.json")
+if [[ -n $bad ]]; then echo "$bad"; echo "::warning::infracost could not price every project on $BASE_REF, so the difference is too high: $(head -1 <<<"$bad")"; fi
+
 total=$(jq -r '.totalMonthlyCost // "0"' "$out/diff.json")
 diff=$(jq -r '.diffTotalMonthlyCost // "0"' "$out/diff.json")
 { echo "monthly-cost=$total"; echo "monthly-diff=$diff"; } >>"$GITHUB_OUTPUT"

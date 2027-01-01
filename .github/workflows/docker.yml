@@ -334,6 +334,7 @@ jobs:
           upload-sarif: ${{ inputs.codeql }}
           licenses: ${{ contains(inputs.vuln-scanners, 'license') }}
           trivyignore: ${{ inputs.context }}/.trivyignore
+          category: ${{ inputs.context == '.' && 'trivy-image' || format('trivy-image/{0}', inputs.context) }}
       - uses: $/vuln-scan/common
         with:
           working-directory: ${{ inputs.context }}

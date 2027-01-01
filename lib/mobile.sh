@@ -48,15 +48,25 @@ web_build() {
   fi
 }
 
+# own_npx TOOL PACKAGE ARGS: npx with the version of TOOL the project depends on. `cordova create` and `cap` guides install
+# the tool globally, where no runner has it: say so, instead of npx's "canceled due to missing packages".
+own_npx() {
+  local tool=$1 package=$2; shift 2
+  npx --no-install "$tool" --version >/dev/null 2>&1 \
+    || die "$tool is not among the project's dependencies: add it (npm install --save-dev $package) and commit package.json and the lockfile"
+  echo "+ npx $tool $*"
+  npx --no-install "$tool" "$@"
+}
+
 # mobile_prepare PLATFORM FRAMEWORK WEB_BUILD: make the native project for PLATFORM (android | ios) buildable. Needs the
-# JS dependencies installed (setup/node) or, for Flutter, setup/flutter. npx --no-install: the project's own version of
+# JS dependencies installed (setup/node) or, for Flutter, the Flutter SDK. npx --no-install: the project's own version of
 # the tool, or an error, never whatever the registry has today.
 mobile_prepare() {
   local platform=$1 framework=$2 dir
   if [[ $platform == android ]]; then dir=$(android_dir "$framework"); else dir=$(ios_dir "$framework"); fi
   case $framework in
-    capacitor) web_build "$3"; echo "+ npx cap sync $platform"; npx --no-install cap sync "$platform" ;;
-    cordova) web_build "$3"; echo "+ npx cordova prepare $platform"; npx --no-install cordova prepare "$platform" ;;
+    capacitor) web_build "$3"; own_npx cap @capacitor/cli sync "$platform" ;;
+    cordova) web_build "$3"; own_npx cordova cordova prepare "$platform" ;;
     expo)
       if [[ ! -d $platform ]]; then
         echo "+ npx expo prebuild --platform $platform --no-install"; npx --no-install expo prebuild --platform "$platform" --no-install

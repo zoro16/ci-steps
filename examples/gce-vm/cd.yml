@@ -1,0 +1,45 @@
+# Copy to .github/workflows/cd.yml: every merge to main builds the image, pushes it to Artifact Registry (signed) and
+# deploys it to a docker compose service on the development VM, then on staging. The VMs run the ci-steps agent
+# (install-agent.sh, agent.env next to this file) and pull with their own service account, so the image has to be in a
+# Google registry (Artifact Registry or gcr.io) that account can read.
+# The provider must trust each job's environment: README, "GCP: Workload Identity per environment".
+name: cd
+on: {push: {branches: [main]}}
+jobs:
+  image:
+    uses: zoro16/ci-steps/.github/workflows/docker.yml@v1
+    permissions: {contents: write, packages: write, id-token: write, actions: read, security-events: write}
+    with:
+      image: me-central2-docker.pkg.dev/my-prod-project/my-repo/app
+      release: true
+      github-release: false      # a build of main, not a release
+      environment: registry
+      gcp-workload-identity-provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+      gcp-service-account: ${{ vars.GCP_PUSH_SA }}      # roles/artifactregistry.writer on my-repo
+      # immutable-tags: true     # if the repository has immutable tags
+  development:
+    needs: image
+    uses: zoro16/ci-steps/.github/workflows/deploy-gce.yml@v1
+    permissions: {contents: read, id-token: write}
+    with:
+      environment: development
+      image: me-central2-docker.pkg.dev/my-prod-project/my-repo/app@${{ needs.image.outputs.digest }}
+      workload-identity-provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+      service-account: ${{ vars.GCP_NONPROD_DEPLOY_SA }}
+      project: my-nonprod-project
+      zone: me-central2-a
+      instances: app-nonprod-1
+      service: development
+  staging:
+    needs: [image, development]
+    uses: zoro16/ci-steps/.github/workflows/deploy-gce.yml@v1
+    permissions: {contents: read, id-token: write}
+    with:
+      environment: staging
+      image: me-central2-docker.pkg.dev/my-prod-project/my-repo/app@${{ needs.image.outputs.digest }}
+      workload-identity-provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+      service-account: ${{ vars.GCP_NONPROD_DEPLOY_SA }}
+      project: my-nonprod-project
+      zone: me-central2-a
+      instances: app-nonprod-1
+      service: stage

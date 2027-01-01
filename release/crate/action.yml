@@ -18,6 +18,11 @@ inputs:
     description: crates.io API token (pass a secret). Empty = trusted publishing.
     required: false
     default: ''
+  registry-index:
+    description: >-
+      Index of another registry, e.g. sparse+https://cargo.example.com/index/ (with its token in token). Empty = crates.io, where everything is public.
+    required: false
+    default: ''
   verify:
     description: >
       Build the packaged crate before publishing (cargo package). 'false' compiles nothing; the Rust standard pipeline
@@ -72,19 +77,44 @@ runs:
         PACKAGE: ${{ inputs.package }}
         DRY_RUN: ${{ inputs.dry-run }}
         TOKEN: ${{ inputs.token }}
+        INDEX: ${{ inputs.registry-index }}
+        CRATE: ${{ steps.p.outputs.crate }}
       run: |
         source "$GITHUB_ACTION_PATH/../../lib/common.sh"
         source "$GITHUB_ACTION_PATH/../../lib/auth.sh"
         sel=(); if [[ -n $PACKAGE ]]; then sel=(-p "$PACKAGE"); fi
         flags=(--allow-dirty --no-verify); if [[ $DRY_RUN == true ]]; then flags+=(--dry-run); fi
-        if [[ $DRY_RUN != true ]]; then
+        if [[ -n $INDEX ]]; then
+          [[ $INDEX =~ ^(sparse\+)?https:// ]] || die "registry-index must be an https:// or sparse+https:// URL, not '$INDEX'"
+          [[ -n $TOKEN || $DRY_RUN == true ]] || die "registry-index needs the registry's token"
+          export CARGO_REGISTRIES_CI_STEPS_INDEX=$INDEX CARGO_REGISTRIES_CI_STEPS_TOKEN=$TOKEN CARGO_REGISTRIES_CI_STEPS_CREDENTIAL_PROVIDER=cargo:token
+          flags+=(--registry ci-steps)
+        elif [[ $DRY_RUN != true ]]; then
           # Trusted publishing (lib/auth.sh): a 30-minute token, revoked as soon as cargo publish is done.
           if [[ -z $TOKEN ]]; then crates_io_token; TOKEN=$CRATES_IO_TOKEN; trap crates_io_revoke EXIT; fi
           export CARGO_REGISTRY_TOKEN=$TOKEN
         fi
-        cargo publish ${sel[@]+"${sel[@]}"} "${flags[@]}"
+        # there: this very crate is in the (sparse) index, so an earlier run got this far.
+        there() {
+          local name=${CRATE%@*} version=${CRATE##*@} path index=https://index.crates.io/ sum file
+          if [[ -n $INDEX ]]; then [[ $INDEX == sparse+* ]] || return 1; index=${INDEX#sparse+}; fi
+          path=$(tr '[:upper:]' '[:lower:]' <<<"$name")
+          case ${#path} in 1) path=1/$path ;; 2) path=2/$path ;; 3) path=3/${path:0:1}/$path ;; *) path=${path:0:2}/${path:2:2}/$path ;; esac
+          sum=$(curl -fsSL -H @- "${index%/}/$path" 2>/dev/null <<<"$([[ -z $INDEX ]] || echo "Authorization: $TOKEN")" | jq -r --arg v "$version" 'select(.vers == $v) | .cksum') || return 1
+          [[ -n $sum ]] || return 1
+          cargo package ${sel[@]+"${sel[@]}"} --allow-dirty --no-verify >/dev/null 2>&1 || return 1
+          file=$(cargo metadata --no-deps --format-version 1 | jq -r .target_directory)/package/$name-$version.crate
+          [[ -f $file ]] || return 1
+          [[ $(if command -v sha256sum >/dev/null; then sha256sum "$file"; else shasum -a 256 "$file"; fi) == "$sum "* ]] \
+            || die "$CRATE is in the registry with other contents: give this commit a new version"
+        }
+        cargo publish ${sel[@]+"${sel[@]}"} "${flags[@]}" || {
+          rc=$?
+          [[ $DRY_RUN != true ]] && there || exit "$rc"
+          echo "::notice::$CRATE is in the registry already, with the same contents: going on"
+        }
     - shell: bash
       env:
         CRATE: ${{ steps.p.outputs.crate }}
         DRY_RUN: ${{ inputs.dry-run }}
-      run: echo "### crates.io $CRATE$([[ $DRY_RUN == true ]] && echo ' — dry run (packaged and verified, not published)')" >>"$GITHUB_STEP_SUMMARY"
+      run: echo "### crate $CRATE$([[ $DRY_RUN == true ]] && echo ' — dry run (packaged and verified, not published)')" >>"$GITHUB_STEP_SUMMARY"

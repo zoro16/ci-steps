@@ -15,6 +15,8 @@ check() {  # language, log, expected, [coverage file name, its content]
 none='line coverage not reported'
 check go $'=== RUN   TestA\n--- PASS: TestA (0.00s)\n    --- PASS: TestA/sub (0.00s)\n--- FAIL: TestB (0.00s)\n--- SKIP: TestC (0.00s)' \
   "unit tests: 2 passed, 1 failed, 1 skipped; $none"
+check go $'{"Action":"run","Package":"x","Test":"TestA"}\n{"Action":"output","Package":"x","Test":"TestA","Output":"--- PASS: TestA (0.00s)\\n"}\n{"Action":"pass","Package":"x","Test":"TestA","Elapsed":0}\n{"Action":"skip","Package":"x","Test":"TestB"}\n{"Action":"pass","Package":"x","Elapsed":0.1}' \
+  "unit tests: 1 passed, 0 failed, 1 skipped; $none"
 check rust $'test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured\ntest result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured' \
   "unit tests: 5 passed, 1 failed, 1 skipped; $none"
 check ruby '12 examples, 1 failure, 2 pending' "unit tests: 9 passed, 1 failed, 2 skipped; $none"
@@ -38,6 +40,12 @@ JUNIT_DIR=$t/w/results check android 'BUILD FAILED' "unit tests: 2 passed, 2 fai
 <testsuite name="dev.cisteps.fixture.GreetingTest" tests="5" skipped="1" failures="1" errors="1" timestamp="2026-12-23T10:00:00">'
 check ios $'Test Suite \'All tests\' started\nExecuted 5 tests, with 1 failure (0 unexpected) in 0.012 (0.020) seconds\nExecuted 7 tests, with 2 failures (0 unexpected) in 0.1 (0.2) seconds' \
   "unit tests: 5 passed, 2 failed, 0 skipped; $none"
+# A bundle per target: each has its own total. Swift Testing counts apart, and XCTest says 0 then.
+check ios $'Test Suite \'All tests\' passed at 10:00.\n\t Executed 5 tests, with 2 tests skipped and 1 failure (0 unexpected) in 0.1 (0.2) seconds\nTest Suite \'All tests\' passed at 10:01.\n\t Executed 0 tests, with 0 failures (0 unexpected) in 0.0 (0.0) seconds' \
+  "unit tests: 2 passed, 1 failed, 2 skipped; $none"
+check ios $'Test Suite \'All tests\' passed at 10:00.\n\t Executed 0 tests, with 0 failures (0 unexpected) in 0.0 (0.0) seconds\n◇ Test run started.\n✔ Test add() passed after 0.001 seconds.\n✘ Test sub() failed after 0.001 seconds with 1 issue.\n➜ Test later() skipped.\n✘ Test run with 3 tests in 1 suite failed after 0.002 seconds with 1 issue.' \
+  "unit tests: 1 passed, 1 failed, 1 skipped; $none"
+check node $'> a@1.0.0 test\nTests:       2 passed, 2 total\n> b@1.0.0 test\nTests:       1 skipped, 3 passed, 4 total' "unit tests: 5 passed, 0 failed, 1 skipped; $none"
 check node 'no summary here' ''
 # No test ran: a warning, on top of the summary if there is one.
 empty() { # language, log, yes|no
@@ -58,6 +66,11 @@ empty go $'?   \texample.com/a\t[no test files]\nok  \texample.com/b\t0.004s [no
 empty go $'?   \texample.com/a\t[no test files]\nok  \texample.com/b\t0.004s' no
 empty node $'ℹ tests 0\nℹ pass 0\nℹ fail 0' yes
 empty node 'a command of the team: all good' no
+empty node $'Tests:       4 passed, 4 total\nTests:       0 total' no
+empty node $'Tests:       2 skipped, 2 total\nTests:       0 total' yes
+empty go '{"Action":"pass","Package":"x","Test":"TestA"}' no
+empty ios $'Executed 0 tests, with 0 failures (0 unexpected) in 0.0 (0.0) seconds\n✔ Test run with 2 tests in 1 suite passed after 0.001 seconds.' no
+empty ios 'Executed 0 tests, with 0 failures (0 unexpected) in 0.0 (0.0) seconds' yes
 # lib/run.sh keeps the command's status and output, and warns only about a run that passed.
 runs() { (cd "$t" && env RUNNER_TEMP="$t" COUNT_TESTS=terraform WORKING_DIRECTORY=w COMMAND="$1" "$BASH" "$OLDPWD/lib/run.sh" 2>&1); }
 if got=$(runs 'echo "Success! 0 passed, 0 failed."') && [[ $got == *'Success! 0 passed'*'::warning::'* ]]; then :; else echo "✗ run.sh, no tests: $got"; fails=$((fails + 1)); fi

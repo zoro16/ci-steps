@@ -28,6 +28,11 @@ on:
           (e.g. LGPL-2.1-only) in .trivyignore.
         type: string
         default: vuln,misconfig,license
+      gem-host:
+        description: >-
+          Gem server to release to, e.g. https://rubygems.pkg.github.com/acme for private gems (secret rubygems-api-key - for GitHub Packages "Bearer <token with write:packages>"). The default is public.
+        type: string
+        default: https://rubygems.org
       trusted-publisher-role:
         description: RubyGems trusted publisher role token (rg_oidc_akr_…), for trusted publishing.
         type: string
@@ -108,6 +113,7 @@ jobs:
         uses: $/version/tag
         with:
           tag-prefix: ${{ inputs.tag-prefix }}
+          ref: refs/heads/${{ github.event.repository.default_branch }}
       - id: v
         if: github.ref_type != 'tag'
         uses: $/version
@@ -270,6 +276,7 @@ jobs:
           gem: ${{ steps.gem.outputs.file }}
           token: ${{ secrets.rubygems-api-key }}
           trusted-publisher-role: ${{ inputs.trusted-publisher-role }}
+          host: ${{ inputs.gem-host }}
           dry-run: ${{ inputs.dry-run }}
       - id: gh
         uses: $/release/github

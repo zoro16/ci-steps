@@ -1,8 +1,9 @@
 # Copy to .github/workflows/release.yml in a ruby repository (GitHub Flow): a release tag on main (v1.2.3) runs the
-# ruby stages again on the tagged commit, then builds the gem, pushes it to RubyGems and creates the GitHub release.
-# The tag is the version, and it must be on a commit of main (a tag anywhere else fails). Protect the tags with a
-# ruleset on refs/tags/v*. Shipping an image instead? Use ../image/. Still releasing from a production branch? Use on:
-# {push: {branches: [production]}} and copy ../GitVersion.yml, so production gets plain versions.
+# ruby stages again on the tagged commit, then builds the gem, pushes it to RubyGems.org, where everyone can install
+# it, and creates the GitHub release. The tag is the version, and it must be on a commit of main (a tag anywhere else
+# fails). Protect the tags with a ruleset on refs/tags/v*. Shipping an image instead? Use ../image/. Still releasing
+# from a production branch? Use on: {push: {branches: [production]}} and copy ../GitVersion.yml, so production gets
+# plain versions.
 name: release
 on: {push: {tags: ['v*']}}
 jobs:
@@ -12,6 +13,7 @@ jobs:
     with:
       release: true
       environment: release       # optional: a GitHub Environment with required reviewers before publishing
+      # gem-host: https://rubygems.pkg.github.com/my-org   # private gems; the default, RubyGems.org, is public
       # trusted-publisher-role: rg_oidc_akr_...   # RubyGems trusted publishing instead of an API key
     secrets:
       rubygems-api-key: ${{ secrets.RUBYGEMS_API_KEY }}

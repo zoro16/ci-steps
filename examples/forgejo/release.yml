@@ -13,6 +13,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - id: v
+        uses: zoro16/ci-steps/version/tag@v1            # first: the tag's version; refused unless the tag is on main
       - id: n
         uses: zoro16/ci-steps/version/build-number@v1   # the versionCode cd.yml gave this tree on main
       - uses: zoro16/ci-steps/release/google-play@v1
@@ -21,8 +23,6 @@ jobs:
           version-code: ${{ steps.n.outputs.build-number }}
           track: production
           service-account-json: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
-      - id: v
-        uses: zoro16/ci-steps/version/tag@v1          # the tag's version; refused unless the tag is on main
       - uses: zoro16/ci-steps/release/github@v1
         with:
           version: ${{ steps.v.outputs.semver }}

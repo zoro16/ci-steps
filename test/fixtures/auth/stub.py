@@ -25,8 +25,8 @@ def b64(obj):
 
 
 def jwt(aud):
-    return b64({"alg": "RS256"}) + "." + b64({"sub": "repo:o/r:ref:refs/heads/main", "aud": aud,
-                                             "environment": "prod"}) + ".sig"
+    return b64({"alg": "RS256"}) + "." + b64({"sub": "repo:o/r:ref:refs/heads/main", "aud": aud, "repository": "o/r", "environment": "prod",
+                                             **({"job_workflow_ref": "zoro16/ci-steps/.github/workflows/dotnet.yml@refs/tags/v1"} if "nuget" in aud else {})}) + ".sig"
 
 
 def aud_of(token):

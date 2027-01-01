@@ -42,11 +42,6 @@ Host $vm
   ServerAliveInterval 30
 CONF
 done
-mkdir -p ~/.ssh && chmod 700 ~/.ssh
-# Include must come first: ssh uses the first value it finds for each option.
-if ! grep -qxF "Include $config" ~/.ssh/config 2>/dev/null; then
-  { printf 'Include %s\n' "$config"; cat ~/.ssh/config 2>/dev/null || true; } >~/.ssh/config.new && mv ~/.ssh/config.new ~/.ssh/config
-fi
-echo "$config" >>"$(state_dir)/ssh-includes"
+ssh_include "$config"
 { echo "user=$user"; echo "ssh-config=$config"; } >>"$GITHUB_OUTPUT"
 echo "ssh as $user (OS Login, key valid $TTL) to: ${vms[*]}"

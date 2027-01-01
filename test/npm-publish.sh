@@ -17,8 +17,11 @@ echo "$*" >>"$CALLS"
 case $1 in
   -v) echo 11.6.0 ;;
   version) jq --arg v "$2" '.version = $v' package.json >p && mv p package.json ;;
-  view) case $SEEN in public|private) echo "$2" ;; missing) echo "npm error code E404" >&2; exit 1 ;; *) echo "npm error code ETIMEDOUT" >&2; exit 1 ;; esac ;;
+  view) [ "$3" != dist.integrity ] || { [ -n "$THERE" ] && echo "$THERE"; exit; }
+    case $SEEN in public|private) echo "$2" ;; missing) echo "npm error code E404" >&2; exit 1 ;; *) echo "npm error code ETIMEDOUT" >&2; exit 1 ;; esac ;;
   access) case $SEEN in public|private) echo "$4: $SEEN" ;; *) echo "npm error code E404" >&2; exit 1 ;; esac ;;
+  pack) echo '[{"integrity": "sha512-HERE=="}]' ;;
+  publish) [ -z "$PUBLISH_FAILS" ] || { echo "npm error You cannot publish over the previously published versions: 1.2.3." >&2; exit 1; } ;;
 esac
 FAKE
 chmod +x "$work/bin/npm"
@@ -70,6 +73,15 @@ manifest x
 is "a package without a scope is always public" "--access public --tag latest" SEEN=missing
 publish; if grep -q 'package=x@1.2.3' "$work/out" && ! grep -q secret-token "$work/calls" "$work/log" "$work/rt"/*/npmrc; then pass "the token is only in the environment"
 else fail "output or token: $(cat "$work/out" "$work/calls")"; fi
+# A release that stopped after this step is run again: the same package is no error, another one is.
+if publish PUBLISH_FAILS=1 THERE=sha512-HERE== && grep -q '^::notice::x@1.2.3 is in the registry already' "$work/log" && grep -q '(published by an earlier run)' "$work/summary"; then
+  pass "a re-run after the package was published"; else fail "re-run: $(tail -3 "$work/log")"; fi
+mkdir "$work/t" "$work/t/package"; echo '{"name": "x", "version": "1.2.3"}' >"$work/t/package/package.json"; tar -czf "$work/x.tgz" -C "$work/t" package
+if publish PUBLISH_FAILS=1 PACKAGE="$work/x.tgz" THERE="sha512-$(openssl dgst -sha512 -binary "$work/x.tgz" | base64 | tr -d '\n')"; then pass "and of a packed tarball"; else fail "re-run, tarball: $(tail -3 "$work/log")"; fi
+fails_with() { local n=$1 want=$2; shift 2; if publish "$@"; then fail "$n: passed"; elif grep -qF "$want" "$work/log"; then pass "$n"; else fail "$n: $(tail -3 "$work/log")"; fi; }
+fails_with "another package with this version" 'is in the registry with other contents' PUBLISH_FAILS=1 THERE=sha512-OTHER==
+fails_with "any other failure" 'cannot publish over' PUBLISH_FAILS=1
+fails_with "a dry run that fails" 'cannot publish over' PUBLISH_FAILS=1 THERE=sha512-HERE== DRY_RUN=true
 
 if (( fails )); then echo "$fails check(s) failed"; exit 1; fi
 echo "all npm publish checks passed"

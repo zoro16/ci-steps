@@ -57,17 +57,26 @@ runs:
         source "$GITHUB_ACTION_PATH/../../lib/auth.sh"
         [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$ ]] || die "not a version: '$VERSION'"
         gem_version=${VERSION/-/.pre.}
+        # there FILE: this very gem is on the server, so an earlier run got this far.
+        there() {
+          local f; f=$(mktemp)
+          curl -fsSL -o "$f" -H @- "${HOST%/}/gems/${1##*/}" <<<"$([[ $HOST == https://rubygems.org* ]] || echo "Authorization: $TOKEN")" 2>/dev/null || return 1
+          cmp -s "$f" "$1" || die "${1##*/} is on $HOST with other contents: give this commit a new version"
+        }
+        named() { # FILE: a gem of the version asked for
+          [[ $1 == *-"$gem_version".gem || $1 == *-"$gem_version"-*.gem ]] || die "$1 is not version $gem_version"
+        }
         push() {
           if [[ $DRY_RUN != true ]]; then
             # Trusted publishing (lib/auth.sh): a short-lived key, fetched after the build and given only to gem push.
             if [[ -z $TOKEN ]]; then rubygems_api_key "$HOST" "$ROLE"; TOKEN=$RUBYGEMS_API_KEY; fi
-            GEM_HOST_API_KEY=$TOKEN gem push --host "$HOST" "$1"
+            GEM_HOST_API_KEY=$TOKEN gem push --host "$HOST" "$1" || { there "$1" || die "gem push failed"; echo "::notice::${1##*/} is on $HOST already, with the same contents: going on"; }
           fi
           echo "### RubyGems ${1##*/}$([[ $DRY_RUN == true ]] && echo ' — dry run (not pushed)')" >>"$GITHUB_STEP_SUMMARY"
         }
         if [[ -n $PREBUILT ]]; then
           [[ -f $PREBUILT ]] || die "no such gem: $PREBUILT"
-          [[ $PREBUILT == *-"$gem_version".gem || $PREBUILT == *-"$gem_version"-*.gem ]] || die "$PREBUILT is not version $gem_version"
+          named "$PREBUILT"
           echo "gem=$(realpath "$PREBUILT")" >>"$GITHUB_OUTPUT"
           push "$PREBUILT"
           exit 0
@@ -78,13 +87,19 @@ runs:
           n=$(grep -c . <<<"$file" || true)
           [[ $n == 1 ]] || die "found $n lib/**/version.rb files; set version-file"
         fi
-        grep -qE "VERSION *= *['\"]" "$file" || die "no VERSION = \"...\" in $file"
-        rewrite "$file" sed -E "s/(VERSION *= *)['\"][^'\"]*['\"]/\1\"$gem_version\"/"
+        # The constant VERSION itself, not API_VERSION or MIN_RUBY_VERSION.
+        grep -qE "(^|[^A-Za-z0-9_])VERSION *= *['\"]" "$file" || die "no VERSION = \"...\" in $file"
+        rewrite "$file" sed -E "s/(^|[^A-Za-z0-9_])(VERSION *= *)['\"][^'\"]*['\"]/\1\2\"$gem_version\"/"
         specs=(./*.gemspec)
         [[ ${#specs[@]} == 1 && -f ${specs[0]} ]] || die "expected one .gemspec in $(pwd), found $(ls ./*.gemspec 2>/dev/null | wc -l | tr -d ' ')"
-        out=$(gem build "${specs[0]}" 2>&1) || { echo "$out"; die "gem build failed"; }
+        # The commit's date in the archive, not the clock: the same commit gives the same gem. A gemspec is code: it gets
+        # neither the key nor what could fetch one (not isolation: it still runs in this job).
+        [[ -n ${SOURCE_DATE_EPOCH:-} ]] || SOURCE_DATE_EPOCH=$(git log -1 --format=%ct 2>/dev/null) || SOURCE_DATE_EPOCH=''
+        if [[ -n $SOURCE_DATE_EPOCH ]]; then export SOURCE_DATE_EPOCH; else unset SOURCE_DATE_EPOCH; fi
+        out=$(env -u TOKEN -u ROLE -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL gem build "${specs[0]}" 2>&1) || { echo "$out"; die "gem build failed"; }
         echo "$out"
         gem=$(awk '/File:/{print $2}' <<<"$out")
         [[ -f $gem ]] || die "gem build produced no file"
+        named "$gem"
         echo "gem=$(pwd)/$gem" >>"$GITHUB_OUTPUT"
         push "$gem"

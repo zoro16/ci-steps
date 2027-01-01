@@ -12,7 +12,7 @@ jobs:
       push-aws-role: arn:aws:iam::123456789012:role/ecr-push
       manifests-repository: my-org/k8s-manifests
       image-name: api                       # the image name the base Deployment uses
-      app-id: ${{ vars.MANIFESTS_APP_ID }}  # GitHub App with contents (+ pull requests) write on the manifests repo
+      app-id: ${{ vars.MANIFESTS_APP_ID }}  # GitHub App with contents write on the manifests repo
       dev-overlay: apps/api/overlays/dev
       staging-overlay: apps/api/overlays/staging
       apply: true                           # false: Argo CD / Flux applies the commits

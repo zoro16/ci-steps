@@ -12,10 +12,11 @@ git rev-parse -q --verify "refs/remotes/origin/$branch" >/dev/null || die "no or
 [[ $(git rev-parse HEAD) == $(git rev-parse "refs/tags/$TAG^{commit}" 2>/dev/null) ]] || die "the checkout isn't the commit of tag $TAG"
 git merge-base --is-ancestor HEAD "origin/$branch" \
   || die "$TAG is on a commit that isn't on $branch: CI and CD never ran on it. Tag a commit of $branch."
-# The commits inside a merged pull request are ancestors too, but $branch never was one of them.
+# The commits inside a merged pull request are ancestors too, but $branch never was one of them. (When a branch that had
+# merged $branch is fast-forwarded onto it, $branch's own earlier commits look the same: git doesn't record which.)
 head=$(git rev-parse HEAD)
 states=$(git rev-list --first-parent "origin/$branch")
 grep -qx "$head" <<<"$states" \
-  || die "$TAG is on ${head:0:12}, a commit inside a pull request that was merged into $branch: $branch itself was never at it. Tag the merge commit."
+  || die "$TAG is on ${head:0:12}, which came into $branch through a merge: as far as git can tell, $branch itself was never at it. Tag the merge commit, or a later commit of $branch."
 { echo "semver=$v"; echo "tag=$TAG"; } >>"$GITHUB_OUTPUT"
 echo "release $v from tag $TAG ($(git rev-parse --short HEAD) on $branch)"

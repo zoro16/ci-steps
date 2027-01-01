@@ -5,7 +5,8 @@ name: dotnet
 #     dotnet:
 #       uses: zoro16/ci-steps/.github/workflows/dotnet.yml@v1
 #       permissions: {contents: write, id-token: write, actions: read, security-events: write}
-#       with: {release: ${{ github.ref_type == 'tag' }}, nuget-user: my-nuget-profile}
+#       with: {release: ${{ github.ref_type == 'tag' }}}
+#       secrets: {nuget-api-key: '${{ secrets.NUGET_API_KEY }}'}
 on:
   workflow_call:
     inputs:
@@ -29,7 +30,8 @@ on:
         type: string
         default: vuln,misconfig,license
       nuget-user:
-        description: nuget.org profile name, for trusted publishing.
+        description: >-
+          nuget.org profile name, for trusted publishing. nuget.org accepts that only from a workflow file in the package's own repository, so not from this one when you call it - set secret nuget-api-key, or publish with release/nuget in a job of your own (README, "Trusted publishing").
         type: string
         default: ''
       nuget-source:
@@ -69,7 +71,7 @@ on:
         description: Webhook URLs for Slack, Teams, Google Chat, Discord or JSON, one per line (see notify/webhook). Empty = no messages.
         required: false
       nuget-api-key:
-        description: NuGet API key. Omit for nuget.org trusted publishing.
+        description: NuGet API key. Without it nuget.org trusted publishing is tried, see nuget-user.
         required: false
     outputs:
       semver:
@@ -106,12 +108,19 @@ jobs:
               *) echo "::error::skip: unknown stage '$s' (lint, unit-test, integration-test, static-analysis, vuln-scan)"; exit 1 ;;
             esac
           done
+      - name: a key for nuget.org
+        if: inputs.release && !inputs.dry-run && contains(inputs.nuget-source, 'nuget.org')
+        env:
+          HAS_KEY: ${{ secrets.nuget-api-key != '' }}
+        run: |
+          [[ $HAS_KEY == true ]] || echo '::warning::no secret nuget-api-key: nuget.org accepts trusted publishing only from a workflow file in the package'"'"'s own repository, so unless this is a copy of dotnet.yml there, the release will fail (README, "Trusted publishing").'
       # Triggered by a release tag (GitHub Flow): the tag is the version, and it must be on main.
       - id: tag
         if: github.ref_type == 'tag'
         uses: $/version/tag
         with:
           tag-prefix: ${{ inputs.tag-prefix }}
+          ref: refs/heads/${{ github.event.repository.default_branch }}
       - id: v
         if: github.ref_type != 'tag'
         uses: $/version

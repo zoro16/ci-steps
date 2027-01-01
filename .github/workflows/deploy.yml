@@ -8,14 +8,17 @@ name: deploy
 #   jobs:
 #     image:
 #       uses: zoro16/ci-steps/.github/workflows/docker.yml@v1
+#       permissions: {contents: write, packages: write, id-token: write, actions: read, security-events: write}
 #       with: {image: 123456789012.dkr.ecr.eu-west-1.amazonaws.com/api, release: true, github-release: false, ...}
 #     dev:
 #       needs: image
 #       uses: zoro16/ci-steps/.github/workflows/deploy.yml@v1
+#       permissions: {contents: read, id-token: write}
 #       with: {environment: dev, overlay: apps/api/overlays/dev, image: ..., digest: '${{ needs.image.outputs.digest }}', ...}
 #     staging:
 #       needs: [image, dev]
 #       uses: zoro16/ci-steps/.github/workflows/deploy.yml@v1
+#       permissions: {contents: read, id-token: write}
 #       with: {environment: staging, overlay: apps/api/overlays/staging, ...}
 # Production: promote.yml, then this with mode: pr (a reviewed change in the manifests repository).
 on:
@@ -186,18 +189,18 @@ jobs:
             [[ -n $ROLE && -n $REGION && -n $CLUSTER ]] || { echo "::error::apply needs aws-role, aws-region and cluster"; exit 1; }
           fi
           echo "tag=${VERSION//+/_}" >>"$GITHUB_OUTPUT"   # the image tag release/docker pushed ('+' is not allowed in tags)
-          echo "repo=${REPOSITORY#*/}" >>"$GITHUB_OUTPUT"
+          { echo "owner=${REPOSITORY%%/*}"; echo "repo=${REPOSITORY#*/}"; } >>"$GITHUB_OUTPUT"
       - id: app
         if: inputs.app-id != ''
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ inputs.app-id }}
           private-key: ${{ secrets.app-private-key }}
-          owner: ${{ github.repository_owner }}
+          owner: ${{ steps.check.outputs.owner }}
           repositories: ${{ steps.check.outputs.repo }}
           # Only what deploy/manifests needs (push, or a branch and a pull request), not every permission the App has.
           permission-contents: write
-          permission-pull-requests: write
+          permission-pull-requests: ${{ inputs.mode == 'pr' && 'write' || '' }}  # empty = not asked for
       - id: manifests
         uses: $/deploy/manifests
         with:

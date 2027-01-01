@@ -55,7 +55,20 @@ elif [[ -n ${TOKEN:-} && $public_repo == true && -n ${ACTIONS_ID_TOKEN_REQUEST_U
   else echo "$name isn't a public package: published without provenance"; fi
 fi
 echo "+ npm ${args[*]}"
-npm "${args[@]}"
-pkg="$name@$VERSION"
+pkg="$name@$VERSION" already=''
+# published: this very package is in the registry, so an earlier run got this far (or the answer got lost).
+published() {
+  local there here
+  there=$(npm view "$pkg" dist.integrity --registry "$REGISTRY" 2>/dev/null) && [[ $there == sha512-* ]] || return 1
+  if [[ -n ${PACKAGE:-} ]]; then here=sha512-$(openssl dgst -sha512 -binary "$PACKAGE" | base64 | tr -d '\n')
+  else here=$(npm pack --dry-run --json 2>/dev/null | jq -r '[.. | .integrity? // empty][0] // empty'); fi
+  [[ $here == "$there" ]] || die "$pkg is in the registry with other contents: give this commit a new version"
+}
+npm "${args[@]}" || {
+  rc=$?
+  [[ ${DRY_RUN:-false} != true ]] && published || exit "$rc"
+  already=' (published by an earlier run)'
+  echo "::notice::$pkg is in the registry already, with the same contents: going on"
+}
 echo "package=$pkg" >>"$GITHUB_OUTPUT"
-echo "### npm $pkg ($tag)$([[ ${DRY_RUN:-false} == true ]] && echo ' — dry run')" >>"$GITHUB_STEP_SUMMARY"
+echo "### npm $pkg ($tag)$([[ ${DRY_RUN:-false} == true ]] && echo ' — dry run')$already" >>"$GITHUB_STEP_SUMMARY"

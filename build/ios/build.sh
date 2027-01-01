@@ -8,6 +8,9 @@ source "$(dirname "${BASH_SOURCE[0]}")/../../lib/mobile.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/../../lib/ios.sh"
 [[ $(uname -s) == Darwin ]] || die "iOS builds need a macOS runner"
 cd "${WORKING_DIRECTORY:-.}"
+# Podspec hooks, the web build and Xcode's script phases are other people's code: the signing secrets stay in this script.
+# (Not isolation: the same job signs, so the keychain and the key file are there while Xcode runs.)
+export -n CERTIFICATE CERTIFICATE_PASSWORD PROFILES API_PRIVATE_KEY
 SIGNING=${SIGNING:-manual} CONFIGURATION=${CONFIGURATION:-Release} EXPORT_METHOD=${EXPORT_METHOD:-app-store-connect}
 case $SIGNING in manual|automatic|none) ;; *) die "signing must be manual, automatic or none" ;; esac
 case $EXPORT_METHOD in app-store-connect|release-testing|enterprise|debugging|app-store|ad-hoc|development) ;;

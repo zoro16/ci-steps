@@ -18,6 +18,8 @@ jobs:
     uses: zoro16/ci-steps/.github/workflows/terraform-cost.yml@v1
     permissions: {contents: read, pull-requests: write}
     with:
-      config-file: infracost.yml   # one project per environment; or working-directory + terraform-var-files
+      working-directory: .         # the module to price
+      # terraform-var-files: production.tfvars
+      # config-file: infracost.yml   # instead of both: several projects, e.g. one per environment (infracost.yml next to this file)
     secrets:
       infracost-api-key: ${{ secrets.INFRACOST_API_KEY }}

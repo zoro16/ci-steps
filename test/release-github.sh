@@ -20,7 +20,8 @@ echo "$*" >>"$CALLS"
 none() { echo '{"message":"Not Found"}'; echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
 case "$1 $2" in
   "release view") [[ -n ${RELEASE:-} ]] || { echo 'release not found' >&2; exit 1; }; echo "https://example.test/existing $RELEASE" ;;
-  "release create") echo "https://example.test/releases/$3" ;;
+  "release create") [[ -z ${FORBID:-} ]] || { echo 'HTTP 403: Resource not accessible by integration' >&2; exit 1; }
+    echo "https://example.test/releases/$3" ;;
   "api repos/org/app/git/ref/tags/"*) case ${TAG:-} in '') none ;; annotated*) echo "tag $TAG_OBJECT" ;; *) echo "commit $TAG" ;; esac ;;
   "api repos/org/app/git/tags/$TAG_OBJECT") echo "${TAG#annotated }" ;;
   "api repos/org/app/commits/trunk") echo "$TRUNK" ;;
@@ -62,6 +63,9 @@ no "GitHub's API down: not taken for a missing tag" 'could not look up' DOWN=1
 skips "a monorepo's project, unchanged since: a warning" RELEASE=main TAG=$B PREFIX=api/v
 grep -q '::warning::tag api/v1.0.0 is of commit 89abcdef0123' "$work/log" || fail "monorepo: no warning: $(why)"
 if rel DRY_RUN=true DOWN=1 && [[ ! -s $work/calls ]]; then pass "a dry run asks GitHub nothing"; else fail "dry run: $(why)"; fi
+refuses() { local n=$1 want=$2; shift 2; if rel "$@"; then fail "$n: passed"; elif grep -qE -- "$want" "$work/log"; then pass "$n"; else fail "$n: $(why)"; fi; }
+refuses "the job token may not tag a commit with other workflow files: what to do" "push the tag yourself \\(git tag v1.0.0 $A" FORBID=1
+refuses "with the tag there, a 403 is something else" 'could not create release v1.0.0' FORBID=1 TAG=$A
 
 if (( fails > 0 )); then echo "$fails release/github check(s) failed"; exit 1; fi
 echo "all release/github checks passed"

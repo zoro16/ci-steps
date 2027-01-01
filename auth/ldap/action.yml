@@ -43,6 +43,8 @@ runs:
         PREFIX: ${{ inputs.env-prefix }}
       run: |
         source "$GITHUB_ACTION_PATH/../../lib/common.sh"
+        # A DN without a password is an "unauthenticated bind", which many servers answer with success, as anonymous.
+        [[ -n $PASSWORD ]] || die "password is empty: is the secret set?"
         mask "$PASSWORD"
         case $URL in
           ldaps://*) tls=() ;;
@@ -58,8 +60,9 @@ runs:
         export LDAPTLS_REQCERT=demand
         # Password via a 0600 file, never on the command line.
         (umask 077; printf '%s' "$PASSWORD" >"$dir/ldap-pw")
-        who=$(ldapwhoami -x -H "$URL" "${tls[@]}" -D "$BIND_DN" -y "$dir/ldap-pw" 2>&1) || { rm -f "$dir/ldap-pw"; echo "$who"; die "bind as $BIND_DN failed"; }
+        who=$(ldapwhoami -x -H "$URL" ${tls[@]+"${tls[@]}"} -D "$BIND_DN" -y "$dir/ldap-pw" 2>&1) || { rm -f "$dir/ldap-pw"; echo "$who"; die "bind as $BIND_DN failed"; }
         rm -f "$dir/ldap-pw"
+        [[ $who != anonymous ]] || die "$URL answered the bind as $BIND_DN with an anonymous session"
         echo "Bound to $URL as: $who"
         echo "whoami=$who" >>"$GITHUB_OUTPUT"
         export_secret "${PREFIX}BIND_PASSWORD" "$PASSWORD"

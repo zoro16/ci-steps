@@ -18,6 +18,9 @@ mask "$TOKEN"
 url="${SERVER%/}/api/v1/applications/$APP"
 q=${APP_NAMESPACE:+appNamespace=$(jq -rn --arg n "$APP_NAMESPACE" '$n | @uri')}
 started=$(date -u +%Y-%m-%dT%H:%M:%SZ)  # Argo CD's timestamps are RFC 3339 UTC, so they compare as strings
+# A commit, or with several sources all of them.
+key='def key: if (.revision // "") != "" then .revision else (.revisions // [] | join(",")) end;'
+before='' first=true  # what was deployed when we began: a sync that finishes later but deploys that again isn't ours
 deadline=$((SECONDS + TIMEOUT)) n=0 state='no answer yet' body=$(mktemp "${RUNNER_TEMP:?}/argocd.XXXXXX")
 while :; do
   # Every 30 s ask Argo CD to re-read the repository instead of waiting for its 3-minute poll.
@@ -28,20 +31,23 @@ while :; do
   case $code in 401|403|404) die "$APP: Argo CD answered $code ($(head -c 300 "$body")): check the token, its RBAC (applications, get) and the application name" ;; esac
   if [[ $code == 200 ]]; then
     app=$(<"$body")
+    if $first; then before=$(jq -r "$key"' (.status.history // [])[-1] // {} | key' <<<"$app"); first=false; fi
     # Verdict: ok | failed:<why> | wait, plus a one-line state for the log.
     # This deploy is in the synced state once Argo CD synced this commit, or ran a sync that finished after we began
-    # waiting (it skipped straight to a newer commit). Health before that belongs to the previous deploy, and
+    # waiting (it skipped straight to a newer commit) and deployed something else than what was there. Health before that belongs to the previous deploy, and
     # summary.images also lists old ReplicaSets, so neither counts on its own.
-    read -r verdict state < <(jq -r --arg d "$DIGEST" --arg r "$REVISION" --arg t0 "$started" '
+    read -r verdict state < <(jq -r --arg d "$DIGEST" --arg r "$REVISION" --arg t0 "$started" --arg b "$before" "$key"'
+      def at($r): .revision == $r or any(.revisions[]?; . == $r);
       .status as $s
       | ($s.sync.status // "?") as $sync | ($s.health.status // "?") as $health
-      | ($s.sync.revision // "") as $rev | ($s.operationState // {}) as $op
-      | (($r != "" and ($rev == $r or any($s.history[]?; .revision == $r))) or (($op.finishedAt // "") >= $t0)) as $ours
+      | ($s.sync // {} | key) as $rev | ($s.operationState // {}) as $op
+      | (($r != "" and (($s.sync // {} | at($r)) or any($s.history[]?; at($r))))
+         or (($op.finishedAt // "") >= $t0 and ($op.syncResult // {} | key) != $b)) as $ours
       | ($d == "" or any($s.summary.images[]?; contains($d))) as $image
       | (if $ours and $sync == "Synced" and $health == "Healthy" and $image then "ok"
          elif $ours and $sync == "Synced" and $health == "Degraded" then "failed:Degraded"
          elif ($op.phase == "Failed" or $op.phase == "Error") and $r != ""
-              and ($op.syncResult.revision == $r or $op.operation.sync.revision == $r)
+              and (($op.syncResult // {} | at($r)) or ($op.operation.sync // {} | at($r)))
            then "failed:sync-\($op.phase)"
          else "wait" end)
       + " sync=\($sync) health=\($health) revision=\($rev[0:12]) this-deploy=\($ours) image=\($image)"
@@ -49,7 +55,7 @@ while :; do
     echo "$APP: $state"
     case $verdict in
       ok)
-        rev=$(jq -r '.status.sync.revision // ""' <<<"$app")
+        rev=$(jq -r "$key"' .status.sync // {} | key' <<<"$app")
         echo "revision=$rev" >>"$GITHUB_OUTPUT"
         echo "### Argo CD: $APP synced and healthy at \`${rev:0:12}\`" >>"$GITHUB_STEP_SUMMARY"
         exit 0 ;;

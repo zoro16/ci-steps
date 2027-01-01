@@ -648,3 +648,17 @@ jobs:
           webhooks: ${{ secrets.notify-webhooks }}
           jobs: ${{ toJSON(needs) }}
           title: ${{ github.repository }} mobile CD ${{ needs.version.outputs.semver }}
+
+  # The one check to require in the branch protection (README, "Checks to require"). Not on CD, where no one waits for it.
+  result:
+    needs: [version, lint, unit-test, ios-unit-test, integration-test, static-analysis, vuln-scan, android, ios, android-sign, google-play, appgallery, testflight]
+    if: ${{ always() && !inputs.release }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          if grep -qE 'failure|cancelled' <<<"$RESULTS"; then echo "::error::a job before this one failed or was cancelled"; exit 1; fi

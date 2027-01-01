@@ -25,8 +25,9 @@ if [[ -f $dir/docker-registries ]]; then
 fi
 
 if [[ -f $dir/azure ]]; then
-  az logout >/dev/null 2>&1 || true
-  az account clear >/dev/null 2>&1 || true
+  # The job's own login (auth/azure), also when it failed: never the runner user's ~/.azure.
+  AZURE_CONFIG_DIR=$dir/azure-cli az logout >/dev/null 2>&1 || true
+  AZURE_CONFIG_DIR=$dir/azure-cli az account clear >/dev/null 2>&1 || true
   echo "Logged out of Azure"
 fi
 

@@ -105,6 +105,8 @@ jobs:
         run: test/terraform-stacks.sh
       - name: unit-test summary parser
         run: test/test-summary.sh
+      - name: what must not count as success (Argo CD and VM deploys, Yarn 1 audits, costs, messages)
+        run: test/outcomes.sh
       - name: shellcheck
         run: docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.12.0@sha256:58f379f5dc85dd049c9795f66706745f7cf9c8638f5149f4a5b87c0d42de4149 -x lib/*.sh test/*.sh ./*/*/*.sh deploy/gce/agent/ci-steps-agent
 
@@ -1261,7 +1263,7 @@ jobs:
               apk add --no-cache jq curl git python3 openssl yq-go libstdc++ openssh-client-default openssh-keygen >/dev/null \
                 && git config --global --add safe.directory /w || exit 1
               rc=0
-              for t in guards portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins flux-wait deploy-checks ssh oci container reaper curl-ok build-number npm-publish manifests release-github toolchains; do
+              for t in guards outcomes portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins flux-wait deploy-checks ssh oci container reaper curl-ok build-number npm-publish manifests release-github toolchains; do
                 echo "::group::test/$t.sh"
                 bash "test/$t.sh" || { rc=1; echo "::error::test/$t.sh failed on bash 3.2 with BusyBox"; }
                 echo "::endgroup::"
@@ -1299,7 +1301,7 @@ jobs:
           # The scripts start with "#!/usr/bin/env bash": put /bin/bash ahead of Homebrew's bash 5.
           mkdir -p "$RUNNER_TEMP/bash-3.2" && ln -sf /bin/bash "$RUNNER_TEMP/bash-3.2/bash" && export PATH="$RUNNER_TEMP/bash-3.2:$PATH"
           rc=0
-          for t in guards portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins flux-wait deploy-checks ssh oci container reaper curl-ok build-number npm-publish manifests release-github toolchains; do
+          for t in guards outcomes portable forgejo release-tag terraform-stacks test-summary stores allowed-actions logins flux-wait deploy-checks ssh oci container reaper curl-ok build-number npm-publish manifests release-github toolchains; do
             echo "::group::test/$t.sh"
             /bin/bash "test/$t.sh" || { rc=1; echo "::error::test/$t.sh failed on macOS bash 3.2"; }
             echo "::endgroup::"
@@ -2079,7 +2081,7 @@ jobs:
           body teams | jq -e '.attachments[0].content | .type == "AdaptiveCard" and .body[0].color == "Attention"
             and .body[1].text == "deploy to production failed" and (.actions[0].url | test("/actions/runs/"))' >/dev/null || fail "teams: $(body teams)"
           body json | jq -e '.status == "failure" and .title == "release api 1.2.3" and .repository != ""' >/dev/null || fail "json: $(body json)"
-          body derived | jq -e '.status == "failure" and .details == "unit-test: failure"' >/dev/null || fail "derived: $(body derived)"
+          body derived | jq -e '.status == "failure" and .details == "unit-test: failure\nskipped: release"' >/dev/null || fail "derived: $(body derived)"
 
   # deploy/gce and its VM agent, without GCP: a mock metadata server plays the VM's metadata and the GCE API (through a
   # gcloud stub); the agent runs the image with docker compose from a local registry.
@@ -2658,3 +2660,17 @@ jobs:
       compose-file: test/fixtures/docker/compose.yaml
       integration-command: curl -fsS http://127.0.0.1:18081/ | grep -q 'ci-steps fixture'
       codeql: false
+
+  # The one check the branch protection of main requires. test/conventions.sh: it needs every job.
+  result:
+    needs: [lint, version, vuln-scan, release-github, auth, node, codeql, docker, go, rust, ruby, dotnet, terraform, mobile, reviewed-api, build-number-api, portable, ios-scripts, kubernetes, auth-directory, standard-node, standard-go, standard-rust, standard-ruby, standard-dotnet, standard-terraform, standard-mobile, deploy-manifests, argocd-wait, flux-wait, dora, notify, deploy-gce, deploy-gce-ssh, auth-ssh, auth-oci, deploy-container, aws-reaper, terraform-cost, standard-deploy, standard-deploy-check, standard-chain, standard-rescan, standard-docker]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          if grep -qE 'failure|cancelled' <<<"$RESULTS"; then echo "::error::a job before this one failed or was cancelled"; exit 1; fi

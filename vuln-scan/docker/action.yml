@@ -32,6 +32,10 @@ inputs:
     description: Upload results to GitHub code scanning (needs security-events write).
     required: false
     default: 'true'
+  category:
+    description: Code scanning category. Give each image of a repository its own; a second upload of a category replaces the first.
+    required: false
+    default: trivy-image
 outputs:
   unfixed:
     description: Vulnerabilities at fail-on severity with no fixed version (listed as a warning and in the step summary; they don't fail the step while ignore-unfixed is true).
@@ -69,4 +73,4 @@ runs:
       uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
       with:
         sarif_file: ${{ steps.scan.outputs.sarif }}
-        category: trivy-image
+        category: ${{ inputs.category }}

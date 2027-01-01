@@ -19,7 +19,12 @@ has() { grep -qE -e "$1" <<<"$clean"; }
 
 p='' f='' s=''
 case ${LANGUAGE:-} in
-  go) has '--- (PASS|FAIL|SKIP)' && { p=$(grep -cE -- '^ *--- PASS' <<<"$clean"); f=$(grep -cE -- '^ *--- FAIL' <<<"$clean"); s=$(grep -cE -- '^ *--- SKIP' <<<"$clean"); } ;;
+  go)
+    if has '"Action":"(pass|fail|skip)"'; then  # go test -json: one object per event, with "Test" when it is about a test
+      events() { grep -E "\"Action\":\"$1\"" <<<"$clean" | grep -c '"Test":"'; }
+      p=$(events pass) f=$(events fail) s=$(events skip)
+    else has '--- (PASS|FAIL|SKIP)' && { p=$(grep -cE -- '^ *--- PASS' <<<"$clean"); f=$(grep -cE -- '^ *--- FAIL' <<<"$clean"); s=$(grep -cE -- '^ *--- SKIP' <<<"$clean"); }
+    fi ;;
   rust | terraform) has '[0-9]+ passed' && { p=$(n '[0-9]+ passed'); f=$(n '[0-9]+ failed'); s=$(n '[0-9]+ (ignored|skipped)'); } ;;
   ruby)
     if has '[0-9]+ examples?, [0-9]+ failures?'; then
@@ -37,7 +42,7 @@ case ${LANGUAGE:-} in
     if has '^(ℹ|#) tests [0-9]+'; then  # node --test (spec or tap reporter)
       p=$(n '^(ℹ|#) pass [0-9]+'); f=$(n '^(ℹ|#) fail [0-9]+'); s=$(($(n '^(ℹ|#) skipped [0-9]+') + $(n '^(ℹ|#) todo [0-9]+')))
     elif has '^ *Tests:? +[0-9]'; then  # jest "Tests:  1 failed, 4 passed, 5 total" / vitest "Tests  4 passed | 1 skipped (5)"
-      clean=$(grep -E '^ *Tests:? +[0-9]' <<<"$clean" | tail -1)
+      clean=$(grep -E '^ *Tests:? +[0-9]' <<<"$clean")  # one line per package in a workspace
       p=$(n '[0-9]+ passed'); f=$(n '[0-9]+ failed'); s=$(n '[0-9]+ (skipped|todo)')
     fi ;;
   android)  # Gradle's JUnit XML reports under JUNIT_DIR written by this run
@@ -49,10 +54,19 @@ case ${LANGUAGE:-} in
       found=1 t=$((t + $(a tests))) f=$((f + $(a failures) + $(a errors))) s=$((s + $(a skipped)))
     done < <(find "${JUNIT_DIR:-/nonexistent}" -name 'TEST-*.xml' -newer "$start" 2>/dev/null)
     if [[ -n $found ]]; then p=$((t - f - s)); else f='' s=''; fi ;;
-  ios)  # XCTest: "Executed 5 tests, with 1 failure (0 unexpected) in 0.01 (0.02) seconds"; the last line is the total
-    if has 'Executed [0-9]+ tests?, with [0-9]+ failures?'; then
-      clean=$(grep -E 'Executed [0-9]+ tests?, with [0-9]+ failures?' <<<"$clean" | tail -1)
-      t=$(n 'Executed [0-9]+'); f=$(n 'with [0-9]+ failures?'); s=$(n '[0-9]+ tests? skipped'); p=$((t - f - s))
+  ios)
+    # Swift Testing: "✔ Test run with 12 tests in 2 suites passed after 0.1 seconds.", "✘ Test add() failed after ...".
+    # XCTest: "Executed 5 tests, with 1 failure (0 unexpected) in 0.01 (0.02) seconds" after "Test Suite 'All tests' ..."
+    # per test bundle; it says "Executed 0 tests" in a bundle that has only Swift Testing's.
+    if has 'Executed [0-9]+ tests?, with [0-9]+ failures?|Test run with [0-9]+ tests?'; then
+      t=$(n 'Test run with [0-9]+ tests?')
+      f=$(grep -vF 'Test run with' <<<"$clean" | grep -cE '^[^A-Za-z]*Test .* failed after ')
+      s=$(grep -cE '^[^A-Za-z]*Test .* skipped' <<<"$clean")
+      p=$((t - f - s))
+      all=$(awk '/Test Suite .(All|Selected) tests. (passed|failed)/ {w = 1; next} w && /Executed [0-9]+ tests?, with/ {print; w = 0}' <<<"$clean")
+      clean=${all:-$(grep -E 'Executed [0-9]+ tests?, with [0-9]+ failures?' <<<"$clean" | tail -1)}
+      t=$(n 'Executed [0-9]+'); xf=$(n 'with [0-9]+ failures?|and [0-9]+ failures?'); xs=$(n '[0-9]+ tests? skipped')
+      p=$((p + t - xf - xs)) f=$((f + xf)) s=$((s + xs))
     fi ;;
 esac
 

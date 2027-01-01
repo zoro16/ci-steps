@@ -142,6 +142,15 @@ while IFS=$'\x1f' read -r wf job why; do bad "$wf" "job $job: $why"; done < <(jq
     (if .value.steps and (.value["timeout-minutes"] | not) then "no timeout-minutes" else empty end)
   | [$f, $k, .] | join("\u001f")' <<<"$wfjson")
 
+# The job "result" is the one check a repository requires: it has to know about every job but notify.
+results=0
+while IFS=$'\x1f' read -r wf missing; do
+  results=$((results + 1))
+  [[ -z $missing ]] || bad "$wf" "job result: needs must also list $missing"
+done < <(jq -r '.[] | .file as $f | (.doc.jobs // {}) as $jobs | select($jobs.result)
+  | [$f, (($jobs | keys) - ["result", "notify"] - ($jobs.result.needs | if type == "string" then [.] else . end) | join(", "))] | join("\u001f")' <<<"$wfjson")
+((results >= 4)) || bad .github/workflows "$results workflows have a job result: ci, mobile, terraform-stacks and self-test need one"
+
 # Actions run their scripts as commands ("$GITHUB_ACTION_PATH/login.sh"): a shell script must be executable in git.
 shell_re='^#!.*(/|env +)(ba)?sh( |$)'
 while IFS= read -r f; do

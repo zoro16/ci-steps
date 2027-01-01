@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # ci-steps deploy agent for Compute Engine VMs (see deploy/gce). Waits for instance metadata
 # ci-steps-deploy-<service> = {"id", "service", "image"}, then pulls the image, writes IMAGE_<SERVICE>=<image> to the
-# compose project's .env, runs `docker compose up -d <service>`, waits until it is healthy (or running, without a
-# healthcheck) and reports "<id> ok" or "<id> failed: <reason>" in guest attribute ci-steps/<service>.
+# compose project's .env, runs `docker compose up -d <service>`, waits until every container of it runs that image and is
+# healthy (without a healthcheck: has been running for 10 seconds without a restart) and reports "<id> ok" or "<id> failed: <reason>" in guest attribute ci-steps/<service>.
 # `ci-steps-agent run <service> <image>` does one deploy and exits (deploy/gce method iap-ssh pipes it over ssh).
 # Config (/etc/ci-steps/agent.env, or $CI_STEPS_AGENT_CONFIG, or the environment):
 #   COMPOSE_DIR=/srv/app                 directory of compose.yaml / docker-compose.yml, whose services use
@@ -30,7 +30,7 @@ report() { # service value
 
 # Prints a reason and returns 1 on failure.
 run() { # service image
-  local svc=$1 image=$2 host token var cid state i ok=0
+  local svc=$1 image=$2 host token var cid cids state states last='' same=0 need=5 i ok=0
   [[ " $SERVICES " == *" $svc "* ]] || { echo "service $svc is not in SERVICES"; return 1; }
   [[ $image =~ ^[a-z0-9.-]+(:[0-9]+)?/[a-z0-9._/-]+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$ ]] || { echo "image is not pinned by digest"; return 1; }
   host=${image%%/*}
@@ -50,16 +50,33 @@ run() { # service image
     echo "could not write $COMPOSE_DIR/.env"; return 1
   fi
   (cd "$COMPOSE_DIR" && docker compose up -d --no-deps "$svc" >/dev/null 2>&1) || { echo "docker compose up failed"; return 1; }
-  cid=$(cd "$COMPOSE_DIR" && docker compose ps -q "$svc")
+  cids=$(cd "$COMPOSE_DIR" && docker compose ps -aq "$svc")
+  [[ -n $cids ]] || { echo "docker compose started no container for $svc"; return 1; }
+  for cid in $cids; do
+    [[ $(docker inspect -f '{{.Config.Image}}' "$cid" 2>/dev/null) == "$image" ]] \
+      || { echo "service $svc doesn't run the image: its compose file must say image: \${$var}"; return 1; }
+  done
+  (( HEALTH_TIMEOUT >= 12 )) || need=1
   for ((i = 0; i < HEALTH_TIMEOUT; i += 2)); do
-    state=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$cid" 2>/dev/null)
-    case $state in
-      healthy | running) return 0 ;;
-      unhealthy | exited | dead)
-        # Logs stay on the VM (journalctl -u ci-steps-agent): guest attributes are readable by anyone who can read the VM.
-        docker logs --tail 20 "$cid" 2>&1 | sed 's/^/  /' >&2
-        echo "container is $state (logs: journalctl -u ci-steps-agent on the VM)"; return 1 ;;
-    esac
+    states='' ok=1
+    for cid in $cids; do
+      # <healthcheck or state>, then what changes when a container without a healthcheck crashes and is restarted
+      state=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}} {{.RestartCount}} {{.State.StartedAt}}' "$cid" 2>/dev/null)
+      states+="$cid $state;" state=${state%% *}
+      case $state in
+        healthy) ;;
+        running) ok=0 ;;
+        unhealthy | exited | dead)
+          # Logs stay on the VM (journalctl -u ci-steps-agent): guest attributes are readable by anyone who can read the VM.
+          docker logs --tail 20 "$cid" 2>&1 | sed 's/^/  /' >&2
+          echo "container is $state (logs: journalctl -u ci-steps-agent on the VM)"; return 1 ;;
+        *) ok=-1; break ;;
+      esac
+    done
+    (( ok != 1 )) || return 0
+    if (( ok == 0 )) && [[ $states == "$last" ]]; then same=$((same + 1)); else same=0; fi
+    last=$states
+    (( same < need )) || return 0
     sleep 2
   done
   echo "container not healthy after ${HEALTH_TIMEOUT}s (state: $state)"

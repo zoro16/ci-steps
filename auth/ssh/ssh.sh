@@ -116,16 +116,7 @@ done <<<"$(SSH_AUTH_SOCK=$sock ssh-add -L)"
   echo "  UserKnownHostsFile $known"
   echo "  StrictHostKeyChecking yes"
 } >"$config"
-# ssh reads ~/.ssh/config from the account's home directory, not $HOME: in a container job they differ (/root and
-# /github/home). Include the config from both. Include must come first: ssh uses the first value it finds for each option.
-for home in "$HOME" "$(ssh_home)"; do
-  [[ -n $home ]] || continue
-  mkdir -p "$home/.ssh" && chmod 700 "$home/.ssh"
-  if ! grep -qxF "Include $config" "$home/.ssh/config" 2>/dev/null; then
-    { printf 'Include %s\n' "$config"; cat "$home/.ssh/config" 2>/dev/null || true; } >"$home/.ssh/config.new" && mv "$home/.ssh/config.new" "$home/.ssh/config"
-  fi
-done
-echo "$config" >>"$(state_dir)/ssh-includes"
+ssh_include "$config"
 
 export_var SSH_AUTH_SOCK "$sock"
 # cargo's own git client reads neither ~/.ssh/config nor this agent's host aliases: have it run git.

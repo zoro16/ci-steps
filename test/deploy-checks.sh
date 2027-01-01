@@ -23,6 +23,10 @@ want='{"MODE":"${{ inputs.mode }}","APPLY":"${{ inputs.apply }}","ROLE":"${{ inp
 if [[ $(jq -S . <<<"$got") == $(jq -S . <<<"$want") ]]; then ok "check step: env from the inputs it checks"
 else bad "check step env: got $got"; fi
 
+# The App token is for the manifests repository's owner, and asks for pull requests only in mode pr.
+got=$(yq -r '.jobs.deploy.steps[] | select(.id == "app") | .with | .owner + "|" + ."permission-pull-requests"' "$wf")
+if [[ $got == '${{ steps.check.outputs.owner }}|${{ inputs.mode == '"'pr' && 'write' || ''"' }}' ]]; then ok "App token: the manifests owner, pull requests only in mode pr"; else bad "App token: $got"; fi
+
 # check WANT [ERROR] -- VAR=VALUE...: runs the step's script (bash -e, as GitHub does) with the defaults plus VARs.
 check() {
   local want=$1 msg=$2; shift 3
@@ -37,7 +41,7 @@ check() {
 }
 eks=(ROLE=arn:aws:iam::123456789012:role/deploy REGION=eu-west-1 CLUSTER=dev)
 check pass '' --
-if [[ $(sort "$d/out" | tr '\n' ' ') == 'repo=manifests tag=1.3.0_build.5 ' ]]; then ok "outputs: the image tag ('+' as '_') and the repository name"
+if [[ $(sort "$d/out" | tr '\n' ' ') == 'owner=o repo=manifests tag=1.3.0_build.5 ' ]]; then ok "outputs: the image tag ('+' as '_') and the repository name"
 else bad "outputs: $(tr '\n' ' ' <"$d/out")"; fi
 check fail 'argocd-application needs mode push' -- ARGOCD_APP=api-dev ARGOCD_SERVER=https://argocd.example MODE=pr
 check fail 'argocd-application needs argocd-server' -- ARGOCD_APP=api-dev

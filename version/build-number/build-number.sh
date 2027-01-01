@@ -33,7 +33,7 @@ if [[ -n ${VERSION:-} ]]; then
     built+=$(jq -r '.artifacts[].name | select(startswith("mobile-version-")) | ltrimstr("mobile-version-") + " "' <<<"$names" | tr -d '\n')
   done
   if [[ -z $built ]]; then
-    echo "::warning::CD recorded no version for ${commit:0:12} (built by ci-steps v1.8.1 or older, or the run was deleted), so this can't check that it built $want."
+    echo "::warning::CD recorded no version for ${commit:0:12} (built by ci-steps v1.8.1 or older, the run was deleted, or it never ran: a concurrency group without queue: max drops waiting runs), so this can't check that it built $want."
   elif [[ " $built" != *" $want "* ]]; then
     die "CD built version ${built% } of this source, not $want, and the version is fixed in the builds. Nothing was released. Release it as ${built%% *}, or get CD to build $want first (e.g. a merge with '+semver: minor' in its message)."
   else echo "CD built it as version $want"; fi

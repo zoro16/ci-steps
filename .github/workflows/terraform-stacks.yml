@@ -96,6 +96,11 @@ on:
         description: Limit for one target's plan or apply.
         type: number
         default: 60
+      role-duration-seconds:
+        description: >-
+          Lifetime of the AWS credentials of a plan or apply; longer than the longest one, and at most what both roles allow (maximum session duration, one hour unless you raise it).
+        type: number
+        default: 3600
       skip:
         description: Pull request checks to skip, comma-separated, lint (workflows) and vuln-scan.
         type: string
@@ -242,6 +247,7 @@ jobs:
           plan-role: ${{ inputs.plan-role }}
           apply-role: ${{ inputs.apply-role }}
           aws-region: ${{ matrix.region }}
+          role-duration-seconds: ${{ inputs.role-duration-seconds }}
           apply-ref: refs/heads/${{ inputs.branch }}
           driver: ${{ inputs.driver }}
           driver-from-pr: ${{ inputs.driver-from-pr }}
@@ -281,6 +287,7 @@ jobs:
           plan-role: ${{ inputs.plan-role }}
           apply-role: ${{ inputs.apply-role }}
           aws-region: ${{ matrix.region }}
+          role-duration-seconds: ${{ inputs.role-duration-seconds }}
           apply-ref: refs/heads/${{ inputs.branch }}
           driver: ${{ inputs.driver }}
           terraform-args: ${{ inputs.terraform-args }}

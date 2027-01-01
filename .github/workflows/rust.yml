@@ -28,6 +28,11 @@ on:
           (e.g. LGPL-2.1-only) in .trivyignore.
         type: string
         default: vuln,misconfig,license
+      registry-index:
+        description: >-
+          Index of a private registry to release to, e.g. sparse+https://cargo.example.com/index/ (its token is secret cargo-token). Empty = crates.io, where everything is public.
+        type: string
+        default: ''
       package:
         description: Package to publish in a workspace. Empty = the crate in working-directory.
         type: string
@@ -108,6 +113,7 @@ jobs:
         uses: $/version/tag
         with:
           tag-prefix: ${{ inputs.tag-prefix }}
+          ref: refs/heads/${{ github.event.repository.default_branch }}
       - id: v
         if: github.ref_type != 'tag'
         uses: $/version
@@ -260,6 +266,7 @@ jobs:
           working-directory: ${{ inputs.working-directory }}
           package: ${{ inputs.package }}
           token: ${{ secrets.cargo-token }}
+          registry-index: ${{ inputs.registry-index }}
           verify: 'false'
           dry-run: ${{ inputs.dry-run }}
       - id: gh

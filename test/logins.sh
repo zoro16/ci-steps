@@ -209,6 +209,12 @@ if ! run CLIENT_ID=00000000-0000-0000-0000-00000000dead TENANT_ID=$T SUBSCRIPTIO
   && grep -q 'sub=repo:o/r:ref:refs/heads/main, aud=api://AzureADTokenExchange' "$work/log" && [[ ! -s $rt/env ]] && clean; then
   pass "azure: a refusal shows the AADSTS error and the claims, not az's whole output"
 else fail "azure denied: $(log)"; fi
+# After a failed login nothing was exported: the cleanup must still not reach the runner user's own ~/.azure.
+: >"$work/az.calls"; d=$rt/ci-steps/azure-cli
+if [[ -f $rt/ci-steps/azure ]] && env -u AZURE_CONFIG_DIR PATH="$work/bin:$PATH" AZ_CALLS="$work/az.calls" RUNNER_TEMP="$rt" GITHUB_ENV="$rt/env" "$root/auth/cleanup/cleanup.sh" >"$work/log" 2>&1 \
+  && [[ $(cat "$work/az.calls") == "az logout config=$d"$'\n'"az account clear config=$d" ]]; then
+  pass "azure: the cleanup logs out of the job's own login only"
+else fail "azure cleanup: $(log) $(cat "$work/az.calls")"; fi
 bad_ok=true
 for args in "CLIENT_ID=$C TENANT_ID=$T" "CLIENT_ID=nope TENANT_ID=$T SUBSCRIPTION_ID=$S" "CLIENT_ID=$C TENANT_ID=$T ALLOW_NO_SUBSCRIPTIONS=yes" \
   "CLIENT_ID=$C TENANT_ID=$T SUBSCRIPTION_ID=99999999-9999-9999-9999-999999999999"; do
@@ -228,6 +234,10 @@ if ! run "CI_STEPS_NUGET_TOKEN_URL=$api/nuget/token" -- -c 'nuget_api_key wrong'
   && ! run -- -c 'nuget_api_key ""' && grep -q 'needs user' "$work/log"; then
   pass "nuget: a refusal shows nuget.org's message; no user is an error"
 else fail "nuget denied: $(log)"; fi
+if ! run GITHUB_REPOSITORY=o/r "CI_STEPS_NUGET_TOKEN_URL=$api/nuget/token" -- -c 'nuget_api_key wrong' && grep -q "only from a workflow file in o/r itself, and this job's is in zoro16/ci-steps" "$work/log" \
+  && ! run GITHUB_REPOSITORY=zoro16/ci-steps "CI_STEPS_NUGET_TOKEN_URL=$api/nuget/token" -- -c 'nuget_api_key wrong' && grep -q 'Check the trusted publishing policy' "$work/log"; then
+  pass "nuget: refused in a workflow of another repository, says why"
+else fail "nuget, called workflow: $(log)"; fi
 if run -- -c "rubygems_api_key $api/rubygems; echo \"key=\$RUBYGEMS_API_KEY\"" && grep -qx 'key=rg-key' "$work/log" \
   && [[ $(calls '[.[] | select(.path | startswith("/rubygems/"))][-1].path') == /rubygems/api/v1/oidc/trusted_publisher/exchange_token ]] \
   && run -- -c "rubygems_api_key $api/rubygems/ rg_oidc_akr_good; echo \"key=\$RUBYGEMS_API_KEY\"" && grep -qx 'key=rg-key' "$work/log" \
