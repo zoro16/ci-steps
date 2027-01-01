@@ -22,6 +22,10 @@ inputs:
     description: Server-side apply field manager.
     required: false
     default: ci-steps
+  digest:
+    description: Image digest (sha256:…) that must be in what was applied. Fails when it isn't, so that applying the old image doesn't pass for a deploy. Empty = don't check.
+    required: false
+    default: ''
 outputs:
   applied:
     description: Applied objects (Kind/name), one per line.
@@ -37,10 +41,12 @@ runs:
         TIMEOUT: ${{ inputs.timeout }}
         WAIT: ${{ inputs.wait }}
         FIELD_MANAGER: ${{ inputs.field-manager }}
+        DIGEST: ${{ inputs.digest }}
       run: |
         source "$GITHUB_ACTION_PATH/../../lib/common.sh"
+        [[ -z $DIGEST || $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] || die "digest must be sha256:<64 hex digits>, not '$DIGEST'"
         ns=(); [[ -n $NAMESPACE ]] && ns=(-n "$NAMESPACE")
-        applied='' workloads=''
+        applied='' workloads='' found=false
         while IFS= read -r m; do
           [[ -n $m ]] || continue
           [[ -e $m ]] || die "no such manifest path: $m"
@@ -49,11 +55,14 @@ runs:
           objs='if .kind == "List" then .items[] else . end'
           out=$(jq -r "$objs | \"\\(.kind)/\\(.metadata.name)\"" <<<"$json")
           echo "$out"
+          # Anywhere in an object: a custom resource may have its image in any field.
+          if [[ -n $DIGEST ]] && jq -e --arg d "$DIGEST" 'any(.. | strings; contains($d))' <<<"$json" >/dev/null; then found=true; fi
           applied+="$out"$'\n'
           workloads+=$(jq -r "$objs | select(.kind | test(\"^(Deployment|StatefulSet|DaemonSet)$\"))
             | \"\\(.metadata.namespace // \"\")\\t\\(.kind)/\\(.metadata.name)\"" <<<"$json")$'\n'
         done <<<"$MANIFESTS"
         [[ -n ${applied//$'\n'/} ]] || die "manifests is empty: nothing was applied"
+        [[ -z $DIGEST || $found == true ]] || die "nothing that was applied has image digest $DIGEST: does the overlay set it for the image name the manifests use (image-name in deploy.yml)?"
         { echo 'applied<<EOF'; printf '%s' "$applied"; echo EOF; } >>"$GITHUB_OUTPUT"
         if [[ $WAIT == true ]]; then
           while IFS=$'\t' read -r wns obj; do

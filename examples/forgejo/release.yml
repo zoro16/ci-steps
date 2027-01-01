@@ -2,6 +2,8 @@
 # commit from Play's internal track to production, then creates the Forgejo release (release/github uses Forgejo's
 # API there). AppGallery: Forgejo can't download another run's artifacts, so submit the draft cd.yml uploaded in
 # AppGallery Connect, or re-run cd.yml's stores job with release/appgallery submit: 'true'.
+# The tag must be the X.Y.Z of that build, which is fixed inside it. Nothing here compares them (on GitHub,
+# mobile-release.yml does): look at the version in Play's internal track before you tag.
 # Protect the tags (Settings > Tags) so only release managers create them.
 name: release
 on: {push: {tags: ['v*']}}

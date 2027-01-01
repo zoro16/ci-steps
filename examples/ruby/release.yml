@@ -14,7 +14,7 @@ jobs:
       release: true
       environment: release       # optional: a GitHub Environment with required reviewers before publishing
       # gem-host: https://rubygems.pkg.github.com/my-org   # private gems; the default, RubyGems.org, is public
-      # trusted-publisher-role: rg_oidc_akr_...   # RubyGems trusted publishing instead of an API key
     secrets:
-      rubygems-api-key: ${{ secrets.RUBYGEMS_API_KEY }}
+      rubygems-api-key: ${{ secrets.RUBYGEMS_API_KEY }}   # omit for trusted publishing (README)
+      # ssh-key, dependencies-env: as in ci.yml, when the dependencies are private
       notify-webhooks: ${{ secrets.NOTIFY_WEBHOOKS }}   # optional: Slack / Teams / Google Chat / Discord, one per line

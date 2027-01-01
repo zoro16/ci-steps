@@ -138,6 +138,7 @@ jobs:
           APPGALLERY_PACKAGE_NAME: ${{ inputs.appgallery-package-name || inputs.package-name }}
           BUNDLE_ID: ${{ inputs.bundle-id }}
         run: |
+          [[ -n ${STORES//[, ]/} ]] || { echo "::error::stores is empty: nothing would be released"; exit 1; }
           for s in ${STORES//,/ }; do
             case $s in google-play) [[ -n $PACKAGE_NAME ]] || { echo "::error::store $s needs package-name"; exit 1; } ;;
               appgallery) [[ -n $APPGALLERY_PACKAGE_NAME ]] || { echo "::error::store $s needs package-name or appgallery-package-name"; exit 1; } ;;

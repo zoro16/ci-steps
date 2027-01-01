@@ -17,7 +17,7 @@ lock = threading.Lock()
 S = {  # state
     "play_edits": {}, "play_bundles": {}, "play_tracks": {}, "play_next_code": int(os.environ.get("STUB_PLAY_CODE", "103")),
     "asc_uploads": {}, "asc_files": {},
-    "asc_builds": {"b66": {"version": "1.4.0", "build": "66", "state": "INVALID", "polls": 0}}, "asc_versions": {}, "asc_submissions": {}, "asc_groups": {"g1": "Internal QA", "g2": "Partners"},
+    "asc_builds": {"b66": {"version": "1.4.0", "build": "66", "state": "INVALID", "polls": 0}, "mac": {"version": "1.4.0", "build": "103", "state": "VALID", "polls": 9, "platform": "MAC_OS"}}, "asc_versions": {}, "asc_submissions": {}, "asc_groups": {"g1": "Internal QA", "g2": "Partners"},
     "agc_objects": {}, "agc_pkgs": {}, "agc_submit_tries": 0, "agc_submitted": [],
 }
 
@@ -222,7 +222,8 @@ class H(BaseHTTPRequestHandler):
         if path == "/v1/builds" and m == "GET":
             out = []
             for bid, b in S["asc_builds"].items():
-                if b["build"] == q.get("filter[version]") and b["version"] == q.get("filter[preReleaseVersion.version]"):
+                platform = q.get("filter[preReleaseVersion.platform]", b.get("platform", "IOS"))
+                if b["build"] == q.get("filter[version]") and b["version"] == q.get("filter[preReleaseVersion.version]") and b.get("platform", "IOS") == platform:
                     if b["state"] == "PROCESSING":
                         b["polls"] += 1
                         if b["polls"] >= 2:
@@ -241,10 +242,12 @@ class H(BaseHTTPRequestHandler):
             return self.send(204)
         if path == f"/v1/apps/{app['id']}/appStoreVersions" and m == "GET":
             out = [{"type": "appStoreVersions", "id": k, "attributes": {"versionString": v["version"], "appVersionState": v["state"]}}
-                   for k, v in S["asc_versions"].items() if v["version"] == q.get("filter[versionString]")]
+                   for k, v in S["asc_versions"].items() if v["version"] == q.get("filter[versionString]", v["version"]) and v["state"] in q.get("filter[appVersionState]", v["state"]).split(",")]
             return self.send(200, {"data": out})
         if path == "/v1/appStoreVersions" and m == "POST":
             a = body["data"]["attributes"]
+            if any(v["state"] != "READY_FOR_DISTRIBUTION" for v in S["asc_versions"].values()):
+                return self.send(409, {"errors": [{"status": "409", "detail": "You cannot create a new version of the App in the current state."}]})
             vid = f"v{len(S['asc_versions']) + 1}"
             S["asc_versions"][vid] = {"version": a["versionString"], "state": "PREPARE_FOR_SUBMISSION", "releaseType": a.get("releaseType"),
                                       "build": body["data"]["relationships"]["build"]["data"]["id"]}
@@ -255,7 +258,8 @@ class H(BaseHTTPRequestHandler):
             if mv.group(2):
                 v["build"] = body["data"]["id"]
                 return self.send(204)
-            v["releaseType"] = body["data"]["attributes"]["releaseType"]
+            a = body["data"]["attributes"]
+            v["releaseType"], v["version"] = a.get("releaseType", v.get("releaseType")), a.get("versionString", v["version"])
             return self.send(200, {"data": {"type": "appStoreVersions", "id": mv.group(1)}})
         if path == "/v1/reviewSubmissions" and m == "GET":
             states = q.get("filter[state]", "").split(",")

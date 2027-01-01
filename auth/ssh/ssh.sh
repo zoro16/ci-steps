@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Load SSH keys into an ssh-agent for this job, with the servers' host keys pinned, through an ssh config that
 # ~/.ssh/config includes. A key whose comment names a repository gets a host alias of its own, and git rewrites that
-# repository's URLs to it (GIT_CONFIG_* variables, so no git config file changes). auth/cleanup stops the agent,
+# repository's URLs to it (GIT_CONFIG_* variables, so no git config file changes); the same for a key whose comment names
+# an owner, for all of its repositories. auth/cleanup stops the agent,
 # removes the include and blanks the variables.
 # Env: PRIVATE_KEY (one or more keys), KNOWN_HOSTS (known_hosts lines; empty = GitHub's, from its API), GITHUB_TOKEN;
 # CI_STEPS_PW_HOME (tests: the home directory ssh reads, instead of the account's).
@@ -69,18 +70,22 @@ i=0
 seg='[A-Za-z0-9._-]+'
 while read -r type blob comment; do
   i=$((i + 1))
-  c=${comment%.git} user=git port='' repo=''
+  c=${comment%.git} user=git port='' repo='' owner=''
   if [[ $c =~ ^ssh://(($seg)@)?([A-Za-z0-9.-]+)(:([0-9]+))?/($seg(/$seg)+)$ ]]; then
     user=${BASH_REMATCH[2]:-git} h=${BASH_REMATCH[3]} port=${BASH_REMATCH[5]} repo=${BASH_REMATCH[6]}
   elif [[ $c =~ ^(($seg)@)?([A-Za-z0-9.-]+):($seg(/$seg)+)$ ]]; then
     user=${BASH_REMATCH[2]:-git} h=${BASH_REMATCH[3]} repo=${BASH_REMATCH[4]}
+  elif [[ $c =~ ^($seg)@([A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+):($seg)/?$ ]] && ssh-keygen -F "${BASH_REMATCH[2]}" -f "$known" >/dev/null; then
+    # git@github.com:acme, a user's key: for what acme has, and still offered for everything else.
+    user=${BASH_REMATCH[1]} h=${BASH_REMATCH[2]} owner=${BASH_REMATCH[4]}
   fi
   printf '%s %s %s\n' "$type" "$blob" "$comment" >"$dir/key-$i.pub"
   if [[ -z $repo ]]; then
     general+="  IdentityFile $dir/key-$i.pub
 "
     echo "Key $i: for every repository on $hosts (${comment:-no comment})"
-    continue
+    [[ -n $owner ]] || continue
+    repo=$owner/
   fi
   [[ $port == 22 ]] && port=''
   # ssh looks a host key up under HostKeyAlias as it is, without the port.
@@ -103,7 +108,8 @@ ${port:+  Port $port
   rules+=("url.$user@$alias:$repo.insteadOf" "$user@$h:$repo")
   rules+=("url.ssh://$user@$alias/$repo.insteadOf" "ssh://$user@$h${port:+:$port}/$repo")
   rules+=("url.$user@$alias:$repo.insteadOf" "https://$h/$repo")
-  echo "Key $i: deploy key for $h${port:+:$port}/$repo"
+  if [[ -n $owner ]]; then echo "Key $i: https URLs of $h/$owner use it too"
+  else echo "Key $i: deploy key for $h${port:+:$port}/$repo"; fi
 done <<<"$(SSH_AUTH_SOCK=$sock ssh-add -L)"
 
 {

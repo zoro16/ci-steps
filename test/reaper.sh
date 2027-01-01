@@ -91,6 +91,12 @@ else
   [[ $(out failed) == 1 && $(out found) == 2 ]] && said '1 resource(s) could not be removed' && said 'DeleteConflict' \
     && ok "a failed removal fails, counting only the final failures" || bad "failedrm: $(out failed) $(tail -3 "$t/job/log")"
 fi
+# What could not be listed: named, and no clean account when nothing could be, or the session ended halfway.
+if reap denied DRY_RUN=false && [[ $(out unlisted) == 'EC2Instance S3Bucket' ]] && said '::warning::aws-nuke could not list EC2Instance S3Bucket' && grep -qF '**Not listed**' "$t/job/summary"; then
+  ok "types it can't list are named"; else bad "denied: $(out unlisted) $(tail -3 "$t/job/log")"; fi
+! reap expired DRY_RUN=false && said 'session ended during the scan' && ok "a session that ends during the scan fails" || bad "expired: $(tail -2 "$t/job/log")"
+! reap blind && said 'could list nothing' && ok "a role that can list nothing fails" || bad "blind: $(tail -2 "$t/job/log")"
+reap none && [[ -z $(out unlisted) ]] && ! said '::warning' && ok "everything listed: no warning" || bad "none: $(tail -2 "$t/job/log")"
 if reap abort; then bad "aws-nuke's own refusal passed"
 else said 'aws-nuke failed (exit 1)' && said 'blocklisted' && ok "aws-nuke's own refusal fails the step, with its reason" || bad "abort: $(tail -3 "$t/job/log")"; fi
 

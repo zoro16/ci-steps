@@ -65,6 +65,8 @@ if [[ -n $pkg_id ]]; then
     (( $(date +%s) < deadline )) || die "AppGallery still processing package $pkg_id after ${TIMEOUT}s"
     sleep "$POLL"
   done
+else
+  echo "::warning::AppGallery's answer names no package, so whether it could process $name isn't known: look at the draft in AppGallery Connect"
 fi
 
 if [[ ${SUBMIT:-false} == true ]]; then

@@ -144,6 +144,7 @@ runs:
         HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         PLAN_ID: ${{ steps.run.outputs.plan-id }}
         CHANGED: ${{ steps.run.outputs.changed }}
+        TF_VARS: ${{ inputs.tf-vars }}
         GH_TOKEN: ${{ inputs.token }}
       run: '"$GITHUB_ACTION_PATH/comment.sh"'
     # The AWS credentials end with the target: later steps of the job don't get the plan or apply role.

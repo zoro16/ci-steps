@@ -22,7 +22,7 @@ inputs:
     required: false
     default: ''
   revision:
-    description: Manifests commit deploy/manifests wrote (its commit output). Recommended; without it, only the digest tells this deploy apart.
+    description: Manifests commit deploy/manifests wrote (its commit output). Recommended; without it, only the digest tells this deploy apart. Another commit applied in its place counts only with a digest.
     required: false
     default: ''
   reconcile:

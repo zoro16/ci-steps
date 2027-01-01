@@ -53,6 +53,10 @@ on:
         description: Git tag prefix, e.g. api/v in a monorepo; must match the tag-prefix in the GitVersion config.
         type: string
         default: v
+      release-branch:
+        description: Branch a release tag must be on, e.g. main where the default branch is develop. Empty = the default branch.
+        type: string
+        default: ''
       timeout-minutes:
         description: Limit for each job. A job that reaches it stops the run - nothing after it runs, nothing is released.
         type: number
@@ -79,7 +83,7 @@ on:
 # Every job after version runs on !cancelled() && !failure(): the default (success()) would skip the whole rest of
 # the chain once any stage is skipped by an input, while failure() is true after any failure upstream. A job that hits
 # its time limit is neither: its result is cancelled. So each job needs every job before it, and none may be that.
-# No stage job gets a secret or an OIDC token.
+# No stage job gets an OIDC token, or a secret other than those the install needs to read private dependencies.
 jobs:
   version:
     runs-on: ubuntu-latest
@@ -108,7 +112,7 @@ jobs:
         uses: $/version/tag
         with:
           tag-prefix: ${{ inputs.tag-prefix }}
-          ref: refs/heads/${{ github.event.repository.default_branch }}
+          ref: refs/heads/${{ inputs.release-branch || github.event.repository.default_branch }}
       - id: v
         if: github.ref_type != 'tag'
         uses: $/version
@@ -200,11 +204,18 @@ jobs:
           working-directory: ${{ inputs.working-directory }}
           upload-sarif: ${{ inputs.codeql }}
           scanners: ${{ inputs.vuln-scanners }}
+      - if: always()
+        id: names  # two calls in one run may not upload under one name
+        env:
+          DIR: ${{ inputs.working-directory }}
+        run: |
+          d=${DIR#./}; d=${d%/}
+          [[ -z $d || $d == . ]] || echo "suffix=-${d//[^A-Za-z0-9._-]/-}" >>"$GITHUB_OUTPUT"
       # Without code scanning (codeql: false) the reports are kept as an artifact, e.g. for DefectDojo.
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sarif-terraform
+          name: sarif-terraform${{ steps.names.outputs.suffix }}
           path: ${{ runner.temp }}/ci-steps-*/*.sarif
           if-no-files-found: ignore
 

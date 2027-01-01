@@ -35,8 +35,10 @@ base=$out/base
 url="${GITHUB_SERVER_URL:?}/${GITHUB_REPOSITORY:?}"
 basic=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
 mask "$basic"
+# With a user name in it, no insteadOf of auth/ssh takes the URL to SSH, where the key may not read this repository.
+origin=$(git config remote.origin.url) && origin=${origin/#https:\/\//https://x-access-token@}
 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$url/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic" \
-  git fetch -q --no-tags --depth 1 origin "+refs/heads/$BASE_REF:refs/ci-steps/cost-base" || die "could not fetch $BASE_REF"
+  git fetch -q --no-tags --depth 1 "$origin" "+refs/heads/$BASE_REF:refs/ci-steps/cost-base" || die "could not fetch $BASE_REF"
 git worktree add -q --detach "$base" refs/ci-steps/cost-base
 trap 'git worktree remove --force "$base" >/dev/null 2>&1 || true' EXIT
 (cd "$base" && "$bin" breakdown "${args[@]}" --format json --out-file "$out/base.json") || die "infracost failed on $BASE_REF"
@@ -44,11 +46,15 @@ trap 'git worktree remove --force "$base" >/dev/null 2>&1 || true' EXIT
   || die "infracost failed on the pull request"
 
 # A project it could not read (a missing variable, a module it can't fetch) counts as 0, and the exit code is 0 too.
-errors() { jq -r '.projects[]? | .name as $n | .metadata.errors[]? | "\($n): \(.message | tostring | gsub("\n"; " "))"' "$1"; }
+# A diff's errors are the base branch's too (pastErrors): those must not stop the pull request that fixes them.
+errors() {
+  jq -r '.projects[]? | .name as $n | .metadata | (.currentErrors // (if .pastErrors then [] else .errors end))[]?
+    | "\($n): \(.message | tostring | gsub("\n"; " "))"' "$1"
+}
 bad=$(errors "$out/diff.json")
 [[ -z $bad ]] || { echo "$bad"; die "infracost could not price every project: $(head -1 <<<"$bad")"; }
 bad=$(errors "$out/base.json")
-if [[ -n $bad ]]; then echo "$bad"; echo "::warning::infracost could not price every project on $BASE_REF, so the difference is too high: $(head -1 <<<"$bad")"; fi
+if [[ -n $bad ]]; then echo "$bad"; echo "::warning::infracost could not price every project on $BASE_REF, so the difference leaves those projects out, for fail-above too: $(head -1 <<<"$bad")"; fi
 
 total=$(jq -r '.totalMonthlyCost // "0"' "$out/diff.json")
 diff=$(jq -r '.diffTotalMonthlyCost // "0"' "$out/diff.json")

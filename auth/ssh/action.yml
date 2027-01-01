@@ -8,7 +8,8 @@ inputs:
   private-key:
     description: >-
       One or more private keys, PEM or OpenSSH format, without a passphrase (pass a secret). To tie a deploy key to its
-      repository, give it that comment when you create it: ssh-keygen -t ed25519 -C git@github.com:owner/repo.git.
+      repository, give it that comment when you create it: ssh-keygen -t ed25519 -C git@github.com:owner/repo.git. A
+      user's key with the comment git@github.com:owner also serves the https URLs of all that owner's repositories.
     required: true
   known-hosts:
     description: >-

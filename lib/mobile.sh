@@ -51,11 +51,20 @@ web_build() {
 # own_npx TOOL PACKAGE ARGS: npx with the version of TOOL the project depends on. `cordova create` and `cap` guides install
 # the tool globally, where no runner has it: say so, instead of npx's "canceled due to missing packages".
 own_npx() {
-  local tool=$1 package=$2; shift 2
-  npx --no-install "$tool" --version >/dev/null 2>&1 \
-    || die "$tool is not among the project's dependencies: add it (npm install --save-dev $package) and commit package.json and the lockfile"
+  local tool=$1 package=$2 out; shift 2
+  out=$(npx --no-install "$tool" --version 2>&1) || {  # the tool may be there and stop at the project's config: show why
+    echo "$out"
+    [[ ! -e node_modules/.bin/$tool ]] || die "$tool --version failed (its message is above)"
+    die "$tool is not among the project's dependencies: add it (npm install --save-dev $package) and commit package.json and the lockfile"
+  }
   echo "+ npx $tool $*"
   npx --no-install "$tool" "$@"
+}
+
+# has_project PLATFORM DIR: DIR holds a Gradle or an Xcode project.
+has_project() {
+  if [[ $1 == android ]]; then compgen -G "$2/*.gradle*" >/dev/null || [[ -f $2/gradlew ]]
+  else compgen -G "$2/*.xcodeproj" >/dev/null; fi
 }
 
 # mobile_prepare PLATFORM FRAMEWORK WEB_BUILD: make the native project for PLATFORM (android | ios) buildable. Needs the
@@ -64,6 +73,11 @@ own_npx() {
 mobile_prepare() {
   local platform=$1 framework=$2 dir
   if [[ $platform == android ]]; then dir=$(android_dir "$framework"); else dir=$(ios_dir "$framework"); fi
+  # A project that is generated (not committed) isn't generated into a directory that exists: Expo isn't asked to, and
+  # Cordova takes the platform for one it has added.
+  if [[ $framework == expo || $framework == cordova ]] && [[ -d $dir ]] && ! has_project "$platform" "$dir"; then
+    die "$dir exists but has no $platform project in it, so $framework wouldn't generate one. Did build-files put a file there? Put it beside package.json and name it in the app's config (Expo: android.googleServicesFile, ios.googleServicesFile; Cordova: <resource-file>)."
+  fi
   case $framework in
     capacitor) web_build "$3"; own_npx cap @capacitor/cli sync "$platform" ;;
     cordova) web_build "$3"; own_npx cordova cordova prepare "$platform" ;;

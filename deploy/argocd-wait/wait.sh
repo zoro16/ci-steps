@@ -31,18 +31,24 @@ while :; do
   case $code in 401|403|404) die "$APP: Argo CD answered $code ($(head -c 300 "$body")): check the token, its RBAC (applications, get) and the application name" ;; esac
   if [[ $code == 200 ]]; then
     app=$(<"$body")
-    if $first; then before=$(jq -r "$key"' (.status.history // [])[-1] // {} | key' <<<"$app"); first=false; fi
+    # Unless a sync ended between the start and this first answer: then that may be ours already.
+    if $first; then
+      before=$(jq -r --arg t0 "$started" "$key"' if (.status.operationState.finishedAt // "") >= $t0 then "" else (.status.history // [])[-1] // {} | key end' <<<"$app")
+      first=false
+    fi
     # Verdict: ok | failed:<why> | wait, plus a one-line state for the log.
-    # This deploy is in the synced state once Argo CD synced this commit, or ran a sync that finished after we began
-    # waiting (it skipped straight to a newer commit) and deployed something else than what was there. Health before that belongs to the previous deploy, and
-    # summary.images also lists old ReplicaSets, so neither counts on its own.
+    # This deploy is in the synced state once Argo CD synced this commit. With a digest, which shows that the change is
+    # in it, also after a sync that finished after we began waiting: with a revision (Argo CD skipped straight to a newer
+    # commit) it must have deployed something else than what was there; without one the image may have changed with no
+    # commit. Health before that belongs to the previous deploy, and summary.images also lists old ReplicaSets, so
+    # neither counts on its own.
     read -r verdict state < <(jq -r --arg d "$DIGEST" --arg r "$REVISION" --arg t0 "$started" --arg b "$before" "$key"'
       def at($r): .revision == $r or any(.revisions[]?; . == $r);
       .status as $s
       | ($s.sync.status // "?") as $sync | ($s.health.status // "?") as $health
       | ($s.sync // {} | key) as $rev | ($s.operationState // {}) as $op
       | (($r != "" and (($s.sync // {} | at($r)) or any($s.history[]?; at($r))))
-         or (($op.finishedAt // "") >= $t0 and ($op.syncResult // {} | key) != $b)) as $ours
+         or ($d != "" and ($op.finishedAt // "") >= $t0 and ($r == "" or ($op.syncResult // {} | key) != $b))) as $ours
       | ($d == "" or any($s.summary.images[]?; contains($d))) as $image
       | (if $ours and $sync == "Synced" and $health == "Healthy" and $image then "ok"
          elif $ours and $sync == "Synced" and $health == "Degraded" then "failed:Degraded"

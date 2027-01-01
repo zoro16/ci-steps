@@ -16,4 +16,5 @@ jobs:
       # registry-index: sparse+https://cargo.example.com/index/   # a private registry instead of crates.io
     secrets:
       cargo-token: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+      # ssh-key, dependencies-env: as in ci.yml, when the dependencies are private
       notify-webhooks: ${{ secrets.NOTIFY_WEBHOOKS }}   # optional: Slack / Teams / Google Chat / Discord, one per line

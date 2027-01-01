@@ -1,4 +1,4 @@
-# Copy to .github/workflows/ci.yml in a React Native / Expo (or Capacitor, Cordova, Flutter, native) app: every pull
+# Copy to .github/workflows/ci.yml in a React Native / Expo (or Capacitor, Cordova, native) app: every pull
 # request runs the stages (JS lint and type check, Jest, Android Lint and JVM tests, CodeQL, scans) and builds both
 # apps unsigned (Android) and for the simulator (iOS), so a broken native build fails the PR. No secrets, unless
 # the app needs files the repository doesn't hold or private packages.
@@ -12,3 +12,7 @@ jobs:
     with:
       platforms: android,ios
       # e2e-command: npx detox build -c android.emu.release && npx detox test -c android.emu.release
+    # secrets:
+    #   build-files: ${{ secrets.BUILD_FILES }}                 # .env, google-services.json ...: README, "Files for the build"
+    #   ssh-key: ${{ secrets.DEPENDENCIES_SSH_KEY }}            # private dependencies: README, "Private dependencies"
+    #   dependencies-env: ${{ secrets.DEPENDENCIES_ENV }}

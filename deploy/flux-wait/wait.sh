@@ -179,8 +179,9 @@ while :; do
       | ($ks.status.lastAppliedRevision // "") as $applied_full | ($applied_full | hex) as $applied
       | ($ks.status.lastAttemptedRevision | hex) as $attempted
       | cond($ks; "Ready") as $kr
-      # This deploy is applied once Flux applied this commit, or another one after the wait began.
-      | ($r == "" or ($applied != "" and ($applied | startswith($r))) or ($rev0 != "" and $applied_full != $rev0)) as $ours
+      # This deploy is applied once Flux applied this commit, or another one after the wait began. That one may be older
+      # than ours: only a digest shows that our change is in it.
+      | ($r == "" or ($applied != "" and ($applied | startswith($r))) or ($d != "" and $rev0 != "" and $applied_full != $rev0)) as $ours
       | ($kr.status == "True" and current($ks)) as $ks_ready
       # The Kustomizations it applies: Ready, and on the same commit when they read the same source.
       | [$kids[] | . as $c | cond($c; "Ready") as $cr | (src($c) == src($ks)) as $same

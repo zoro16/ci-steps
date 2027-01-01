@@ -2,7 +2,8 @@
 # (Play internal track, TestFlight, the AppGallery draft). release.yml next to this file later promotes these very
 # builds. Each build number is the commit count on main (plus build-number-offset): keep main's history linear and
 # never rewrite it. Store the secrets in an environment (here: stores). If you limit it, allow the branch main and the
-# tags v*, because release.yml runs on the tag. NOTIFY_WEBHOOKS must be a repository secret: that job has no environment.
+# tags v*, because release.yml runs on the tag. NOTIFY_WEBHOOKS, BUILD_FILES, DEPENDENCIES_ENV and DEPENDENCIES_SSH_KEY must be
+# repository secrets: the jobs that read them have no environment.
 name: cd
 on: {push: {branches: [main]}}
 # One upload at a time, in order: build numbers only go up. Without queue: max GitHub keeps only the newest waiting run,
@@ -20,7 +21,7 @@ jobs:
       # huawei-flavor: huawei       # a flavor without Google Play services, for AppGallery
       # testflight-groups: QA
     secrets:
-      android-keystore: ${{ secrets.ANDROID_KEYSTORE }}                   # base64 -w0 upload.jks
+      android-keystore: ${{ secrets.ANDROID_KEYSTORE }}                   # base64 <upload.jks | tr -d '\n'
       android-keystore-password: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       android-key-alias: ${{ secrets.ANDROID_KEY_ALIAS }}
       play-service-account-json: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}

@@ -64,6 +64,10 @@ on:
         description: Git tag prefix, e.g. api/v in a monorepo; must match the tag-prefix in the GitVersion config.
         type: string
         default: v
+      release-branch:
+        description: Branch a release tag must be on, e.g. main where the default branch is develop. Empty = the default branch.
+        type: string
+        default: ''
       timeout-minutes:
         description: Limit for each job. A job that reaches it stops the run - nothing after it runs, nothing is released.
         type: number
@@ -93,7 +97,7 @@ on:
 # Every job after version runs on !cancelled() && !failure(): the default (success()) would skip the whole rest of
 # the chain once any stage is skipped by an input, while failure() is true after any failure upstream. A job that hits
 # its time limit is neither: its result is cancelled. So each job needs every job before it, and none may be that.
-# No stage job gets a secret or an OIDC token.
+# No stage job gets an OIDC token, or a secret other than those the install needs to read private dependencies.
 jobs:
   version:
     runs-on: ubuntu-latest
@@ -122,7 +126,7 @@ jobs:
         uses: $/version/tag
         with:
           tag-prefix: ${{ inputs.tag-prefix }}
-          ref: refs/heads/${{ github.event.repository.default_branch }}
+          ref: refs/heads/${{ inputs.release-branch || github.event.repository.default_branch }}
       - id: v
         if: github.ref_type != 'tag'
         uses: $/version
@@ -249,11 +253,18 @@ jobs:
           working-directory: ${{ inputs.working-directory }}
           upload-sarif: ${{ inputs.codeql }}
           scanners: ${{ inputs.vuln-scanners }}
+      - if: always()
+        id: names  # two calls in one run may not upload under one name
+        env:
+          DIR: ${{ inputs.working-directory }}
+        run: |
+          d=${DIR#./}; d=${d%/}
+          [[ -z $d || $d == . ]] || echo "suffix=-${d//[^A-Za-z0-9._-]/-}" >>"$GITHUB_OUTPUT"
       # Without code scanning (codeql: false) the reports are kept as an artifact, e.g. for DefectDojo.
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sarif-node
+          name: sarif-node${{ steps.names.outputs.suffix }}
           path: ${{ runner.temp }}/ci-steps-*/*.sarif
           if-no-files-found: ignore
 
@@ -264,6 +275,8 @@ jobs:
     timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
       contents: read
+    outputs:
+      artifact: npm-package${{ steps.names.outputs.suffix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -275,16 +288,28 @@ jobs:
       - uses: $/setup/node
         with:
           working-directory: ${{ inputs.working-directory }}
+          cache: 'false'
       - name: pack
         working-directory: ${{ inputs.working-directory }}
         env:
           VERSION: ${{ needs.version.outputs.semver }}
         run: |
+          # npm runs prepublishOnly for npm publish in the project only, and this package is published from the release job.
+          if jq -e '.scripts | has("prepublishOnly") and (has("prepack") or has("prepare") | not)' package.json >/dev/null; then
+            echo "::error::package.json builds in prepublishOnly, which npm pack doesn't run: the package would lack its build output. Call the script prepack: npm runs that for pack and for publish."
+            exit 1
+          fi
           npm version "$VERSION" --no-git-tag-version --allow-same-version >/dev/null
           mkdir -p "$RUNNER_TEMP/dist" && npm pack --pack-destination "$RUNNER_TEMP/dist"
+      - id: names  # two calls in one run may not upload under one name
+        env:
+          DIR: ${{ inputs.working-directory }}
+        run: |
+          d=${DIR#./}; d=${d%/}
+          [[ -z $d || $d == . ]] || echo "suffix=-${d//[^A-Za-z0-9._-]/-}" >>"$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: npm-package
+          name: npm-package${{ steps.names.outputs.suffix }}
           path: ${{ runner.temp }}/dist/*.tgz
           if-no-files-found: error
 
@@ -302,7 +327,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: npm-package
+          name: ${{ needs.package.outputs.artifact }}
           path: ${{ runner.temp }}/dist
       - id: pkg
         run: |

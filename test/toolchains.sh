@@ -17,7 +17,7 @@ case "$*" in "${FAIL:-none}"*) echo "error: could not download the toolchain" >&
 FAKE
 printf '#!/bin/sh\necho "rustc 1.90.0 (an older one)"\n' >"$work/bin/rustc"
 # shellcheck disable=SC2016 # $REPORT is for the fake
-printf '#!/bin/sh\ncat "$REPORT"\n' >"$work/bin/dotnet"
+printf '#!/bin/sh\ncat "$REPORT"; exit "${LIST_RC:-0}"\n' >"$work/bin/dotnet"
 chmod +x "$work/bin/"*
 
 # The setup step's script, as the runner runs it (bash -e -o pipefail).

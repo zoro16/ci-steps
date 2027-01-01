@@ -13,24 +13,37 @@ if [[ -n ${PRIVATE_KEY//[[:space:]]/} ]]; then
   echo "ssh=default" >>"$GITHUB_OUTPUT"
 fi
 
+# plain NAME VALUE: no secret, so it isn't masked. The runner replaces a masked value wherever it stands, and drops every job
+# output that has it: with "acme" masked, bundle-id com.acme.shop never reaches the next job.
+plain() {
+  [[ $2 =~ ^(true|false|[0-9]+)$ || $1 =~ ([Uu]ser|USER)([Nn]ame|NAME)?$ ]] || [[ $1 == GO* && $2 != *@* ]]
+}
+# parts VALUE: the secrets inside a value, which some tools print alone: a long token, the password of user:password, of a
+# URL or of Username=x;Password=y.
+parts() {
+  {
+    grep -oE '[A-Za-z0-9_-]{20,}' <<<"$1"
+    sed -nE 's/^[^:/ ]+:([^/ ][^ ]*)$/\1/p; s#^.*://[^:/@ ]*:([^@/ ]+)@.*$#\1#p' <<<"$1"
+    grep -oiE '(password|token|secret)=[^;&[:space:]]+' <<<"$1" | sed 's/^[^=]*=//'
+  } | awk 'length($0) >= 6 && !seen[$0]++' || true
+}
+
 n=0 mounts=''
 while IFS= read -r line; do
   line=${line%$'\r'}
   [[ -n ${line//[[:space:]]/} && $line != '#'* ]] || continue
   n=$((n + 1))
   # The line itself stays out of the message: it may be a token.
-  [[ $line =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.+)$ ]] || die "dependencies-env: entry $n isn't NAME=value"
+  [[ $line =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.+)$ ]] || die "dependencies-env: entry $n isn't NAME=value (a name has letters, digits and _ only)"
   name=${BASH_REMATCH[1]} value=${BASH_REMATCH[2]}
-  # A token inside a value (user:token, Username=x;Password=token) is printed alone by some tools.
-  mask "$(grep -oE '[A-Za-z0-9_-]{20,}' <<<"$value" || true)"
+  secret=true
+  if plain "$name" "$value"; then secret=false; else mask "$value"$'\n'"$(parts "$value")"; fi
   if [[ ${DOCKER_BUILD:-} == true ]]; then
-    mask "$value"
     d=$(state_dir)/build-secrets
     (umask 077 && mkdir -p "$d" && printf '%s' "$value" >"$d/$name")
     mounts+="$name=$d/$name"$'\n'
-  else
-    export_secret "$name" "$value"
-  fi
+  elif [[ $secret == true ]]; then export_secret "$name" "$value"
+  else export_var "$name" "$value"; fi
   echo "Variable $name"
 done <<<"${DEPENDENCIES_ENV:-}"
 if [[ -n $mounts ]]; then
@@ -44,8 +57,10 @@ while IFS= read -r line; do
   line=${line%$'\r'}
   [[ -n ${line//[[:space:]]/} && $line != '#'* ]] || continue
   n=$((n + 1))
-  [[ $line =~ ^([A-Za-z0-9_./@+-]+)=([A-Za-z0-9+/]+=*)$ ]] || die "files: entry $n isn't path=base64 (base64 on one line: base64 <file | tr -d '\\n')"
+  [[ $line =~ ^([^=]+)=([A-Za-z0-9+/]+=*)$ ]] || die "files: entry $n isn't path=base64 (base64 on one line: base64 <file | tr -d '\\n')"
   path=${BASH_REMATCH[1]} data=${BASH_REMATCH[2]}
+  name='[A-Za-z0-9_./@+-]'  # spaces only inside: ios/My App/GoogleService-Info.plist
+  [[ $path =~ ^$name([A-Za-z0-9_./@+\ -]*$name)?$ ]] || die "files: the path of entry $n has a character other than letters, digits, spaces and _ . / @ + -"
   case /$path/ in
     //* | */../* | */.git/*) die "files: '$path' must be a path inside the project" ;;
   esac

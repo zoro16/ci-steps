@@ -41,7 +41,7 @@ argocd() {
   local rev=$1 i=0 f; shift
   rm -rf "$work/frames"; mkdir "$work/frames"
   for f in "$@"; do i=$((i + 1)); echo "$f" >"$work/frames/$i.json"; done
-  env PATH="$work/bin:$PATH" FRAMES="$work/frames" SERVER=https://argocd.example.test TOKEN=t APP=web DIGEST="$D" REVISION="$rev" TIMEOUT=60 APP_NAMESPACE='' \
+  env PATH="$work/bin:$PATH" FRAMES="$work/frames" SERVER=https://argocd.example.test TOKEN=t APP=web DIGEST="${DIGEST-$D}" REVISION="$rev" TIMEOUT=60 APP_NAMESPACE='' \
     GITHUB_OUTPUT="$work/out" GITHUB_STEP_SUMMARY=/dev/null "$root/deploy/argocd-wait/wait.sh" >"$work/log" 2>&1
 }
 past=2020-01-01T00:00:00Z later=2099-01-01T00:00:00Z
@@ -53,6 +53,12 @@ if argocd "$R" "$before" "$(app OutOfSync Healthy "$NEW" "$OLD" "$NEW" $past Run
   pass "argocd-wait: a newer commit, synced in its place"; else fail "argocd newer: $(tail -3 "$work/log")"; fi
 if argocd '' "$(app OutOfSync Healthy "$R" "$OLD" "$R" $past Running)" "$(app Synced Healthy "$R" "$R" "$R" $later)"; then
   pass "argocd-wait: no revision given, a sync that was running when it began"; else fail "argocd digest only: $(tail -3 "$work/log")"; fi
+# Without a commit (argocd app set, Image Updater): only the image changes. And a sync that ended before the first answer.
+if argocd '' "$before" "$(app Synced Healthy "$OLD" "$OLD" "$OLD" $later)"; then pass "argocd-wait: no revision given, the same commit with another image"; else fail "argocd, no commit: $(tail -3 "$work/log")"; fi
+if argocd '' "$(app Synced Healthy "$R" "$R" "$R" $later)" && argocd "$R" "$(app Synced Healthy "$NEW" "$NEW" "$NEW" $later)"; then
+  pass "argocd-wait: a sync that ended before the first answer"; else fail "argocd, quick sync: $(tail -3 "$work/log")"; fi
+DIGEST='' refused "argocd-wait: another commit, and no digest to show that ours is in it" 'no more frames' argocd "$R" "$before" "$(app Synced Healthy "$NEW" "$NEW" "$NEW" $later)"
+if DIGEST='' argocd "$R" "$before" "$(app Synced Healthy "$R" "$R" "$R" $later)"; then pass "argocd-wait: this commit, without a digest"; else fail "argocd, revision only: $(tail -3 "$work/log")"; fi
 several() { jq --arg x "$OLD" '.status |= (.sync |= (.revisions = [$x, .revision] | del(.revision)) | .history |= map(.revisions = [$x, .revision] | del(.revision))
   | .operationState.syncResult |= (.revisions = [$x, .revision] | del(.revision)))' <<<"$1"; }
 if argocd "$R" "$(several "$before")" "$(several "$(app Synced Healthy "$R" "$R" "$R" $later)")" && grep -qx "revision=$OLD,$R" "$work/out"; then
@@ -69,8 +75,10 @@ cat >"$work/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
 case "$*" in
   login*) cat >/dev/null ;;
-  "compose ps"*) for ((i = 1; i <= ${CONTAINERS:-1}; i++)); do echo "c$i"; done ;;
-  *Config.Image*) echo "$RUNS" ;;
+  "compose ps"*) for ((i = 1; i <= ${CONTAINERS:-1}; i++)); do echo "c$i"; done
+    [[ -z ${LEFT:-} || $3 != -*a* ]] || echo left ;;  # a container of docker compose run, listed with -a only
+  *compose.oneoff*) [[ "$*" == *left ]] && echo True || echo False ;;
+  *Config.Image*) [[ "$*" == *left ]] && echo old || echo "$RUNS" ;;
   inspect*) echo x >>"$CALLS"; i=$(wc -l <"$CALLS"); read -ra s <<<"$STATES"; ((i <= ${#s[@]})) || i=${#s[@]}
     echo "${s[i - 1]%:*} ${s[i - 1]#*:} 2026-01-01T00:00:0${s[i - 1]#*:}Z" ;;
   logs*) echo "a log line" ;;
@@ -96,9 +104,26 @@ refused "ci-steps-agent: a container that crashes and is restarted" 'not healthy
 refused "ci-steps-agent: a container that stops" 'container is exited' agent 'running:0 running:0 exited:0'
 refused "ci-steps-agent: a compose file with another image" 'image: ${IMAGE_WEB}' agent healthy:0 RUNS=docker.io/library/nginx:1
 refused "ci-steps-agent: no container" 'started no container' agent healthy:0 CONTAINERS=0
+if agent healthy:0 LEFT=1; then pass "ci-steps-agent: a container that docker compose run left isn't the service"; else fail "agent, one-off: $(cat "$work/log")"; fi
+refused "ci-steps-agent: and doesn't stand in for it" 'started no container' agent healthy:0 CONTAINERS=0 LEFT=1
 refused "ci-steps-agent: one of two containers is unhealthy" 'container is unhealthy' agent 'healthy:0 unhealthy:0' CONTAINERS=2
 if agent 'running:0' HEALTH_TIMEOUT=6; then pass "ci-steps-agent: a short HEALTH_TIMEOUT still works"; else fail "agent short: $(cat "$work/log")"; fi
 rm "$work/bin/curl" "$work/bin/docker" "$work/bin/sed"
+
+# --- deploy/gce: what it says when the deployer's permissions don't reach
+cat >"$work/bin/gcloud" <<'FAKE'
+#!/bin/sh
+case "$*" in
+  *add-metadata*) [ -z "$NO_SET" ] || { echo "ERROR: Required 'iam.serviceAccounts.actAs' permission" >&2; exit 1; } ;;
+  *) echo "$SAYS" >&2; exit 1 ;;
+esac
+FAKE
+chmod +x "$work/bin/gcloud"
+gce() { env PATH="$work/bin:$PATH" PROJECT=p ZONE=z INSTANCES=vm-1 SERVICE=web IMAGE="$image" METHOD=agent TIMEOUT=0 NO_SET='' GITHUB_OUTPUT="$work/out" GITHUB_STEP_SUMMARY=/dev/null "$@" "$root/deploy/gce/deploy.sh" >"$work/log" 2>&1; }
+refused "deploy/gce: no permission to set metadata" 'iam.serviceAccounts.actAs on the service account it runs as' gce NO_SET=1
+refused "deploy/gce: no permission to read the report" "can't be read: needs compute.instances.getGuestAttributes" gce SAYS="ERROR: - Required 'compute.instances.getGuestAttributes' permission for 'projects/p/zones/z/instances/vm-1'"
+refused "deploy/gce: no report: gcloud's last answer" "last answer: ERROR: guest attributes are disabled" gce SAYS="ERROR: guest attributes are disabled"
+rm "$work/bin/gcloud"
 
 # --- vuln-scan/node with Yarn 1: the exit code is the sum of the severities, whatever --level says
 awk '/^      run: \|/ { on = 1; next } on { sub(/^        /, ""); print }' "$root/vuln-scan/node/action.yml" >"$work/step.sh"
@@ -154,6 +179,9 @@ fine='{"projects": [{"name": "web", "metadata": {}}], "totalMonthlyCost": "10", 
 broken='{"projects": [{"name": "web", "metadata": {"errors": [{"code": 1, "message": "no value for\nvariable region"}]}}], "totalMonthlyCost": "0", "diffTotalMonthlyCost": "0"}'
 if cost "$fine" "$fine" && ! grep -q '^::warning' "$work/log"; then pass "cost/terraform: every project priced"; else fail "cost: $(cat "$work/log")"; fi
 refused "cost/terraform: a project that can't be read isn't free" 'could not price every project: web: no value for variable region' cost "$fine" "$broken"
+past='{"projects": [{"name": "web", "metadata": {"pastErrors": [{"message": "x"}], "errors": [{"message": "Diff baseline error: x"}]}}], "totalMonthlyCost": "10", "diffTotalMonthlyCost": "0"}'
+if cost "$broken" "$past"; then pass "cost/terraform: the base branch's error, which a diff lists too, doesn't fail the pull request"; else fail "cost, past error: $(cat "$work/log")"; fi
+refused "cost/terraform: an error of both branches does" 'could not price every project: web: y' cost "$broken" "$(jq -c '.projects[0].metadata.currentErrors = [{message: "y"}]' <<<"$past")"
 if cost "$broken" "$fine" && grep -q '^::warning::infracost could not price every project on main' "$work/log"; then pass "cost/terraform: on the base branch, a warning"; else fail "cost base: $(cat "$work/log")"; fi
 
 if (( fails )); then echo "$fails check(s) failed"; exit 1; fi

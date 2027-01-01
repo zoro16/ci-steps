@@ -1,6 +1,6 @@
 #!/bin/sh
 # Fake aws-nuke for test/reaper.sh, printing what aws-nuke v3 (libnuke) prints: resource-types lists a few types; run
-# copies its arguments and config to FAKE and plays SCENARIO (dry, none, many, removed, failedrm, abort).
+# copies its arguments and config to FAKE and plays SCENARIO (dry, none, many, removed, failedrm, abort, denied, expired, blind).
 case $1 in
   resource-types)
     printf '%-58s %s\n' ACMCertificate 'native resource' EC2Instance 'native resource' IAMOpenIDConnectProvider 'native resource' \
@@ -17,6 +17,14 @@ case $SCENARIO in
   abort)
     echo 'time="2026-12-29T10:00:00Z" level=error msg="you are trying to nuke an account with the alias \"acme-prod\", but it is blocklisted"'
     exit 1 ;;
+  denied|expired|blind)
+    why=AccessDenied; [ "$SCENARIO" != expired ] || why=ExpiredToken
+    for type in S3Bucket EC2Instance S3Bucket; do
+      printf '%s\n' 'time="2026-12-29T10:00:00Z" level=error msg="listing failed:\n    operation error: api error '"$why"': no" error="'"$why"'" owner=eu-central-1 resource_type='"$type"
+    done
+    [ "$SCENARIO" = blind ] && echo 'Scan complete: 0 total, 0 nukeable, 0 filtered.' || echo 'Scan complete: 9 total, 0 nukeable, 9 filtered.'
+    echo 'No resource to delete.'
+    exit 0 ;;
   none)
     echo 'Scan complete: 9 total, 0 nukeable, 9 filtered.'
     echo 'No resource to delete.'

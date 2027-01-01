@@ -42,17 +42,22 @@ jq -nc --arg id "$id" --arg service "$SERVICE" --arg image "$IMAGE" '{id: $id, s
 
 for vm in "${vms[@]}"; do
   gcloud compute instances add-metadata "$vm" --project "$PROJECT" --zone "$ZONE" \
-    --metadata-from-file "ci-steps-deploy-$SERVICE=$value" >/dev/null || die "$vm: could not set metadata (needs compute.instances.setMetadata)"
+    --metadata-from-file "ci-steps-deploy-$SERVICE=$value" >/dev/null || die "$vm: could not set metadata (gcloud's message is above; needs compute.instances.setMetadata on the VM, and iam.serviceAccounts.actAs on the service account it runs as)"
   echo "$vm: asked to run $IMAGE as $SERVICE ($id)"
 done
 
 # The agent writes guest attribute ci-steps/<service> = "<deploy-id> running|ok|failed: <reason>".
-deadline=$((SECONDS + TIMEOUT)) pending=("${vms[@]}") failed=0
+deadline=$((SECONDS + TIMEOUT)) pending=("${vms[@]}") failed=0 err=$(mktemp) said=''
 while (( ${#pending[@]} )); do
   left=()
   for vm in "${pending[@]}"; do
     report=$(gcloud compute instances get-guest-attributes "$vm" --project "$PROJECT" --zone "$ZONE" \
-      --query-path "ci-steps/$SERVICE" --format json 2>/dev/null | jq -r '.[0].value // ""' || true)
+      --query-path "ci-steps/$SERVICE" --format json 2>"$err" | jq -r '.[0].value // ""' || true)
+    # No report yet is an error too. This one doesn't go away:
+    if grep -q "Required '[^']*getGuestAttributes' permission" "$err"; then
+      die "$vm: asked to run the image, but its report can't be read: needs compute.instances.getGuestAttributes ($(tr '\n' ' ' <"$err"))"
+    fi
+    [[ ! -s $err ]] || said="; gcloud's last answer: $(tr '\n' ' ' <"$err")"
     case $report in
       "$id ok") echo "$vm: $SERVICE is running $IMAGE" ;;
       "$id failed"*) echo "::error::$vm: ${report#"$id "}"; failed=1 ;;
@@ -62,7 +67,7 @@ while (( ${#pending[@]} )); do
   pending=(${left[@]+"${left[@]}"})
   (( ${#pending[@]} )) || break
   if (( SECONDS >= deadline )); then
-    die "no report after ${TIMEOUT}s from: ${pending[*]} (is the ci-steps agent running there, with guest attributes enabled?)"
+    die "no report after ${TIMEOUT}s from: ${pending[*]} (is the ci-steps agent running there, with guest attributes enabled?$said)"
   fi
   sleep 5
 done

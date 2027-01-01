@@ -11,3 +11,6 @@ jobs:
     with:
       language: go
       working-directory: .       # where the project lives
+    # secrets:
+    #   ssh-key: ${{ secrets.DEPENDENCIES_SSH_KEY }}            # private dependencies: README, "Private dependencies"
+    #   dependencies-env: ${{ secrets.DEPENDENCIES_ENV }}

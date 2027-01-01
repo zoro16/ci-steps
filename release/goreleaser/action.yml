@@ -10,7 +10,7 @@ inputs:
   goreleaser-version:
     description: GoReleaser version, or a range (~> v2, latest) for the newest that ci-steps pins.
     required: false
-    default: v2.20.6
+    default: v2.20.7
   args:
     description: GoReleaser arguments.
     required: false

@@ -17,4 +17,5 @@ jobs:
       # token that may write packages (a classic personal access token with write:packages, not the job's own token)
     secrets:
       nuget-api-key: ${{ secrets.NUGET_API_KEY }}
+      # ssh-key, dependencies-env: as in ci.yml, when the dependencies are private
       notify-webhooks: ${{ secrets.NOTIFY_WEBHOOKS }}   # optional: Slack / Teams / Google Chat / Discord, one per line

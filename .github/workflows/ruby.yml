@@ -5,7 +5,7 @@ name: ruby
 #     ruby:
 #       uses: zoro16/ci-steps/.github/workflows/ruby.yml@v1
 #       permissions: {contents: write, id-token: write, actions: read, security-events: write}
-#       with: {release: ${{ github.ref_type == 'tag' }}, trusted-publisher-role: rg_oidc_akr_…}
+#       with: {release: ${{ github.ref_type == 'tag' }}}
 on:
   workflow_call:
     inputs:
@@ -34,7 +34,7 @@ on:
         type: string
         default: https://rubygems.org
       trusted-publisher-role:
-        description: RubyGems trusted publisher role token (rg_oidc_akr_…), for trusted publishing.
+        description: An OIDC API key role of RubyGems (rg_oidc_akr_…), to use instead of a trusted publisher. Empty = the trusted publisher set up on the gem.
         type: string
         default: ''
       release:
@@ -61,6 +61,10 @@ on:
         description: Git tag prefix, e.g. api/v in a monorepo; must match the tag-prefix in the GitVersion config.
         type: string
         default: v
+      release-branch:
+        description: Branch a release tag must be on, e.g. main where the default branch is develop. Empty = the default branch.
+        type: string
+        default: ''
       timeout-minutes:
         description: Limit for each job. A job that reaches it stops the run - nothing after it runs, nothing is released.
         type: number
@@ -90,7 +94,7 @@ on:
 # Every job after version runs on !cancelled() && !failure(): the default (success()) would skip the whole rest of
 # the chain once any stage is skipped by an input, while failure() is true after any failure upstream. A job that hits
 # its time limit is neither: its result is cancelled. So each job needs every job before it, and none may be that.
-# No stage job gets a secret or an OIDC token.
+# No stage job gets an OIDC token, or a secret other than those the install needs to read private dependencies.
 jobs:
   version:
     runs-on: ubuntu-latest
@@ -119,7 +123,7 @@ jobs:
         uses: $/version/tag
         with:
           tag-prefix: ${{ inputs.tag-prefix }}
-          ref: refs/heads/${{ github.event.repository.default_branch }}
+          ref: refs/heads/${{ inputs.release-branch || github.event.repository.default_branch }}
       - id: v
         if: github.ref_type != 'tag'
         uses: $/version
@@ -229,11 +233,18 @@ jobs:
           working-directory: ${{ inputs.working-directory }}
           upload-sarif: ${{ inputs.codeql }}
           scanners: ${{ inputs.vuln-scanners }}
+      - if: always()
+        id: names  # two calls in one run may not upload under one name
+        env:
+          DIR: ${{ inputs.working-directory }}
+        run: |
+          d=${DIR#./}; d=${d%/}
+          [[ -z $d || $d == . ]] || echo "suffix=-${d//[^A-Za-z0-9._-]/-}" >>"$GITHUB_OUTPUT"
       # Without code scanning (codeql: false) the reports are kept as an artifact, e.g. for DefectDojo.
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sarif-ruby
+          name: sarif-ruby${{ steps.names.outputs.suffix }}
           path: ${{ runner.temp }}/ci-steps-*/*.sarif
           if-no-files-found: ignore
 
@@ -244,6 +255,8 @@ jobs:
     timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
       contents: read
+    outputs:
+      artifact: gem${{ steps.names.outputs.suffix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -263,9 +276,15 @@ jobs:
           version: ${{ needs.version.outputs.semver }}
           working-directory: ${{ inputs.working-directory }}
           dry-run: 'true'
+      - id: names  # two calls in one run may not upload under one name
+        env:
+          DIR: ${{ inputs.working-directory }}
+        run: |
+          d=${DIR#./}; d=${d%/}
+          [[ -z $d || $d == . ]] || echo "suffix=-${d//[^A-Za-z0-9._-]/-}" >>"$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: gem
+          name: gem${{ steps.names.outputs.suffix }}
           path: ${{ steps.gem.outputs.gem }}
           if-no-files-found: error
 
@@ -283,13 +302,13 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: gem
+          name: ${{ needs.package.outputs.artifact }}
           path: ${{ runner.temp }}/gem
       - id: gem
         run: |
           set -- "$RUNNER_TEMP"/gem/*.gem
           echo "file=$1" >>"$GITHUB_OUTPUT"
-      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+      - uses: ruby/setup-ruby@c04864c8440636611d91260c6d4f607989d5d39e # v1.351.0
         with:
           ruby-version: ruby
       - uses: $/release/gem

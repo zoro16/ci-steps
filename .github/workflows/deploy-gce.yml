@@ -34,7 +34,7 @@ on:
         type: string
         required: true
       service-account:
-        description: Service account to impersonate (compute.instances.setMetadata and get on the VMs). Empty = direct Workload Identity access.
+        description: Service account to impersonate; what it needs is in the README ("Compute Engine VMs without SSH"). Empty = direct Workload Identity access.
         type: string
         default: ''
       project:
@@ -54,7 +54,7 @@ on:
         type: string
         required: true
       method:
-        description: agent (needs compute.instances.setMetadata) or iap-ssh (needs iap.tunnelResourceAccessor + compute.osAdminLogin on the VMs).
+        description: agent (needs compute.instances.setMetadata and getGuestAttributes on the VMs) or iap-ssh (needs iap.tunnelResourceAccessor + compute.osAdminLogin). Both need iam.serviceAccountUser on the service account the VMs run as.
         type: string
         default: agent
       compose-dir:

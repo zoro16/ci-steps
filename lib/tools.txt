@@ -59,11 +59,11 @@ sum rustup-init 1.29.3 linux-arm64 9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfa
 sum rustup-init 1.29.3 darwin-amd64 bc107f1fb0228de7fa32413c89c1b305cea9cd256e94b01150cd054128145429
 sum rustup-init 1.29.3 darwin-arm64 63752a1919a3a4793173ec70f8f212621a7ce38ba6a246095984482f4de20f9f
 
-tool cosign v3.1.5 https://github.com/sigstore/cosign/releases/download/{version}/cosign-{os}-{arch} - https://github.com/sigstore/cosign/releases/download/{version}/cosign_checksums.txt
-sum cosign v3.1.5 linux-amd64 912502def4baf810eaf36b210a4f51e1da214f9f6d664e2a9a2154cfc67ee0d6
-sum cosign v3.1.5 linux-arm64 516893301e9ec0f2594edfcf8f943ec3b3ba96f3aad2b507eff2b71e644e5fca
-sum cosign v3.1.5 darwin-amd64 8b6133ebdaf1e5c50df1eb4602d242a0581b63bbcf5fff3883148781cba71403
-sum cosign v3.1.5 darwin-arm64 35cfceffe68448019f75bcbb2c470045ee2f4264cf5ad6d564f08f327f97d13f
+tool cosign v3.1.7 https://github.com/sigstore/cosign/releases/download/{version}/cosign-{os}-{arch} - https://github.com/sigstore/cosign/releases/download/{version}/cosign_checksums.txt
+sum cosign v3.1.7 linux-amd64 51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe
+sum cosign v3.1.7 linux-arm64 c84ae4e7cf6e53144927a255cc74f160d737d916332d2e78eec681ec33b90977
+sum cosign v3.1.7 darwin-amd64 95e7b4de8ede9874d7e3550e80ba792341490fa6ad33b8dd704dec9fa86943b6
+sum cosign v3.1.7 darwin-arm64 b631fe3891235e5359c0564b789b958862b36cb16ef476954caac7e57c150522
 
 tool gitversion 7.0.2 https://github.com/GitTools/GitVersion/releases/download/{version}/gitversion-{os:linux,osx}{musl:-musl,}-{arch:x64,arm64}-{version}.tar.gz gitversion github:GitTools/GitVersion
 sum gitversion 7.0.2 linux-amd64 5daa10b4c58f18f26d85e3c35435b926f180f60feb910d4cf59993231135044b
@@ -73,11 +73,11 @@ sum gitversion 7.0.2 darwin-arm64 d6b460701a0c5205527450f940a8d2b40aac84c9bfab71
 sum gitversion 7.0.2 linux-musl-amd64 ea78bd17c59004b7b0df6c364a4cfa24bcfad4a435f355e0d067ec14f6e5e66e
 sum gitversion 7.0.2 linux-musl-arm64 0b363c81953278c58fd3710f7aca3f36b9ebdb4df1cf8b935c385c5b52b285f1
 
-tool goreleaser v2.20.6 https://github.com/goreleaser/goreleaser/releases/download/{version}/goreleaser_{os:Linux,Darwin}_{arch:x86_64,arm64}.tar.gz goreleaser https://github.com/goreleaser/goreleaser/releases/download/{version}/checksums.txt
-sum goreleaser v2.20.6 linux-amd64 73322553fcadde34cb79b8f889d97f08065d9eb33d54aa99a14500fd3c3def02
-sum goreleaser v2.20.6 linux-arm64 c2186d626995175f51927d895e2a596dd2cf9da3be076349a39a20e7e0562b1b
-sum goreleaser v2.20.6 darwin-amd64 64c2561f29dd66931444e6ffbf83db00b64c7993ea03b9080c7840f94957a3e8
-sum goreleaser v2.20.6 darwin-arm64 461c96edf8f158459abb0bdcbdbb1ee68e63fd1fc211081c6a30cd9005bb3fe7
+tool goreleaser v2.20.7 https://github.com/goreleaser/goreleaser/releases/download/{version}/goreleaser_{os:Linux,Darwin}_{arch:x86_64,arm64}.tar.gz goreleaser https://github.com/goreleaser/goreleaser/releases/download/{version}/checksums.txt
+sum goreleaser v2.20.7 linux-amd64 64e922d54505a8ac65e01b8d494833092c28310c49f4601a41a9d5bc7cda8553
+sum goreleaser v2.20.7 linux-arm64 afd3adc9721a82a754d79bb0f5e9c985dd763e76b08fa055fcca4e3630585672
+sum goreleaser v2.20.7 darwin-amd64 fa7a72b3d16ecedace04b1dbdf0a339ea75c817eb036b3701e4476a0c67b8942
+sum goreleaser v2.20.7 darwin-arm64 30d38311cc19305a727cba6f2ead250202d9e8842b26ff84d73b4a047e0d62fe
 
 tool buildx v0.39.1 https://github.com/docker/buildx/releases/download/{version}/buildx-{version}.{os}-{arch} - https://github.com/docker/buildx/releases/download/{version}/checksums.txt
 sum buildx v0.39.1 linux-amd64 903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4

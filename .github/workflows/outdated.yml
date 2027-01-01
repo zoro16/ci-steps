@@ -1,0 +1,21 @@
+name: outdated
+# Every week: is a pinned tool or scanner image a month behind? A failed run mails the owner. Dependabot bumps the
+# actions; a tool is bumped with test/tools.sh print NAME VERSION.
+on:
+  schedule: [{cron: '23 5 * * 1'}]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pins:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: test/outdated.sh | tee -a "$GITHUB_STEP_SUMMARY"

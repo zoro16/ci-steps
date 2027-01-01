@@ -17,6 +17,10 @@ inputs:
     description: Private registry for installs, e.g. https://npm.pkg.github.com. Set NODE_AUTH_TOKEN in the env (e.g. via auth/vault).
     required: false
     default: ''
+  cache:
+    description: Restore and save npm's cache. false for a build that is released, so that nothing another job left in the cache gets into it.
+    required: false
+    default: 'true'
 outputs:
   package-manager:
     description: npm | pnpm | yarn | yarn-berry
@@ -47,7 +51,7 @@ runs:
       with:
         node-version: ${{ steps.detect.outputs.version }}
         node-version-file: ${{ steps.detect.outputs.version-file }}
-        cache: ${{ steps.detect.outputs.pm == 'npm' && 'npm' || '' }}
+        cache: ${{ steps.detect.outputs.pm == 'npm' && inputs.cache == 'true' && 'npm' || '' }}
         cache-dependency-path: ${{ steps.detect.outputs.lockfile }}
         registry-url: ${{ inputs.registry-url }}
         package-manager-cache: 'false'

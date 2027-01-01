@@ -81,6 +81,14 @@ refuse_older() {
     die "$OVERLAY already runs $now, newer than $TAG: nothing was changed. An older run finished late or was run again, or $now was released before this repository had release tags (then tag it on main: README, \"A project that already has versions\"). To go back to $TAG on purpose, deploy it without refuse-older (deploy.yml) or change $k."
   fi
 }
+# An entry that isn't there yet is added. That is right for an image's first deploy, and it is all that a wrong name does:
+# Kustomize and a chart ignore an entry that matches nothing, and the old image goes on running.
+if [[ $helm == true ]]; then
+  [[ $(yq "$vpath | type" "$k") == '!!map' ]] \
+    || echo "::warning::$OVERLAY had no $NAME: it was added. If the chart reads its image from another key, nothing changes: set the name (image-name in deploy.yml) to that key."
+elif [[ $(yq '[.images[]? | select(.name == strenv(NAME))] | length' "$k") == 0 ]]; then
+  echo "::warning::${k##*/} had no images entry for $NAME: it was added. If the manifests call the image something else, nothing changes: set the name (image-name in deploy.yml) to what stands after image: there, without the tag."
+fi
 msg=${MESSAGE:-"deploy $NAME ${TAG:-${DIGEST:-$NEW_NAME}} to $OVERLAY"}
 # commit_change: edit and commit. Returns 1 only when the overlay already says this; any error ends the job (an edit
 # that silently failed must not look like "nothing to deploy").

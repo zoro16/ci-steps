@@ -41,7 +41,7 @@ echo "app-id=$app" >>"$GITHUB_OUTPUT"
 
 # find_build: sets build / build_state for VERSION (BUILD_NUMBER); empty when App Store Connect doesn't list it yet.
 find_build() {
-  asc GET "$api/v1/builds?filter%5Bapp%5D=$app&filter%5Bversion%5D=$(q "$BUILD_NUMBER")&filter%5BpreReleaseVersion.version%5D=$(q "$VERSION")&limit=1" \
+  asc GET "$api/v1/builds?filter%5Bapp%5D=$app&filter%5Bversion%5D=$(q "$BUILD_NUMBER")&filter%5BpreReleaseVersion.version%5D=$(q "$VERSION")&filter%5BpreReleaseVersion.platform%5D=IOS&limit=1" \
     || die "find build $VERSION ($BUILD_NUMBER): $(api_error)"
   build=$(jq -r '.data[0].id // empty' <<<"$API_BODY") build_state=$(jq -r '.data[0].attributes.processingState // empty' <<<"$API_BODY")
 }
@@ -63,13 +63,15 @@ wait_valid() {
 }
 
 if [[ $MODE == upload ]]; then
+  did='uploaded to TestFlight'
   [[ -f ${FILE:-} && $FILE == *.ipa ]] || die "mode upload needs file, a .ipa"
   find_build
   case $build_state in FAILED|INVALID)
     die "App Store Connect rejected build $VERSION ($BUILD_NUMBER) before: $build_state - see the email Apple sent. It takes no second upload with the same number: raise build-number." ;;
   esac
   if [[ -n $build ]]; then
-    echo "App Store Connect already has $VERSION ($BUILD_NUMBER) (a re-run?): not uploading again"
+    did='was in App Store Connect already: nothing was uploaded'
+    echo "::warning::App Store Connect already has build $VERSION ($BUILD_NUMBER), so nothing was uploaded. After a re-run of the same commit that is the same app; otherwise raise build-number (build-number-offset in mobile.yml)."
   elif [[ ${UPLOADER:-api} == altool ]]; then
     command -v xcrun >/dev/null || die "uploader altool needs macOS (xcrun)"
     keys=$(mktemp -d "$(state_dir)/asc.XXXXXX") && cp "$key" "$keys/AuthKey_$KEY_ID.p8"
@@ -147,7 +149,7 @@ if [[ $MODE == upload ]]; then
       done
     fi
   fi
-  { echo "### App Store Connect"; echo; echo "\`$BUNDLE_ID\` $VERSION ($BUILD_NUMBER) uploaded to TestFlight"; } >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
+  { echo "### App Store Connect"; echo; echo "\`$BUNDLE_ID\` $VERSION ($BUILD_NUMBER) $did"; } >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
   exit 0
 fi
 
@@ -157,6 +159,19 @@ wait_valid present
 echo "build-id=$build" >>"$GITHUB_OUTPUT"
 asc GET "$api/v1/apps/$app/appStoreVersions?filter%5BversionString%5D=$(q "$VERSION")&filter%5Bplatform%5D=IOS" || die "find version $VERSION: $(api_error)"
 version_id=$(jq -r '.data[0].id // empty' <<<"$API_BODY")
+state=$(jq -r '.data[0].attributes.appVersionState // .data[0].attributes.appStoreState // empty' <<<"$API_BODY")
+if [[ -z $version_id ]]; then
+  # An app has one version open for editing at a time: a new app's 1.0, or one that was rejected or withdrawn. Apple
+  # refuses a second one, so that one gets this number, as when you edit it in App Store Connect.
+  asc GET "$api/v1/apps/$app/appStoreVersions?filter%5BappVersionState%5D=PREPARE_FOR_SUBMISSION,DEVELOPER_REJECTED,REJECTED,METADATA_REJECTED,INVALID_BINARY&filter%5Bplatform%5D=IOS" \
+    || die "find an open version: $(api_error)"
+  version_id=$(jq -r '.data[0].id // empty' <<<"$API_BODY") was=$(jq -r '.data[0].attributes.versionString // empty' <<<"$API_BODY")
+  if [[ -n $version_id ]]; then
+    asc PATCH "$api/v1/appStoreVersions/$version_id" "$(jq -cn --arg id "$version_id" --arg v "$VERSION" '{data: {type: "appStoreVersions", id: $id, attributes: {versionString: $v}}}')" \
+      || die "rename App Store version $was, which is open, to $VERSION: $(api_error)"
+    echo "::notice::App Store version $was was open for editing: it is $VERSION now, with the texts and screenshots it had"
+  fi
+fi
 if [[ -z $version_id ]]; then
   body=$(jq -cn --arg v "$VERSION" --arg r "$RELEASE_TYPE" --arg app "$app" --arg b "$build" '{data: {type: "appStoreVersions",
     attributes: {platform: "IOS", versionString: $v, releaseType: $r},
@@ -165,7 +180,6 @@ if [[ -z $version_id ]]; then
   version_id=$(jq -er .data.id <<<"$API_BODY") || die "no appStoreVersion id"
   echo "created App Store version $VERSION"
 else
-  state=$(jq -r '.data[0].attributes.appVersionState // .data[0].attributes.appStoreState // empty' <<<"$API_BODY")
   case $state in
     READY_FOR_SALE|READY_FOR_DISTRIBUTION|PENDING_DEVELOPER_RELEASE|PROCESSING_FOR_DISTRIBUTION|PROCESSING_FOR_APP_STORE|ACCEPTED)
       die "App Store version $VERSION is already $state: release a new version number" ;;
