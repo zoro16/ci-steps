@@ -3,7 +3,7 @@
 # Follows what its inventory lists: the Kustomizations and HelmReleases it applies (and theirs, a few levels down), and
 # their Deployments, StatefulSets and DaemonSets. Reads Flux's objects with kubectl (the job's kubeconfig): get on them,
 # and on the workloads, is enough; RECONCILE=true also annotates the source, the Kustomization and HELM_RELEASE, which
-# needs patch.
+# needs get and patch (kubectl reads an object before it patches it).
 # Env: KUSTOMIZATION, HELM_RELEASE ([namespace/]name, default namespace flux-system), DIGEST, REVISION, RECONCILE,
 # TIMEOUT.
 # shellcheck source=lib/common.sh
@@ -68,7 +68,7 @@ if [[ $RECONCILE == true ]]; then
   for t in "${targets[@]}"; do
     read -r res ns name <<<"$t"
     k annotate --overwrite "$res" "$name" -n "$ns" "reconcile.fluxcd.io/requestedAt=$now" >/dev/null \
-      || die "reconcile: annotating ${res%%.*}/$name in $ns failed ($(head -c 300 "$err" | tr '\n' ' ')): reconcile needs patch on it"
+      || die "reconcile: annotating ${res%%.*}/$name in $ns failed ($(head -c 300 "$err" | tr '\n' ' ')): reconcile needs get and patch on it"
   done
   echo "Asked Flux to reconcile $src_kind $src_ns/$src_name, Kustomization $KS_NS/$KS_NAME${HELM_RELEASE:+ and HelmRelease $HR_NS/$HR_NAME}"
 fi

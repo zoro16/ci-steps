@@ -12,7 +12,7 @@ jobs:
     permissions: {contents: write, id-token: write, actions: read, security-events: write}
     with:
       release: true
-      environment: release       # optional: a GitHub Environment with required reviewers before publishing
+      environment: release       # a GitHub Environment: limit it to the tags v* and keep the tokens in it (README, "Who can release")
       # nuget-source: https://nuget.pkg.github.com/my-org/index.json   # private packages; the key is then a
       # token that may write packages (a classic personal access token with write:packages, not the job's own token)
     secrets:

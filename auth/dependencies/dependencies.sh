@@ -24,9 +24,13 @@ plain() {
 }
 # parts VALUE: the secrets inside a value, which some tools print alone: a long token, the password of user:password, of a
 # URL or of Username=x;Password=y.
+# In a URL without credentials and in Username=, long names are usual (acme-engineering-platform): only with a digit, as
+# the token in a URL's path has.
 parts() {
+  local url='[A-Za-z][A-Za-z0-9+.-]*://[^@;[:space:]]+(;|[[:space:]]|$)' user='([Uu]ser([Nn]ame)?|[Uu]id)=[^;&[:space:]]*'
   {
-    grep -oE '[A-Za-z0-9_-]{20,}' <<<"$1"
+    sed -E "s#$url# #g; s#$user# #g" <<<"$1" | grep -oE '[A-Za-z0-9_-]{20,}'
+    grep -oE "$url|$user" <<<"$1" | grep -oE '[A-Za-z0-9_-]{20,}' | grep '[0-9]'
     sed -nE 's/^[^:/ ]+:([^/ ][^ ]*)$/\1/p; s#^.*://[^:/@ ]*:([^@/ ]+)@.*$#\1#p' <<<"$1"
     grep -oiE '(password|token|secret)=[^;&[:space:]]+' <<<"$1" | sed 's/^[^=]*=//'
   } | awk 'length($0) >= 6 && !seen[$0]++' || true

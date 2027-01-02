@@ -197,6 +197,36 @@ chmod -x "$repo/scripts/tf"
 no "a driver that isn't executable is named" 'not executable' terraform/run.sh "${main_env[@]}" REPORT="$work/report.md" COMMAND=apply PLAN_ID=abc123
 chmod +x "$repo/scripts/tf"
 
+# A cancel (the time limit does the same; its shortest is 30 seconds): Terraform (here a script of that name, started by the driver) gets one interrupt, and the
+# driver ends by itself.
+cp "$repo/scripts/tf" "$work/tf.keep"
+printf '#!/bin/sh\n"%s/terraform"; echo "driver rc $?" >>"%s/stopped"; exit 4\n' "$work" "$work" >"$repo/scripts/tf"
+cat >"$work/terraform" <<'FAKE'
+#!/bin/bash
+d=$(dirname "$0") n=0
+trap 'n=$((n + 1))' INT
+echo up >"$d/up"
+for _ in $(seq 600); do
+  sleep 0.1
+  if ((n > 0)); then sleep 1.5; echo "interrupts $n, lock released" >>"$d/stopped"; exit 1; fi
+done
+FAKE
+chmod +x "$work/terraform"
+stopped() { # TIME_LIMIT, then "cancel" for the INT GitHub sends to the step's process
+  rm -f "$work/up" "$work/stopped"
+  # python3: a background job of a script starts with INT ignored, and no shell can undo that for its children.
+  : >"$work/out"; : >"$CALLS"
+  (cd "$repo" && exec env "${base_env[@]}" "${main_env[@]}" REPORT="$work/report.md" COMMAND=apply PLAN_ID=abc123 TIME_LIMIT="$1" \
+    python3 -I -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execv(sys.argv[1], sys.argv[1:])' "$root/deploy/terraform/run.sh") >"$work/log" 2>&1 & local job=$!
+  if [[ ${2:-} == cancel ]]; then
+    for _ in $(seq 50); do [[ ! -f $work/up ]] || break; sleep 0.1; done
+    kill -INT "$job"
+  fi
+  ! wait "$job" && [[ $(cat "$work/stopped" 2>/dev/null) == 'interrupts 1, lock released'* ]] && grep -q '^::warning title=Terraform stopped::' "$work/log"
+}
+if stopped 60 cancel && grep -q 'the job was cancelled' "$work/log"; then pass "a cancelled apply: Terraform is asked once, and releases the lock"; else fail "cancel: $(cat "$work/stopped" "$work/log" 2>&1 | tail -5)"; fi
+cp "$work/tf.keep" "$repo/scripts/tf"
+
 echo "== plan comments and reviewed plans"
 pr7="{\"number\": 7, \"merged_at\": \"2026-12-27T10:00:00Z\", \"merge_commit_sha\": \"$merge\", \"head\": {\"sha\": \"$head\", \"ref\": \"change/it\", \"repo\": {\"full_name\": \"o/r\"}}, \"base\": {\"ref\": \"main\"}, \"user\": {\"login\": \"alice\"}}"
 commit() { printf '{"sha": "%s", "author": {"login": "%s"}, "committer": {"login": "%s"}}' "$@"; }

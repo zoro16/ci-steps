@@ -34,7 +34,9 @@ inputs:
     required: false
     default: urn:ietf:params:oauth:token-type:jwt
   github-audience:
-    description: Audience of the GitHub OIDC JWT, which the IdP's federation trust expects.
+    description: >-
+      Audience of the GitHub OIDC JWT, which the IdP's federation trust expects: for Entra ID usually
+      api://AzureADTokenExchange.
     required: false
     default: ''
   audience:
@@ -47,6 +49,12 @@ inputs:
     default: ''
   scope:
     description: Space-separated scopes, e.g. api://app/.default for Entra ID.
+    required: false
+    default: ''
+  extra-fields:
+    description: >-
+      More form fields for the token request, name=value per line, e.g. connector_id=github for Dex, or
+      subject_issuer=github for Keycloak's exchange of other issuers' tokens. Not for secrets.
     required: false
     default: ''
   env-name:
@@ -77,5 +85,6 @@ runs:
         AUDIENCE: ${{ inputs.audience }}
         RESOURCE: ${{ inputs.resource }}
         SCOPE: ${{ inputs.scope }}
+        EXTRA_FIELDS: ${{ inputs.extra-fields }}
         ENV_NAME: ${{ inputs.env-name }}
       run: '"$GITHUB_ACTION_PATH/exchange.sh"'

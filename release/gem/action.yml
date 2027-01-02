@@ -30,6 +30,12 @@ inputs:
     description: Prebuilt .gem file to push as is (no version rewrite, no build). Used by the Ruby standard pipeline.
     required: false
     default: ''
+  name:
+    description: >-
+      Name the prebuilt gem must have. Set it when another job built it: that job ran the dependencies' code, and the
+      token may cover other gems too. Empty = not checked.
+    required: false
+    default: ''
   dry-run:
     description: Build without pushing.
     required: false
@@ -51,6 +57,7 @@ runs:
         HOST: ${{ inputs.host }}
         DRY_RUN: ${{ inputs.dry-run }}
         PREBUILT: ${{ inputs.gem }}
+        NAME: ${{ inputs.name }}
         ROLE: ${{ inputs.trusted-publisher-role }}
       run: |
         source "$GITHUB_ACTION_PATH/../../lib/common.sh"
@@ -77,6 +84,10 @@ runs:
         if [[ -n $PREBUILT ]]; then
           [[ -f $PREBUILT ]] || die "no such gem: $PREBUILT"
           named "$PREBUILT"
+          if [[ -n $NAME ]]; then  # its own metadata: that decides what is pushed, not the file's name
+            is=$(tar -xOf "$PREBUILT" metadata.gz | gzip -dc | sed -n 's/^name: *//p' | head -1 | tr -d "\"'") || is=''
+            [[ $is == "$NAME" ]] || die "$PREBUILT is the gem '$is', not $NAME: nothing was pushed"
+          fi
           echo "gem=$(realpath "$PREBUILT")" >>"$GITHUB_OUTPUT"
           push "$PREBUILT"
           exit 0

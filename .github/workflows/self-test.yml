@@ -249,15 +249,47 @@ jobs:
           working-directory: .ci-steps-fixtures/history/app
           scanners: vuln
           upload-sarif: 'false'
-      - name: all four gates must have failed
+      # What git log doesn't show: a file that .gitattributes marks -diff, and a line typed while a conflict was resolved.
+      - name: make repos with a secret behind -diff and one in a merge commit
+        run: |
+          g() { git -C "$r" -c user.name=t -c user.email=t@example.test "$@"; }
+          leak() { echo "aws_access_key_id = AKIA$(tr -dc 'A-Z2-7' </dev/urandom | head -c 16)"; }
+          r=.ci-steps-fixtures/nodiff && mkdir -p "$r" && g init -q -b main && echo 'config.ini -diff' >"$r/.gitattributes" && g add -A && g commit -qm init
+          leak >"$r/config.ini" && g add -A && g commit -qm leak && g rm -q config.ini && g commit -qm cleanup
+          r=.ci-steps-fixtures/merged && mkdir -p "$r" && g init -q -b main && echo base >"$r/f" && g add -A && g commit -qm init
+          g checkout -qb side && echo side >"$r/f" && g commit -qam side && g checkout -q main && echo main >"$r/f" && g commit -qam main
+          g merge side || true
+          leak >"$r/f" && g add -A && g commit -qm merge
+          echo DS-0002 >"$r/.trivyignore" && printf 'FROM scratch\nUSER root\n' >"$r/Dockerfile"
+      - id: nodiff
+        continue-on-error: true
+        uses: ./vuln-scan/common
+        with:
+          working-directory: .ci-steps-fixtures/nodiff
+          scanners: vuln
+          upload-sarif: 'false'
+      - id: merged
+        continue-on-error: true
+        uses: ./vuln-scan/common
+        with:
+          working-directory: .ci-steps-fixtures/merged
+          scanners: misconfig
+          upload-sarif: 'false'
+      - name: what .trivyignore hides is listed, and both secrets are in the reports
+        run: |
+          jq -e '[.Results[]?.ExperimentalModifiedFindings[]?.Finding.ID] == ["DS-0002"]' "$RUNNER_TEMP/ci-steps-scan/trivy-ignored.json"
+          jq -e '[.runs[].results[].partialFingerprints.commitSha | length] == [40]' "$RUNNER_TEMP/ci-steps-scan/gitleaks.sarif"
+      - name: all six gates must have failed
         env:
           VULN: ${{ steps.vuln.outcome }}
           LEAK: ${{ steps.leak.outcome }}
           SUBHISTORY: ${{ steps.subhistory.outcome }}
           LICENSE: ${{ steps.license.outcome }}
+          NODIFF: ${{ steps.nodiff.outcome }}
+          MERGED: ${{ steps.merged.outcome }}
         run: |
-          [[ $VULN == failure && $LEAK == failure && $SUBHISTORY == failure && $LICENSE == failure ]] \
-            || { echo "vuln=$VULN leak=$LEAK subhistory=$SUBHISTORY license=$LICENSE"; exit 1; }
+          [[ $VULN == failure && $LEAK == failure && $SUBHISTORY == failure && $LICENSE == failure && $NODIFF == failure && $MERGED == failure ]] \
+            || { echo "vuln=$VULN leak=$LEAK subhistory=$SUBHISTORY license=$LICENSE nodiff=$NODIFF merged=$MERGED"; exit 1; }
 
   release-github:
     runs-on: ubuntu-latest
@@ -911,6 +943,17 @@ jobs:
       - uses: ./unit-test/rust
         with:
           working-directory: .ci-steps-fixtures/cdylib
+      # A crate for another registry (here crates.io's index under another name), packaged without its token.
+      - run: |
+          d=.ci-steps-fixtures/acme && mkdir -p "$d/src" && touch "$d/src/lib.rs"
+          printf '[workspace]\n[package]\nname = "ci-steps-acme"\nversion = "0.1.0"\nedition = "2021"\ndescription = "x"\nlicense = "MIT"\npublish = ["acme"]\n[dependencies]\ncfg-if = { version = "1", registry = "acme" }\n' >"$d/Cargo.toml"
+          CARGO_REGISTRIES_ACME_INDEX=sparse+https://index.crates.io/ cargo generate-lockfile --manifest-path "$d/Cargo.toml"
+      - uses: ./release/crate
+        with:
+          working-directory: .ci-steps-fixtures/acme
+          version: 1.2.3
+          registry-index: sparse+https://index.crates.io/
+          dry-run: 'true'
       # release/crate rewrites Cargo.toml: publish from a copy.
       - run: rm -rf .ci-steps-fixtures/rust && mkdir -p .ci-steps-fixtures && cp -r "$WD" .ci-steps-fixtures/rust && rm -rf .ci-steps-fixtures/rust/target
       - id: pub

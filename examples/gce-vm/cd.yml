@@ -5,6 +5,8 @@
 # The provider must trust each job's environment: README, "GCP: Workload Identity per environment".
 name: cd
 on: {push: {branches: [main]}}
+# One run at a time, in order: the last one to write a VM's metadata wins, and an older run must not be that one.
+concurrency: {group: cd, cancel-in-progress: false, queue: max}
 jobs:
   image:
     uses: zoro16/ci-steps/.github/workflows/docker.yml@v1

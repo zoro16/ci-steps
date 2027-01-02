@@ -3,6 +3,7 @@
 # that exists already must be of TARGET's commit: then this is a re-run, and there is nothing to do.
 # shellcheck source=lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../lib/common.sh"
+FILES=${FILES:-}  # bash 5 stops at ${X//a/} of an unset X
 [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]] || die "not a semver: '$VERSION'"
 tag="$PREFIX$VERSION"
 echo "tag=$tag" >>"$GITHUB_OUTPUT"
@@ -53,9 +54,9 @@ if [[ ${DRY_RUN:-false} == true ]]; then
   echo "dry run: would create release $tag at $TARGET on $(forge)"
   url=''
 elif [[ $(forge) == github ]]; then
-  url='' at='' want=$TARGET
-  if found=$(gh release view "$tag" --json url,targetCommitish --jq '"\(.url) \(.targetCommitish)"' 2>/dev/null); then
-    url=${found%% *} at=${found#* }
+  url='' at='' want=$TARGET draft=false
+  if found=$(gh release view "$tag" --json url,targetCommitish,isDraft --jq '"\(.url) \(.isDraft) \(.targetCommitish)"' 2>/dev/null); then
+    read -r url draft at <<<"$found"
   fi
   # The tag says which commit was released: an annotated one is an object of its own, which names the commit.
   ref=$(gh_get "repos/$GH_REPO/git/ref/tags/$tag" '"\(.object.type) \(.object.sha)"')
@@ -71,7 +72,11 @@ elif [[ $(forge) == github ]]; then
   elif [[ $at =~ $sha_re ]]; then
     same_commit "draft release $tag" "$at"  # a draft has no tag yet
   fi
-  if [[ -n $url ]]; then
+  if [[ -n $url && $draft == true && ${DRAFT:-false} != true ]]; then
+    # With files, gh makes a draft, uploads, then publishes: a run that was killed in between leaves the draft.
+    [[ -z ${FILES//[[:space:]]/} ]] || die "release $tag is a draft: an earlier run stopped while it uploaded the files, or someone made it by hand. Nothing is published. Delete the draft and run this again, or add what is missing and publish it yourself: $url"
+    echo "::warning::release $tag is a draft, so it isn't published: $url"
+  elif [[ -n $url ]]; then
     echo "::notice::release $tag already exists, skipping"
   else
     args=(--target "$TARGET" --title "$tag" --generate-notes)

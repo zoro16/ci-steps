@@ -486,6 +486,20 @@ version_tags() {
 # the tree, so release/docker-promote finds the image CD built for exactly this content.
 tree_tag() { local t; t=$(git rev-parse 'HEAD^{tree}') && echo "tree-$t"; }
 
+# trivy_suppressed REPORT WHAT: list what .trivyignore hides in WHAT. Trivy's table names only the vulnerabilities among
+# it, so an accepted misconfiguration or licence would go unnoticed. REPORT: JSON made with --show-suppressed.
+trivy_suppressed() {
+  local rows n row
+  rows=$(jq -r '[.Results[]? | .Target as $t | .ExperimentalModifiedFindings[]? | .Finding as $f
+    | "\(.Type) \($f.ID // $f.VulnerabilityID // $f.Name // $f.RuleID // "?") (\($f.Severity // "?")) in \($f.PkgName // $t)"] | unique[]' "$1" 2>/dev/null) || {
+    echo "::warning::could not read what .trivyignore hides in $2"; return 0; }
+  [[ -n $rows ]] || return 0
+  n=$(grep -c . <<<"$rows")
+  echo "hidden by .trivyignore in $2:"; echo "$rows"
+  echo "::notice title=Ignored findings::.trivyignore hides $n finding(s) in $2: $(head -10 <<<"$rows" | paste -sd, - | sed 's/,/, /g')$( ((n <= 10)) || echo ', …')"
+  { echo "### Hidden by .trivyignore in \`$2\`"; echo; while IFS= read -r row; do echo "- $row"; done <<<"$rows"; echo; } >>"$GITHUB_STEP_SUMMARY"
+}
+
 # Report the vulnerabilities in a Trivy JSON report (run without --ignore-unfixed) that have no fixed version: the
 # gate's ignore-unfixed keeps them from failing the build, so list them per package as a warning, in the log and in
 # the step summary. A package whose CVEs stay here (will_not_fix, end_of_life) is one to replace. Adds the count to

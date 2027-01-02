@@ -15,13 +15,13 @@ cat >"$work/bin/npm" <<'FAKE'
 #!/bin/sh
 echo "$*" >>"$CALLS"
 case $1 in
-  -v) echo 11.6.0 ;;
+  -v) echo "${NPM:-11.6.0}" ;;
   version) jq --arg v "$2" '.version = $v' package.json >p && mv p package.json ;;
   view) [ "$3" != dist.integrity ] || { [ -n "$THERE" ] && echo "$THERE"; exit; }
     case $SEEN in public|private) echo "$2" ;; missing) echo "npm error code E404" >&2; exit 1 ;; *) echo "npm error code ETIMEDOUT" >&2; exit 1 ;; esac ;;
   access) case $SEEN in public|private) echo "$4: $SEEN" ;; *) echo "npm error code E404" >&2; exit 1 ;; esac ;;
   pack) echo "> x@1.2.3 prepack"; echo built; [ -n "$PACKED" ] && echo "$PACKED" >"$3/x-1.2.3.tgz" ;;  # the package's scripts print too
-  publish) [ -z "$PUBLISH_FAILS" ] || { echo "npm error You cannot publish over the previously published versions: 1.2.3." >&2; exit 1; } ;;
+  publish | stage) [ -z "$PUBLISH_FAILS" ] || { echo "npm error You cannot publish over the previously published versions: 1.2.3." >&2; exit 1; } ;;
 esac
 FAKE
 chmod +x "$work/bin/npm"
@@ -48,6 +48,18 @@ refused() {  # NAME TEXT [VAR=value...]
 }
 
 manifest @acme/x
+# Staged: npm stage publish with the same arguments, by an npm that has it, and the summary says who has to act.
+staged() { publish STAGED=true "$@"; }
+if staged && grep -qx 'install -g --silent npm@11.21.3' "$work/calls" && grep -qx 'stage publish --registry https://registry.example.test --tag latest' "$work/calls" && ! grep -q '^publish' "$work/calls" \
+  && grep -q 'waits for a maintainer' "$work/log" && grep -q 'until a maintainer approves it' "$work/summary"; then pass "staged: npm stage publish"; else fail "staged: $(cat "$work/log" "$work/calls")"; fi
+if staged NPM=11.15.0 && ! grep -q '^install' "$work/calls"; then pass "staged: npm 11.15 has it"; else fail "staged, npm 11.15: $(cat "$work/calls")"; fi
+if staged PUBLISH_FAILS=1; then fail "staged twice: passed"; elif grep -q 'the version is taken: approve it' "$work/log"; then pass "staged: a version that is staged already"; else fail "staged twice: $(cat "$work/log")"; fi
+if publish REGISTRY=https://registry.npmjs.org && grep -q '^::warning title=npm tokens::' "$work/log" && publish && ! grep -q 'title=npm tokens' "$work/log" && staged REGISTRY=https://registry.npmjs.org && ! grep -q 'title=npm tokens' "$work/log"; then
+  pass "a token on npmjs.com: a warning that direct publishing ends; not elsewhere, nor staged"; else fail "token warning: $(cat "$work/log")"; fi
+# A tarball from another job: the package it is must be the one this repository has.
+mkdir -p "$work/tar/package" && echo '{"name": "@acme/other", "version": "1.2.3"}' >"$work/tar/package/package.json" && tar -czf "$work/other.tgz" -C "$work/tar" package
+if publish PACKAGE="$work/other.tgz" NAME=@acme/other && grep -q '^publish /.*other.tgz' "$work/calls" && publish PACKAGE="$work/other.tgz" NAME=; then pass "a tarball with the name asked for, or none asked"; else fail "tarball: $(cat "$work/log")"; fi
+refused "a tarball of another package" 'is the package @acme/other, not @acme/x: nothing was published' PACKAGE="$work/other.tgz" NAME=@acme/x
 is "a private package stays private: no --access, no provenance" "--tag latest"
 is "a public package from a private repository keeps its visibility, without provenance" "--tag latest" SEEN=public
 refused "the first publish from a private repository must say who sees it" 'set access to restricted or public' SEEN=missing

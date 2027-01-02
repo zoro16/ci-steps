@@ -2,7 +2,8 @@ name: ci-steps/version/tag
 description: >-
   The release version from the pushed tag, for workflows triggered by a release tag (GitHub Flow: on push tags v* on
   main) instead of a production branch. Checks that the tag is <tag-prefix><semver> and that its commit is on the
-  release branch (main), where CI and CD ran on it, so a tag on an unreviewed branch releases nothing. Needs a checkout
+  release branch (main), where CI and CD ran on it. This catches a tag in the wrong place; who may create release tags
+  is for a ruleset on them, because the tagged commit's own workflow runs this check. Needs a checkout
   with history (fetch-depth 0) of the tag. On a branch push, use ci-steps/version (GitVersion) instead.
 inputs:
   tag-prefix:

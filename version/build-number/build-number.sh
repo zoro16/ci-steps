@@ -28,7 +28,9 @@ if [[ -n ${VERSION:-} ]]; then
   }
   runs=$(get "runs?head_sha=$commit&per_page=100") || die "can't list the workflow runs of $commit (the job needs actions: read)"
   built=''
-  for run in $(jq -r '.workflow_runs[].id' <<<"$runs"); do
+  # Runs on the CD branch only: a pull request's run can have this head commit too, with workflows of its own.
+  for run in $(jq -r --arg b "$branch" '.workflow_runs[] | select((.event | IN("push", "workflow_dispatch", "schedule", "repository_dispatch"))
+    and .head_branch == $b and .head_repository.full_name == .repository.full_name) | .id' <<<"$runs"); do
     names=$(get "runs/$run/artifacts?per_page=100") || die "can't list the artifacts of run $run"
     built+=$(jq -r '.artifacts[].name | select(startswith("mobile-version-")) | ltrimstr("mobile-version-") + " "' <<<"$names" | tr -d '\n')
   done

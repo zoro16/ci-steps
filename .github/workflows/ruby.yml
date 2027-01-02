@@ -103,6 +103,7 @@ jobs:
       contents: read
     outputs:
       semver: ${{ steps.tag.outputs.semver || steps.v.outputs.semver }}
+      package: ${{ steps.name.outputs.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -129,6 +130,15 @@ jobs:
         uses: $/version
         with:
           config-file: ${{ inputs.version-config }}
+      # For the release job, from a job that runs no dependency: what the package it is given must be called.
+      - id: name
+        if: inputs.release
+        working-directory: ${{ inputs.working-directory }}
+        run: |
+          # Read, not run: a gemspec is code. Without a plain name = "..." the gem's name isn't checked.
+          name=$(cat ./*.gemspec 2>/dev/null | sed -nE "s/^[^#]*\\.name *= *['\"]([A-Za-z0-9._-]+)['\"].*/\\1/p") || name=''
+          if [[ $name == *$'\n'* ]]; then name=''; fi
+          echo "name=$name" >>"$GITHUB_OUTPUT"
 
   lint:
     needs: [version]
@@ -313,6 +323,7 @@ jobs:
           ruby-version: ruby
       - uses: $/release/gem
         with:
+          name: ${{ needs.version.outputs.package }}
           version: ${{ needs.version.outputs.semver }}
           gem: ${{ steps.gem.outputs.file }}
           token: ${{ secrets.rubygems-api-key }}

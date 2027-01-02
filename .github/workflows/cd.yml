@@ -34,6 +34,10 @@ on:
         description: IAM role (OIDC) allowed to push to ECR. Empty = no AWS login (ghcr.io, or registry-username + registry-password).
         type: string
         default: ''
+      image-environment:
+        description: GitHub Environment of the job that pushes the image. Limit it to main and keep registry-password there; push-aws-role and the GCP provider then see :environment:<name> in the token instead of the branch. Empty = none.
+        type: string
+        default: ''
       registry-username:
         description: Registry username for registries other than ECR / ghcr.io (with secret registry-password).
         type: string
@@ -256,6 +260,7 @@ jobs:
       timeout-minutes: ${{ inputs.timeout-minutes }}
       version-config: ${{ inputs.version-config }}
       image: ${{ inputs.image }}
+      environment: ${{ inputs.image-environment }}
       context: ${{ inputs.context }}
       file: ${{ inputs.file }}
       build-args: ${{ inputs.build-args }}

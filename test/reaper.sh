@@ -53,6 +53,7 @@ if reap dry; then
   [[ $(cfg "$f.IAMRole") == '[{"property":"Name","value":"ci-sandbox-reaper"}]' ]] && ok "keeps the role it runs as" || bad "IAMRole: $(cfg "$f.IAMRole")"
   [[ $(cfg "$f.IAMRolePolicyAttachment[0]") == '{"property":"RoleName","value":"ci-sandbox-reaper"}' && $(cfg "$f.IAMRolePolicy[0]") == '{"property":"role:RoleName","value":"ci-sandbox-reaper"}' ]] \
     && ok "keeps that role's policies" || bad "policies: $(cfg "$f.IAMRolePolicyAttachment") $(cfg "$f.IAMRolePolicy")"
+  [[ $(cfg "$f.IAMPolicy") == '[{"property":"ARN","value":"arn:aws:iam::123456789012:policy/reaper"}]' ]] && ok "keeps the account's own policy that role has" || bad "IAMPolicy: $(cfg "$f.IAMPolicy")"
   [[ $(cfg "$f.__global__") == '[{"property":"tag:ci-steps-keep","value":"true"}]' && $(cfg "[$f.IAMRolePolicy[1], $f.IAMRolePolicyAttachment[1]] | unique") == '[{"property":"tag:role:ci-steps-keep","value":"true"}]' ]] \
     && ok "keeps what is tagged ci-steps-keep=true, and a kept role's policies" || bad "tag filters: $(cfg "$f")"
   [[ $(cfg "$f.IAMOpenIDConnectProvider") == '[{"type":"contains","value":"token.actions.githubusercontent.com"}]' ]] && ok "keeps the GitHub OIDC provider" || bad "OIDC: $(cfg "$f.IAMOpenIDConnectProvider")"
@@ -108,6 +109,7 @@ expect_fail "blocklist entry" "'prod' is not a 12-digit" dry BLOCKLIST='21098765
 expect_fail "blocklist glob" "'*' is not a 12-digit" dry BLOCKLIST='*'
 expect_fail "session in another account" 'not the sandbox 123456789012' dry IDENT='{"Account": "210987654321", "Arn": "arn:aws:sts::210987654321:assumed-role/ci-sandbox-reaper/x"}'
 expect_fail "an IAM user" 'not an assumed role' dry IDENT='{"Account": "123456789012", "Arn": "arn:aws:iam::123456789012:user/admin"}'
+reap none POLICIES=denied && said "::warning::can't list the policies of role ci-sandbox-reaper" && [[ $(cfg "$f.IAMPolicy") == null ]] && ok "policies it may not list: a warning" || bad "policies denied: $(tail -3 "$t/job/log")"
 expect_fail "no session" 'no AWS session' dry IDENT=none
 expect_fail "region" "region 'eu-central' is not" dry REGIONS=eu-central
 expect_fail "no region" "region '' is not" dry AWS_REGION=

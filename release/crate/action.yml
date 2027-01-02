@@ -47,8 +47,10 @@ runs:
         VERSION: ${{ inputs.version }}
         PACKAGE: ${{ inputs.package }}
         VERIFY: ${{ inputs.verify }}
+        INDEX: ${{ inputs.registry-index }}
       run: |
         source "$GITHUB_ACTION_PATH/../../lib/common.sh"
+        source "$GITHUB_ACTION_PATH/registry.sh"
         [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]] || die "not a semver: '$VERSION'"
         sel=(); if [[ -n $PACKAGE ]]; then sel=(-p "$PACKAGE"); fi
         # cargo has no "set version" command: rewrite the version line of [package].
@@ -63,6 +65,7 @@ runs:
         # Whatever the file looks like, cargo has the last word on what would be published.
         read -r name now < <(cargo metadata --no-deps --format-version 1 | jq -r --arg m "$manifest" '.packages[] | select(.manifest_path == $m) | "\(.name) \(.version)"') || true
         [[ ${now:-} == "$VERSION" ]] || die "could not set the version in $manifest: cargo still reads ${now:-nothing}, not $VERSION"
+        crate_registry "$name"  # cargo package asks for the index of the registry that package.publish names
         # Build scripts and proc-macros run here. Hide the registry token, the OIDC request vars and the runner
         # command files from them. That is not isolation: they still share this job (filesystem, toolchain).
         # With untrusted build dependencies, package in one job and publish in another (see README).
@@ -82,18 +85,19 @@ runs:
       run: |
         source "$GITHUB_ACTION_PATH/../../lib/common.sh"
         source "$GITHUB_ACTION_PATH/../../lib/auth.sh"
+        source "$GITHUB_ACTION_PATH/registry.sh"
         sel=(); if [[ -n $PACKAGE ]]; then sel=(-p "$PACKAGE"); fi
         flags=(--allow-dirty --no-verify); if [[ $DRY_RUN == true ]]; then flags+=(--dry-run); fi
         if [[ -n $INDEX ]]; then
-          [[ $INDEX =~ ^(sparse\+)?https:// ]] || die "registry-index must be an https:// or sparse+https:// URL, not '$INDEX'"
-          [[ -n $TOKEN || $DRY_RUN == true ]] || die "registry-index needs the registry's token"
-          # cargo refuses a registry that package.publish doesn't name, so it gets that name.
-          registry=$(cargo metadata --no-deps --format-version 1 | jq -r --arg n "${CRATE%@*}" '[.packages[] | select(.name == $n) | .publish // []] | .[0] // []
-            | if . == [] or index("ci-steps") then "ci-steps" else join(" ") end')
-          [[ $registry =~ ^[A-Za-z0-9_-]+$ ]] || die "package.publish of ${CRATE%@*} names several registries ($registry): registry-index can't tell which of them it is. Name one, or add ci-steps."
-          key=CARGO_REGISTRIES_$(tr 'a-z-' 'A-Z_' <<<"$registry")
-          export "${key}_INDEX=$INDEX" "${key}_TOKEN=$TOKEN" "${key}_CREDENTIAL_PROVIDER=cargo:token"
-          flags+=(--registry "$registry")
+          if [[ -z $TOKEN ]]; then
+            [[ $DRY_RUN == true ]] || die "registry-index needs the registry's token"
+            # cargo publish --dry-run would ask the registry, which may want the token, and adds nothing to cargo package.
+            echo "packaged for $INDEX; without its token the registry isn't asked"
+            exit 0
+          fi
+          crate_registry "${CRATE%@*}"
+          export "${REGISTRY_KEY}_TOKEN=$TOKEN" "${REGISTRY_KEY}_CREDENTIAL_PROVIDER=cargo:token"
+          flags+=(--registry "$REGISTRY_NAME")
         elif [[ $DRY_RUN != true ]]; then
           # Trusted publishing (lib/auth.sh): a 30-minute token, revoked as soon as cargo publish is done.
           if [[ -z $TOKEN ]]; then crates_io_token; TOKEN=$CRATES_IO_TOKEN; trap crates_io_revoke EXIT; fi

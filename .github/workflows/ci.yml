@@ -21,6 +21,10 @@ on:
         description: Directory of the project (package.json, go.mod, Cargo.toml, Gemfile, solution, module).
         type: string
         default: .
+      artifact-name:
+        description: Added to the names of this call's artifacts (sarif-workflows-<name>, docker-image-<name>). Needed when two calls in one run have the same directories, e.g. two languages in one - two uploads may not have one name.
+        type: string
+        default: ''
       dotnet-version:
         description: For language dotnet, the SDK to install, or several (9.0.x 10.0.x) when the tests run on older frameworks too. Empty = global.json if present, else 10.0.x.
         type: string
@@ -130,9 +134,10 @@ jobs:
           DIR: ${{ inputs.working-directory }}
           CONTEXT: ${{ inputs.context }}
           FILE: ${{ inputs.file }}
+          NAME: ${{ inputs.artifact-name }}
         run: |
           s=''
-          for d in "$DIR" "$CONTEXT" "$FILE"; do d=${d#./}; d=${d%/}; [[ -z $d || $d == . ]] || s+="-${d//[^A-Za-z0-9._-]/-}"; done
+          for d in "$DIR" "$CONTEXT" "$FILE" "$NAME"; do d=${d#./}; d=${d%/}; [[ -z $d || $d == . ]] || s+="-${d//[^A-Za-z0-9._-]/-}"; done
           echo "suffix=$s" >>"$GITHUB_OUTPUT"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -245,6 +250,7 @@ jobs:
     uses: $/.github/workflows/docker.yml
     permissions: {contents: write, actions: read, security-events: write, packages: write, id-token: write}  # the most docker.yml asks for (checked before the run starts)
     with:
+      artifact-name: ${{ inputs.artifact-name }}
       timeout-minutes: ${{ inputs.timeout-minutes }}
       version-config: ${{ inputs.version-config }}
       image: ci-steps/pull-request  # never pushed: release is off

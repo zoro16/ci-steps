@@ -109,6 +109,7 @@ jobs:
       contents: read
     outputs:
       semver: ${{ steps.tag.outputs.semver || steps.v.outputs.semver }}
+      packages: ${{ steps.name.outputs.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -126,7 +127,7 @@ jobs:
       - name: a key for nuget.org
         if: inputs.release && !inputs.dry-run && contains(inputs.nuget-source, 'nuget.org')
         env:
-          HAS_KEY: ${{ secrets.nuget-api-key != '' }}
+          HAS_KEY: ${{ secrets.nuget-api-key != '' || inputs.environment != '' }}  # an environment's secret isn't visible here
         run: |
           [[ $HAS_KEY == true ]] || echo '::warning::no secret nuget-api-key: nuget.org accepts trusted publishing only from a workflow file in the package'"'"'s own repository, so unless this is a copy of dotnet.yml there, the release will fail (README, "Trusted publishing").'
       # Triggered by a release tag (GitHub Flow): the tag is the version, and it must be on main.
@@ -141,6 +142,19 @@ jobs:
         uses: $/version
         with:
           config-file: ${{ inputs.version-config }}
+      # For the release job, from a job that runs no dependency: what the package it is given must be called.
+      - id: name
+        if: inputs.release
+        working-directory: ${{ inputs.working-directory }}
+        run: |
+          # The project files' names, and the IDs they set; $(AssemblyName) and other variables match anything.
+          ids=$({
+            find . \( -name '*.csproj' -o -name '*.fsproj' -o -name '*.vbproj' \) -not -path '*/obj/*' | sed 's#.*/##; s#[.][a-z]*proj$##'
+            find . \( -name '*.*proj' -o -name '*.props' -o -name '*.targets' -o -name '*.nuspec' \) -not -path '*/obj/*' -exec cat {} + \
+              | sed -nE 's#.*<(PackageId|AssemblyName|id)( [^>]*)?> *([^<]+[^< ]) *</.*#\3#p' | sed -E 's#\$+[({][^)}]*[)}]#*#g'
+          } | grep -xE '[A-Za-z0-9_.*-]+' | sort -u | tr '\n' ' ')
+          [[ " $ids" != *' * '* ]] || echo "a package ID is a variable: the packages' IDs are not checked"
+          echo "name=$ids" >>"$GITHUB_OUTPUT"
 
   lint:
     needs: [version]
@@ -337,6 +351,7 @@ jobs:
         with:
           version: ${{ needs.version.outputs.semver }}
           package-dir: ${{ runner.temp }}/nupkg
+          ids: ${{ needs.version.outputs.packages }}
           api-key: ${{ secrets.nuget-api-key }}
           user: ${{ inputs.nuget-user }}
           source: ${{ inputs.nuget-source }}

@@ -137,7 +137,8 @@ frame 1 ks.json "$(ks $OLD $OLD True ReconciliationSucceeded 2 2 $dep)"; frame 1
 frame 2 ks.json "$(ks $NEW $NEW True ReconciliationSucceeded 2 2 $dep)"; frame 2 wl.json "$(deploy app $D 1 1)"
 if run REVISION=$R DIGEST=$D && [[ $(out revision) == "$NEW" ]]; then pass "Flux skipped to a newer commit after the wait began: that counts (revision output is the newer one)"
 else fail "newer commit: $(tail -3 "$t/c/log")"; fi
-if run REVISION=$R DIGEST='' TIMEOUT=0 || ! said 'this-deploy=false'; then fail "another commit without a digest must not count: $(tail -2 "$t/c/log")"
+rm -f "$t/c/poll"  # from the first frame again: the newer commit comes after the wait began
+if run REVISION=$R DIGEST='' TIMEOUT=1 || ! said 'this-deploy=false'; then fail "another commit without a digest must not count: $(tail -2 "$t/c/log")"
 else pass "without a digest it doesn't: that commit may be older than this one"; fi
 
 new_case
@@ -337,7 +338,7 @@ else fail "reconcile: $(cat "$t/c/log" | tr "\n" "|"); calls: $(grep annotate "$
 
 new_case
 frame 1 ks.json "$(ks $R $R True ReconciliationSucceeded 2 2 $dep)"; touch "$t/c/forbid-annotate"
-if run REVISION=$R DIGEST=$D RECONCILE=true || ! said 'reconcile needs patch'; then fail "reconcile without patch must fail: $(tail -2 "$t/c/log")"
+if run REVISION=$R DIGEST=$D RECONCILE=true || ! said 'reconcile needs get and patch'; then fail "reconcile without patch must fail: $(tail -2 "$t/c/log")"
 else pass "reconcile without patch rights fails, saying so"; fi
 
 # --- inputs

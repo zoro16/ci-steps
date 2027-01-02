@@ -35,6 +35,13 @@ esac
 field audience "$AUDIENCE"
 field resource "$RESOURCE"
 field scope "$SCOPE"
+while IFS= read -r line; do
+  [[ -n ${line//[[:space:]]/} ]] || continue
+  [[ $line =~ ^([A-Za-z0-9_.-]+)=(.+)$ ]] || die "extra-fields: each line must be name=value"
+  name=${BASH_REMATCH[1]} value=${BASH_REMATCH[2]}
+  ! grep -qE "(^|[&])$name=" "$form" || die "extra-fields: $name has an input of its own"
+  field "$name" "$value"
+done <<<"${EXTRA_FIELDS:-}"
 
 auth=()
 case $CLIENT_AUTH in

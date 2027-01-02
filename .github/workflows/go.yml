@@ -309,7 +309,7 @@ jobs:
           working-directory: ${{ inputs.working-directory }}
           snapshot: ${{ inputs.dry-run }}
       # A tag of a Go module is a published version: without its release, take it back.
-      - if: failure() && steps.tag.outputs.created == 'true'
+      - if: (failure() || cancelled()) && steps.tag.outputs.created == 'true'
         env:
           TAG: v${{ needs.version.outputs.semver }}
           GH_TOKEN: ${{ github.token }}
@@ -317,7 +317,7 @@ jobs:
           # The list has drafts too (release: {draft: true}): publishing one without its tag would tag another commit.
           found=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq "any(.[]; .tag_name == \"$TAG\")") || found=unknown
           if [[ $found != false ]]; then echo "::warning::release $TAG: exists = $found, so the tag stays. Delete both before you run this again."; exit 0; fi
-          gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" && echo "GoReleaser failed: tag $TAG removed"
+          gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" && echo "GoReleaser didn't finish: tag $TAG removed"
       - id: gh
         if: ${{ !inputs.goreleaser }}
         uses: $/release/github

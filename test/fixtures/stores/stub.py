@@ -252,6 +252,10 @@ class H(BaseHTTPRequestHandler):
             S["asc_versions"][vid] = {"version": a["versionString"], "state": "PREPARE_FOR_SUBMISSION", "releaseType": a.get("releaseType"),
                                       "build": body["data"]["relationships"]["build"]["data"]["id"]}
             return self.send(201, {"data": {"type": "appStoreVersions", "id": vid}})
+        mb = re.match(r"^/v1/appStoreVersions/(\w+)/build$", path)
+        if mb and m == "GET":
+            b = S["asc_versions"][mb.group(1)].get("build")
+            return self.send(200, {"data": {"type": "builds", "id": b} if b else None})
         mv = re.match(r"^/v1/appStoreVersions/(\w+)(/relationships/build)?$", path)
         if mv and m == "PATCH":
             v = S["asc_versions"][mv.group(1)]

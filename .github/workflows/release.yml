@@ -95,6 +95,10 @@ on:
         description: pr (a pull request in the manifests repository) | push (commit directly).
         type: string
         default: pr
+      refuse-older:
+        description: With production-mode push, fail instead of replacing a newer version in production, e.g. when an older release is approved after a newer one. Set false for a rollback through this pipeline.
+        type: boolean
+        default: true
       argocd-server:
         description: Argo CD API server URL (https://…), reachable from the runner; with secret argocd-token.
         type: string
@@ -230,6 +234,7 @@ jobs:
       manifests-ref: ${{ inputs.manifests-ref }}
       overlay: ${{ inputs.production-overlay }}
       mode: ${{ inputs.production-mode }}
+      refuse-older: ${{ inputs.refuse-older && inputs.production-mode == 'push' }}  # a pull request has a reviewer
       app-id: ${{ inputs.app-id }}
       apply: ${{ inputs.apply }}
       aws-role: ${{ inputs.production-aws-role }}

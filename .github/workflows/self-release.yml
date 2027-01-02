@@ -23,7 +23,7 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/self-test.yml/runs?head_sha=$SHA&branch=main&per_page=50" \
-            --jq '[.workflow_runs[] | {status, conclusion, url: .html_url}]')
+            --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch") | {status, conclusion, url: .html_url}]')
           if jq -e 'any(.[]; .conclusion == "success")' <<<"$runs" >/dev/null; then
             echo "self-test passed on $SHA: $(jq -r '[.[] | select(.conclusion == "success")][0].url' <<<"$runs")"
           elif jq -e 'any(.[]; .status != "completed")' <<<"$runs" >/dev/null; then

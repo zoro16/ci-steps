@@ -4,7 +4,8 @@
 # `DRIVER apply TARGET --plan-id ID --report FILE -- -lock-timeout=10m ARGS`, which plans again under the lock and
 # applies only if the plan id is still ID. The driver writes changed, summary and plan_id (one line each) to
 # GITHUB_OUTPUT; they become this step's changed, summary and plan-id.
-# Env: TARGET, COMMAND, PLAN_ID, REPORT, DRIVER, DRIVER_FROM_PR, TERRAFORM_ARGS, TF_VARS (TF_VAR_<name>=<value> lines).
+# Env: TARGET, COMMAND, PLAN_ID, REPORT, DRIVER, DRIVER_FROM_PR, TERRAFORM_ARGS, TF_VARS (TF_VAR_<name>=<value> lines),
+# TIME_LIMIT (minutes the job may take).
 # shellcheck source=lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../lib/common.sh"
 # shellcheck source=deploy/terraform/lib.sh
@@ -35,11 +36,37 @@ args+=(${extra[@]+"${extra[@]}"} -no-color)
 out=$(mktemp)
 echo "+ ${DRIVER:?} ${args[*]}"
 set +e
+# When the job is cancelled, GitHub signals this script only, and at its time limit it kills everything 10 seconds later:
+# Terraform would leave the state locked, and what it is creating out of the state. So the driver runs in a process group
+# of its own (set -m), and Terraform gets the one interrupt that makes it finish what it is doing and release the lock.
+asked=''
+stop() {
+  [[ -z $asked ]] || return 0  # a second interrupt would make Terraform quit at once
+  asked=1
+  echo "::warning title=Terraform stopped::$1: asking Terraform to stop and release the state lock. If the lock stays: README, \"Terraform stacks\"."
+  local pids
+  pids=$(pgrep -g "$driver" -x 'terraform|tofu' 2>/dev/null | tr '\n' ' ') || pids=''
+  # shellcheck disable=SC2086 # several process ids
+  kill -INT ${pids:-"-$driver"} 2>/dev/null
+}
+# Five minutes before the job's limit, or at half of a short one.
+limit=0; if [[ ${TIME_LIMIT:=0} =~ ^[0-9]+$ ]] && ((TIME_LIMIT > 0)); then limit=$((TIME_LIMIT > 10 ? (TIME_LIMIT - 5) * 60 : TIME_LIMIT * 30)); fi
 # The plan runs the pull request's code (providers, external data sources): it gets none of the files that change the
 # steps after this one (/dev/null, so that a driver that writes a summary still works). That is no isolation, the job is
 # the same: README, "Terraform stacks".
-env GITHUB_ENV=/dev/null GITHUB_PATH=/dev/null GITHUB_STEP_SUMMARY=/dev/null GITHUB_STATE=/dev/null GITHUB_OUTPUT="$out" "$DRIVER_PATH" "${args[@]}"
+set -m
+env GITHUB_ENV=/dev/null GITHUB_PATH=/dev/null GITHUB_STEP_SUMMARY=/dev/null GITHUB_STATE=/dev/null GITHUB_OUTPUT="$out" "$DRIVER_PATH" "${args[@]}" &
+driver=$!
+set +m
+trap 'stop "the job was cancelled"' INT TERM
+start=$SECONDS
+while kill -0 "$driver" 2>/dev/null; do
+  sleep 1
+  ((limit == 0 || SECONDS - start < limit)) || stop "$((limit / 60)) minutes have passed and the job's limit is near"
+done
+wait "$driver"
 rc=$?
+trap - INT TERM
 set -e
 value() { sed -n "s/^$1=//p" "$out" | tail -1; }
 changed=$(value changed) summary=$(value summary) id=$(value plan_id)

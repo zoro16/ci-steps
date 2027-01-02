@@ -241,6 +241,7 @@ jobs:
           namespace: ${{ inputs.namespace }}
       # A newer deploy may have landed since the push above, and applying now would undo it in the cluster: check again.
       - name: still the newest version
+        id: newest
         if: inputs.apply && inputs.refuse-older
         uses: $/deploy/manifests
         with:
@@ -257,7 +258,8 @@ jobs:
       - if: inputs.apply
         uses: $/deploy/kubernetes
         with:
-          manifests: ${{ steps.manifests.outputs.path }}/${{ inputs.overlay }}
+          # The second clone has what others pushed to this overlay since, such as another service's new image.
+          manifests: ${{ steps.newest.outputs.path || steps.manifests.outputs.path }}/${{ inputs.overlay }}
           namespace: ${{ inputs.namespace }}
           timeout: ${{ inputs.timeout }}
           digest: ${{ inputs.digest }}

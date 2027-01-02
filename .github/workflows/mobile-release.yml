@@ -224,9 +224,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           COMMIT: ${{ needs.version.outputs.commit }}
+          REF: ${{ inputs.signed-ref }}
         run: |
-          run=$(gh api --paginate "repos/$REPO/actions/artifacts?name=android-signed&per_page=100" \
-            --jq ".artifacts[] | select(.expired == false and .workflow_run.head_sha == \"$COMMIT\") | .workflow_run.id" | head -1)
+          # A pull request's run has the head commit of its branch too, but the workflows of a merge commit: only a run on
+          # CD's branch counts.
+          run=''
+          for id in $(gh api --paginate "repos/$REPO/actions/artifacts?name=android-signed&per_page=100" \
+            --jq ".artifacts[] | select(.expired == false and .workflow_run.head_sha == \"$COMMIT\") | .workflow_run.id"); do
+            ok=$(gh api "repos/$REPO/actions/runs/$id" --jq "(.event | IN(\"push\", \"workflow_dispatch\", \"schedule\", \"repository_dispatch\"))
+              and .head_branch == \"${REF#refs/heads/}\" and .head_repository.full_name == .repository.full_name")
+            if [[ $ok == true ]]; then run=$id; break; fi
+            echo "run $id is not CD's on ${REF#refs/heads/}: not used"
+          done
           [[ -n $run ]] || { echo "::error::no android-signed artifact from a CD run on ${COMMIT:0:12} (expired after 90 days, or CD didn't sign it)"; exit 1; }
           echo "id=$run" >>"$GITHUB_OUTPUT"
           echo "the signed build of run $run"

@@ -48,6 +48,10 @@ on:
         description: Who can see the package, public or restricted. Setting it also changes a package that exists. Empty = keep what it has (or publishConfig.access); required for the first publish of a scoped package from a repository that isn't public.
         type: string
         default: ''
+      staged:
+        description: Stage the version on npmjs.com instead of publishing it; a maintainer approves it there with two-factor login. For npm-token after npm ends direct publishing with tokens (planned for 2027-02-28), and for a package's first version.
+        type: boolean
+        default: false
       provenance:
         description: npm provenance, auto (a public package from a public repository), true or false.
         type: string
@@ -106,6 +110,7 @@ jobs:
       contents: read
     outputs:
       semver: ${{ steps.tag.outputs.semver || steps.v.outputs.semver }}
+      package: ${{ steps.name.outputs.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -132,6 +137,11 @@ jobs:
         uses: $/version
         with:
           config-file: ${{ inputs.version-config }}
+      # For the release job, from a job that runs no dependency: what the package it is given must be called.
+      - id: name
+        if: inputs.release
+        working-directory: ${{ inputs.working-directory }}
+        run: echo "name=$(jq -r '.name // empty' package.json)" >>"$GITHUB_OUTPUT"
 
   lint:
     needs: [version]
@@ -238,6 +248,12 @@ jobs:
         with:
           fetch-depth: 0  # the secret scan reads every commit, not only the newest
           persist-credentials: false
+      # First: an install script of a dependency could replace docker or npm for the steps after it.
+      - uses: $/vuln-scan/common
+        with:
+          working-directory: ${{ inputs.working-directory }}
+          upload-sarif: ${{ inputs.codeql }}
+          scanners: ${{ inputs.vuln-scanners }}
       - uses: $/auth/dependencies
         with:
           ssh-key: ${{ secrets.ssh-key }}
@@ -248,11 +264,6 @@ jobs:
       - uses: $/vuln-scan/node
         with:
           working-directory: ${{ inputs.working-directory }}
-      - uses: $/vuln-scan/common
-        with:
-          working-directory: ${{ inputs.working-directory }}
-          upload-sarif: ${{ inputs.codeql }}
-          scanners: ${{ inputs.vuln-scanners }}
       - if: always()
         id: names  # two calls in one run may not upload under one name
         env:
@@ -294,13 +305,24 @@ jobs:
         env:
           VERSION: ${{ needs.version.outputs.semver }}
         run: |
-          # npm runs prepublishOnly for npm publish in the project only, and this package is published from the release job.
-          if jq -e '.scripts // {} | has("prepublishOnly") and (has("prepack") or has("prepare") | not)' package.json >/dev/null; then
-            echo "::error::package.json builds in prepublishOnly, which npm pack doesn't run: the package would lack its build output. Call the script prepack: npm runs that for pack and for publish."
-            exit 1
-          fi
           npm version "$VERSION" --no-git-tag-version --allow-same-version >/dev/null
           mkdir -p "$RUNNER_TEMP/dist" && npm pack --pack-destination "$RUNNER_TEMP/dist"
+          # npm runs prepublishOnly for npm publish only, and the release job publishes this tarball as it is. A package
+          # that is built there lacks what package.json points to; one that only tests there is complete.
+          if jq -e '.scripts // {} | has("prepublishOnly")' package.json >/dev/null; then
+            tar -tzf "$(find "$RUNNER_TEMP/dist" -name '*.tgz' | head -1)" | sed 's#^package/##' >"$RUNNER_TEMP/packed"
+            missing=''
+            while IFS= read -r f; do
+              f=${f#./}; f=${f%/}
+              for c in "$f" "$f.js" "$f.json" "$f.node" "$f.cjs" "$f.mjs" "$f/index.js" "$f/index.json" "$f/index.node"; do grep -qxF -- "$c" "$RUNNER_TEMP/packed" && continue 2; done
+              missing+=" $f"
+            done < <(jq -r '[.main, .module, .browser, .types, .typings, .bin, .exports] | [.. | strings | select(test("[*]") | not)] | unique[]' package.json)
+            if [[ -n $missing ]]; then
+              echo "::error::the package lacks$missing, which package.json points to. Is it built in prepublishOnly? npm pack doesn't run that: call the script prepack, which npm runs for pack and for publish."
+              exit 1
+            fi
+            echo "::notice::prepublishOnly isn't run: this pipeline packs, then publishes the tarball. What the package needs at publish belongs in prepack."
+          fi
       - id: names  # two calls in one run may not upload under one name
         env:
           DIR: ${{ inputs.working-directory }}
@@ -337,6 +359,8 @@ jobs:
         with:
           version: ${{ needs.version.outputs.semver }}
           package: ${{ steps.pkg.outputs.file }}
+          name: ${{ needs.version.outputs.package }}
+          staged: ${{ inputs.staged }}
           registry: ${{ inputs.registry }}
           access: ${{ inputs.access }}
           provenance: ${{ inputs.provenance }}

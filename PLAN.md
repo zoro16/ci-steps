@@ -222,7 +222,7 @@ Callers copy from [`examples/`](examples/), which CI lints and runs. The README'
 | 2 ✅ | Full stage set for the **two most-used languages** (Node.js + Docker), plus `auth/registry` and the cloud auth (aws/azure/gcp) you actually use | Two real repos migrated |
 | 3 ✅ | Fix the input conventions from phase 2 pain points | Conventions written down and checked in CI |
 | 4 ✅ | Remaining languages (mostly copy-and-adapt), Docker, `auth/kerberos`, `auth/ldap`, `auth/oidc-exchange`, `auth/kubernetes` | All matrix cells that apply are filled (mobile native builds: added 2026-12-23) |
-| → v1 ✅ | Push; GitHub CI green; one real repo per language family migrated; tag `v1` | Tagged (`v1.0.0` to `v1.13.1`). Met: self-test on GitHub, the sandbox image path (OIDC, cosign). Not met: CodeQL / SARIF upload (private repo, see §13), one real repo per language family |
+| → v1 ✅ | Push; GitHub CI green; one real repo per language family migrated; tag `v1` | Tagged (`v1.0.0` to `v1.14.0`). Met: self-test on GitHub, the sandbox image path (OIDC, cosign). Not met: CodeQL / SARIF upload (private repo, see §13), one real repo per language family |
 | 5 ✅ | Optional standard pipelines (reusable workflows) per language | Each tested end to end under act (release as a dry run) |
 
 Not every cell of the 8 languages × 9 stages matrix applies (e.g. deploy for a Terraform module or library crate). Build only the cells someone needs.
@@ -567,3 +567,32 @@ Two follow-ups from the security review: a registry image is scanned on every pl
 - **`integration-test/docker`** gave its stack to the test command as `COMPOSE_FILE` and `COMPOSE_PROJECT_NAME`, which also redirected Compose files the command starts itself. The command gets `$COMPOSE` instead (`$COMPOSE exec -T api …`).
 - **.NET 9** leaves GitHub's runner images from 2027-01-04, and the pipeline could install one SDK only. New input `dotnet-version` in `dotnet.yml` and `ci.yml`; several versions install side by side.
 - **Callers may notice:** a command that relied on v1.13.0's `COMPOSE_FILE` uses `$COMPOSE` now.
+
+**Findings of v1.13.0 (v1.14.0, 2027-01-02):** four reviews of that release (regressions, re-runs, documentation against a first use, trust boundaries), each finding reproduced before it was fixed.
+- **Who can release.** The documentation treated limited environments as optional. They aren't: whoever can push a branch can run their own workflow in an environment that allows every branch, and get its secrets and roles. New README section "Who can release", and the examples say so. `cd.yml` can push the image from an environment (`image-environment`).
+- **A scan that reports less than it found:**
+  - gitleaks reads `git log`, which shows neither files marked `-diff` nor lines typed in a merge. The attributes are ignored now, and today's files are scanned as well; a line counts when git blames a merge commit for it.
+  - `.trivyignore` hid misconfigurations and licences without a word. They are listed.
+  - A scanner that leaves no report fails the step.
+- **The package a release job is given** comes from a job that ran dependencies. Its name must be the repository's own now: npm, gem and NuGet, as crates had.
+- **Which run counts as CD's:** the mobile release and the build number took any run on the commit, a pull request's too. Only runs on CD's branch of this repository count.
+- **npm** ends direct publishing with tokens on 2027-02-28: new input `staged`, and a warning on npmjs.com. NuGet keys last 30 days; documented.
+- **Running something again or stopping it:**
+  - CD on a commit that was released since pushed its rebuilt image over the release's version tag.
+  - With `apply: true`, `deploy.yml` applied the overlay as it was before the push, so another service's image that was pushed meanwhile went back to the old one.
+  - An image was tagged before it was signed.
+  - A draft release that a killed run left counted as done.
+  - An App Store submission couldn't be run again.
+  - A cancelled Terraform apply was killed and left the state locked. Terraform gets one interrupt now, also five minutes before the time limit (`timeout-minutes`).
+  - Production in push mode took an older version (`refuse-older`).
+  - `cd.yml` and `release.yml` of a mobile app, and two deploys to a VM, could overlap: the examples have a `concurrency` group.
+- **First use:** the Vault role command was refused as written; a crate for another registry failed in the `package` job; AKS with Entra ID lacked `kubelogin`; Flux reconcile needs `get` too; Cloud Run needs a reader role; Dex needs a form field (`extra-fields`); `aws-reaper` deleted its own role's policy.
+- **Two calls for one directory in a run** had artifacts of the same name: input `artifact-name`.
+- **Callers may notice:**
+  - a secret that was hidden before fails the scan, and is accepted with the line it prints;
+  - production in push mode refuses an older version (`refuse-older: false` for a rollback);
+  - a package with `prepublishOnly` is judged by its files, no longer by its scripts;
+  - a draft release stops a release with files;
+  - the artifacts of `terraform-stacks.yml` are called `sarif-stacks` and `sarif-stacks-workflows`;
+  - a re-run of CD on a released commit pushes `sha-*` and `tree-*` only.
+- **Left as it is:** zizmor follows `.gitignore` only when asked to, so that is off now; `yarn npm audit` follows `.yarnrc.yml`, and `skip` is the caller's: both are in the README as files for CODEOWNERS.
