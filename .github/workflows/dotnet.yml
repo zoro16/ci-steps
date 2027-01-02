@@ -19,6 +19,11 @@ on:
         description: Directory containing the solution.
         type: string
         default: .
+      dotnet-version:
+        description: >-
+          .NET SDK to install, or several (9.0.x 10.0.x) when the tests run on older frameworks too: GitHub's runner images keep only supported ones. They replace global.json. Empty = global.json if present, else 10.0.x.
+        type: string
+        default: ''
       codeql:
         description: Run CodeQL and upload SARIF to code scanning (the caller must grant security-events write). Skipped with a warning where the repository has no code scanning (private without GitHub Code Security); the scans still gate, and the SARIF is kept as an artifact.
         type: boolean
@@ -155,6 +160,7 @@ jobs:
       - uses: $/setup/dotnet
         with:
           working-directory: ${{ inputs.working-directory }}
+          dotnet-version: ${{ inputs.dotnet-version }}
       - uses: $/lint/dotnet
         with:
           working-directory: ${{ inputs.working-directory }}
@@ -177,6 +183,7 @@ jobs:
       - uses: $/setup/dotnet
         with:
           working-directory: ${{ inputs.working-directory }}
+          dotnet-version: ${{ inputs.dotnet-version }}
       - uses: $/unit-test/dotnet
         with:
           working-directory: ${{ inputs.working-directory }}
@@ -199,6 +206,7 @@ jobs:
       - uses: $/setup/dotnet
         with:
           working-directory: ${{ inputs.working-directory }}
+          dotnet-version: ${{ inputs.dotnet-version }}
       - uses: $/integration-test/dotnet
         with:
           working-directory: ${{ inputs.working-directory }}
@@ -242,6 +250,7 @@ jobs:
       - uses: $/setup/dotnet
         with:
           working-directory: ${{ inputs.working-directory }}
+          dotnet-version: ${{ inputs.dotnet-version }}
       - uses: $/vuln-scan/dotnet
         with:
           working-directory: ${{ inputs.working-directory }}
@@ -285,6 +294,7 @@ jobs:
       - uses: $/setup/dotnet
         with:
           working-directory: ${{ inputs.working-directory }}
+          dotnet-version: ${{ inputs.dotnet-version }}
           cache: 'false'  # what is built here is published
       - name: dotnet pack at the release version
         uses: $/release/nuget

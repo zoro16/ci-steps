@@ -222,7 +222,7 @@ Callers copy from [`examples/`](examples/), which CI lints and runs. The README'
 | 2 ✅ | Full stage set for the **two most-used languages** (Node.js + Docker), plus `auth/registry` and the cloud auth (aws/azure/gcp) you actually use | Two real repos migrated |
 | 3 ✅ | Fix the input conventions from phase 2 pain points | Conventions written down and checked in CI |
 | 4 ✅ | Remaining languages (mostly copy-and-adapt), Docker, `auth/kerberos`, `auth/ldap`, `auth/oidc-exchange`, `auth/kubernetes` | All matrix cells that apply are filled (mobile native builds: added 2026-12-23) |
-| → v1 ✅ | Push; GitHub CI green; one real repo per language family migrated; tag `v1` | Tagged (`v1.0.0` to `v1.13.0`). Met: self-test on GitHub, the sandbox image path (OIDC, cosign). Not met: CodeQL / SARIF upload (private repo, see §13), one real repo per language family |
+| → v1 ✅ | Push; GitHub CI green; one real repo per language family migrated; tag `v1` | Tagged (`v1.0.0` to `v1.13.1`). Met: self-test on GitHub, the sandbox image path (OIDC, cosign). Not met: CodeQL / SARIF upload (private repo, see §13), one real repo per language family |
 | 5 ✅ | Optional standard pipelines (reusable workflows) per language | Each tested end to end under act (release as a dry run) |
 
 Not every cell of the 8 languages × 9 stages matrix applies (e.g. deploy for a Terraform module or library crate). Build only the cells someone needs.
@@ -561,3 +561,9 @@ Two follow-ups from the security review: a registry image is scanned on every pl
 - **Pins age:** Dependabot watches actions only. `test/outdated.sh` and `outdated.yml` (weekly) compare `lib/tools.txt` and the scanner images with the vendors' releases; cosign, GoReleaser, hadolint and setup-ruby (Ruby 4.1) were behind. The self-test runs weekly too.
 - **Callers may notice:** artifacts of a project in a sub-directory have its name at the end (`sarif-node-services-api`, `npm-package-services-api`), and the rescan's has the image and tag (`sarif-rescan-<image>-<tag>`); `cargo test --doc` runs in the unit tests; a package with only `prepublishOnly` fails the release; `argocd-wait` and `flux-wait` with a revision and no digest wait for that very commit; an agent installed on a VM has to be installed again.
 - **Left as it is:** one mobile app per repository; CodeQL for Rust and C# runs without the private dependencies; with trusted publishing, a second run after a private npm package was published fails, because npm can't look it up without a token.
+
+**Regressions of v1.13.0 (v1.13.1, 2027-01-02):** found by the review of that release, and confirmed with the real tools, where v1.12.0 passes and v1.13.0 fails.
+- **`unit-test/rust`** ran `cargo test --doc` for every library. Cargo refuses it for a crate that is only a `cdylib` or `staticlib` (Python extensions, Node addons, C libraries). It runs for `lib`, `rlib` and proc-macro crates now, and the self-test has a cdylib.
+- **`integration-test/docker`** gave its stack to the test command as `COMPOSE_FILE` and `COMPOSE_PROJECT_NAME`, which also redirected Compose files the command starts itself. The command gets `$COMPOSE` instead (`$COMPOSE exec -T api …`).
+- **.NET 9** leaves GitHub's runner images from 2027-01-04, and the pipeline could install one SDK only. New input `dotnet-version` in `dotnet.yml` and `ci.yml`; several versions install side by side.
+- **Callers may notice:** a command that relied on v1.13.0's `COMPOSE_FILE` uses `$COMPOSE` now.

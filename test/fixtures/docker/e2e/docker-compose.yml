@@ -1,0 +1,4 @@
+# A Compose file the test command starts itself (self-test): integration-test/docker must leave it alone.
+services:
+  tests:
+    image: ${IMAGE:?IMAGE is required}

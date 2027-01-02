@@ -21,6 +21,10 @@ on:
         description: Directory of the project (package.json, go.mod, Cargo.toml, Gemfile, solution, module).
         type: string
         default: .
+      dotnet-version:
+        description: For language dotnet, the SDK to install, or several (9.0.x 10.0.x) when the tests run on older frameworks too. Empty = global.json if present, else 10.0.x.
+        type: string
+        default: ''
       skip:
         description: Stages to skip, comma-separated, for the language and the image alike (lint, unit-test, integration-test, static-analysis, vuln-scan).
         type: string
@@ -207,6 +211,7 @@ jobs:
     uses: $/.github/workflows/dotnet.yml
     permissions: {contents: write, actions: read, security-events: write, id-token: write}  # the most dotnet.yml asks for (checked before the run starts)
     with:
+      dotnet-version: ${{ inputs.dotnet-version }}
       timeout-minutes: ${{ inputs.timeout-minutes }}
       version-config: ${{ inputs.version-config }}
       working-directory: ${{ inputs.working-directory }}

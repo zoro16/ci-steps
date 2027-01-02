@@ -18,9 +18,12 @@ runs:
         TEST_LOG: ${{ runner.temp }}/ci-steps-unit-test.log
         COMMAND: ${{ inputs.command }}
         DEFAULT: |
-          lib=$(cargo metadata --no-deps --format-version 1 | jq -r 'if any(.packages[].targets[].kind[]; test("lib|proc-macro")) then "--lib" else "" end')
+          kinds=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[].targets[].kind[]')
+          lib=''; if grep -qE 'lib$|^proc-macro$' <<<"$kinds"; then lib=--lib; fi
           cargo test --workspace --locked $lib --bins
-          if [[ -n $lib ]]; then cargo test --workspace --locked --doc; fi  # --lib leaves them out
+          # The examples in the documentation, which --lib leaves out. Cargo refuses --doc for a crate that is only a
+          # cdylib or staticlib (a Python extension, a C library): those can't have any.
+          if grep -qxE 'lib|rlib|proc-macro' <<<"$kinds"; then cargo test --workspace --locked --doc; fi
       run: '"$GITHUB_ACTION_PATH/../../lib/run.sh"'
     - if: always()
       shell: bash

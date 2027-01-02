@@ -614,7 +614,11 @@ jobs:
         with:
           image: ${{ steps.build.outputs.image }}
           compose-file: test/fixtures/docker/compose.yaml
-          command: curl -fsS http://127.0.0.1:18081/ | grep -q 'ci-steps fixture'
+          # Also: $COMPOSE is this stack, from any directory, and a Compose file of the command's own is not.
+          command: |
+            curl -fsS http://127.0.0.1:18081/ | grep -q 'ci-steps fixture'
+            cd test/fixtures/docker/e2e
+            [[ $($COMPOSE ps --services) == web && $(docker compose config --services) == tests ]]
       - uses: ./static-analysis/docker
         with:
           image: ${{ steps.build.outputs.image }}
@@ -899,6 +903,14 @@ jobs:
       - uses: ./integration-test/rust
         with:
           working-directory: ${{ env.WD }}
+      # A crate that is only a cdylib (Python extensions, Node addons) has no documentation tests, and cargo refuses --doc.
+      - run: |
+          d=.ci-steps-fixtures/cdylib && mkdir -p "$d/src"
+          printf '[workspace]\n[package]\nname = "ext"\nversion = "0.1.0"\nedition = "2021"\n[lib]\ncrate-type = ["cdylib"]\n' >"$d/Cargo.toml"
+          printf '#[test]\nfn t() {}\n' >"$d/src/lib.rs" && cargo generate-lockfile --manifest-path "$d/Cargo.toml"
+      - uses: ./unit-test/rust
+        with:
+          working-directory: .ci-steps-fixtures/cdylib
       # release/crate rewrites Cargo.toml: publish from a copy.
       - run: rm -rf .ci-steps-fixtures/rust && mkdir -p .ci-steps-fixtures && cp -r "$WD" .ci-steps-fixtures/rust && rm -rf .ci-steps-fixtures/rust/target
       - id: pub
@@ -997,6 +1009,14 @@ jobs:
       - uses: ./vuln-scan/dotnet
         with:
           working-directory: ${{ env.WD }}
+      # A second SDK, for tests on an older framework. 7.0 has been out of support for years, so no image brings it.
+      - uses: ./setup/dotnet
+        with:
+          working-directory: ${{ env.WD }}
+          dotnet-version: 7.0.x 10.0.x
+      - run: |
+          r=$(dotnet --list-runtimes); echo "$r"
+          for v in 7 10; do grep -q "^Microsoft.NETCore.App ${v}[.]" <<<"$r"; done
       # A real push, to a local folder feed.
       - run: mkdir -p "$RUNNER_TEMP/feed"
       - id: pub
