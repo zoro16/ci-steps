@@ -943,14 +943,26 @@ jobs:
       - uses: ./unit-test/rust
         with:
           working-directory: .ci-steps-fixtures/cdylib
-      # A crate for another registry (here crates.io's index under another name), packaged without its token.
+      # Crates for another registry (here crates.io's index under another name), packaged without its token. One names it
+      # in package.publish, and only the input has its index; one has a dependency from it, so .cargo/config.toml has it.
       - run: |
-          d=.ci-steps-fixtures/acme && mkdir -p "$d/src" && touch "$d/src/lib.rs"
-          printf '[workspace]\n[package]\nname = "ci-steps-acme"\nversion = "0.1.0"\nedition = "2021"\ndescription = "x"\nlicense = "MIT"\npublish = ["acme"]\n[dependencies]\ncfg-if = { version = "1", registry = "acme" }\n' >"$d/Cargo.toml"
-          CARGO_REGISTRIES_ACME_INDEX=sparse+https://index.crates.io/ cargo generate-lockfile --manifest-path "$d/Cargo.toml"
+          for c in publish depends; do
+            d=.ci-steps-fixtures/acme-$c && mkdir -p "$d/src" "$d/.cargo" && touch "$d/src/lib.rs"
+            printf '[workspace]\n[package]\nname = "ci-steps-acme"\nversion = "0.1.0"\nedition = "2021"\ndescription = "x"\nlicense = "MIT"\n' >"$d/Cargo.toml"
+          done
+          cd .ci-steps-fixtures
+          printf 'publish = ["acme"]\n[dependencies]\ncfg-if = "1"\n' >>acme-publish/Cargo.toml
+          printf '[dependencies]\ncfg-if = { version = "1", registry = "acme" }\n' >>acme-depends/Cargo.toml
+          printf '[registries.acme]\nindex = "sparse+https://index.crates.io/"\n' >acme-depends/.cargo/config.toml
       - uses: ./release/crate
         with:
-          working-directory: .ci-steps-fixtures/acme
+          working-directory: .ci-steps-fixtures/acme-publish
+          version: 1.2.3
+          registry-index: sparse+https://index.crates.io/
+          dry-run: 'true'
+      - uses: ./release/crate
+        with:
+          working-directory: .ci-steps-fixtures/acme-depends
           version: 1.2.3
           registry-index: sparse+https://index.crates.io/
           dry-run: 'true'
