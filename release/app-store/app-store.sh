@@ -160,6 +160,16 @@ echo "build-id=$build" >>"$GITHUB_OUTPUT"
 asc GET "$api/v1/apps/$app/appStoreVersions?filter%5BversionString%5D=$(q "$VERSION")&filter%5Bplatform%5D=IOS" || die "find version $VERSION: $(api_error)"
 version_id=$(jq -r '.data[0].id // empty' <<<"$API_BODY")
 state=$(jq -r '.data[0].attributes.appVersionState // .data[0].attributes.appStoreState // empty' <<<"$API_BODY")
+# This version with this build is on its way already: a run that was run again.
+case $state in
+  WAITING_FOR_REVIEW|IN_REVIEW|PENDING_APPLE_RELEASE|PENDING_DEVELOPER_RELEASE|PROCESSING_FOR_DISTRIBUTION|PROCESSING_FOR_APP_STORE|ACCEPTED|READY_FOR_DISTRIBUTION|READY_FOR_SALE)
+    asc GET "$api/v1/appStoreVersions/$version_id/build" || die "find the build of version $VERSION: $(api_error)"
+    if [[ $(jq -r '.data.id // empty' <<<"$API_BODY") == "$build" ]]; then
+      echo "::notice::App Store version $VERSION with build $BUILD_NUMBER is $state already: nothing to submit"
+      { echo "### App Store"; echo; echo "\`$BUNDLE_ID\` $VERSION ($BUILD_NUMBER) is $state already"; } >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
+      exit 0
+    fi ;;
+esac
 if [[ -z $version_id ]]; then
   # An app has one version open for editing at a time: a new app's 1.0, or one that was rejected or withdrawn. Apple
   # refuses a second one, so that one gets this number, as when you edit it in App Store Connect.
@@ -193,6 +203,9 @@ fi
 asc GET "$api/v1/reviewSubmissions?filter%5Bapp%5D=$app&filter%5Bplatform%5D=IOS&filter%5Bstate%5D=READY_FOR_REVIEW,WAITING_FOR_REVIEW,IN_REVIEW,UNRESOLVED_ISSUES" \
   || die "list review submissions: $(api_error)"
 open=$(jq -c '[.data[]? | {id, state: .attributes.state}]' <<<"$API_BODY")
+if jq -e 'any(.[]; .state == "UNRESOLVED_ISSUES")' <<<"$open" >/dev/null; then
+  die "version $VERSION has build $BUILD_NUMBER now, but Apple rejected the app's last submission and waits for an answer, which only a person can give: in App Store Connect open App Review, answer or remove the rejected items, and press 'Resubmit to App Review'. That submits this version, so don't run this job again."
+fi
 if [[ $(jq -r '[.[] | select(.state != "READY_FOR_REVIEW")] | length' <<<"$open") != 0 ]]; then
   die "a review submission is already $(jq -r '[.[] | select(.state != "READY_FOR_REVIEW") | .state][0]' <<<"$open") for this app: wait for it, or cancel it in App Store Connect"
 fi

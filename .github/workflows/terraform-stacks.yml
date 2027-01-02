@@ -196,7 +196,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sarif-workflows
+          name: sarif-stacks-workflows  # not ci.yml's name: both may run in one workflow
           path: ${{ runner.temp }}/ci-steps-*/*.sarif
           if-no-files-found: ignore
 
@@ -221,7 +221,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sarif-terraform
+          name: sarif-stacks
           path: ${{ runner.temp }}/ci-steps-*/*.sarif
           if-no-files-found: ignore
 
@@ -262,6 +262,7 @@ jobs:
           apply-role: ${{ inputs.apply-role }}
           aws-region: ${{ matrix.region }}
           role-duration-seconds: ${{ inputs.role-duration-seconds }}
+          timeout-minutes: ${{ inputs.timeout-minutes }}
           apply-ref: refs/heads/${{ inputs.branch }}
           driver: ${{ inputs.driver }}
           driver-from-pr: ${{ inputs.driver-from-pr }}
@@ -290,6 +291,7 @@ jobs:
     concurrency:
       group: ci-steps-terraform-apply-${{ matrix.target }}
       cancel-in-progress: false
+      queue: max  # without it GitHub drops a waiting apply when a third one comes
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -308,6 +310,7 @@ jobs:
           apply-role: ${{ inputs.apply-role }}
           aws-region: ${{ matrix.region }}
           role-duration-seconds: ${{ inputs.role-duration-seconds }}
+          timeout-minutes: ${{ inputs.timeout-minutes }}
           apply-ref: refs/heads/${{ inputs.branch }}
           driver: ${{ inputs.driver }}
           terraform-args: ${{ inputs.terraform-args }}

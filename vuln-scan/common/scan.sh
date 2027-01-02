@@ -27,8 +27,11 @@ base=(fs . --config /dev/null --cache-dir /cache --severity "$SEVERITY"
 trivy_args=("${base[@]}" --scanners "$SCANNERS")
 [[ $IGNORE_UNFIXED == true ]] && trivy_args+=(--ignore-unfixed)
 run -v "$cache:/cache" "$TRIVY_IMAGE" "${trivy_args[@]}" --format sarif --quiet >"$out/trivy.sarif" || rc=1
-# --show-suppressed: what .trivyignore hides is listed too, so an ignore never goes unnoticed.
 run -v "$cache:/cache" "$TRIVY_IMAGE" "${trivy_args[@]}" --format table --show-suppressed --exit-code 1 || rc=1
+if [[ -f $src/.trivyignore ]]; then  # what it hides is listed, so an ignore never goes unnoticed
+  run -v "$cache:/cache" "$TRIVY_IMAGE" "${trivy_args[@]}" --format json --show-suppressed --quiet >"$out/trivy-ignored.json" || true
+  trivy_suppressed "$out/trivy-ignored.json" "${SCAN_PATH:-.}"
+fi
 if [[ $IGNORE_UNFIXED == true && ,$SCANNERS, == *,vuln,* ]]; then
   run -v "$cache:/cache" "$TRIVY_IMAGE" "${base[@]}" --scanners vuln --format json --quiet >"$out/trivy-all.json" || true
   trivy_unfixed "$out/trivy-all.json" "${SCAN_PATH:-.}" "$SEVERITY"
@@ -37,7 +40,7 @@ fi
 echo "::endgroup::"
 
 echo "::group::gitleaks ($([[ $HISTORY == true ]] && echo 'git history' || echo 'working tree'))"
-gl=(--redact --no-banner --no-color --exit-code 1 --report-format sarif --report-path -)
+gl=(--redact --no-banner --no-color --report-format sarif --report-path -)
 if [[ $HISTORY == true ]]; then
   # History lives at the repo root: mount that (a subdirectory alone is not a git repo, and gitleaks would then scan
   # zero commits and report no leaks) and limit the log to the subdirectory.
@@ -50,11 +53,33 @@ if [[ $HISTORY == true ]]; then
     [[ $rel != *[[:space:]]* ]] || die "history scan: path '$rel' contains whitespace, which --log-opts can't express; set history: false or scan the repo root"
     gl+=(--log-opts "--full-history --all -- $rel")
   fi
-  docker run --rm --user "$(id -u):$(id -g)" -v "$top:$top:ro" -w "$top" \
+  # GIT_ATTR_SOURCE = the empty tree: without it git prints "Binary files differ" for a path that .gitattributes marks
+  # binary or -diff, and gitleaks never sees its lines.
+  in_top() { docker run --rm --user "$(id -u):$(id -g)" -v "$top:$top:ro" -w "$top" \
     -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0="$top" \
-    "$GITLEAKS_IMAGE" git . "${gl[@]}" >"$out/gitleaks.sarif" 2>"$out/gitleaks.log" || rc=1
+    -e GIT_ATTR_SOURCE="$(git -C "$top" hash-object -t tree /dev/null)" "$GITLEAKS_IMAGE" "$@"; }
+  in_top git . "${gl[@]}" --exit-code 1 >"$out/gitleaks.sarif" 2>"$out/gitleaks.log" || rc=1
+  # git log shows no diff for a merge, so what someone typed while resolving a conflict is not in the history scan. Scan
+  # the files too, and keep the lines git blames on a merge commit: the history scan has judged all others.
+  args=(--exit-code 0); [[ ! -f $top/.gitleaks.toml ]] || args+=(--config .gitleaks.toml)
+  if ! in_top dir "$rel" --redact --no-banner --no-color --report-format json --report-path - "${args[@]}" >"$out/gitleaks-files.json" 2>"$out/gitleaks-files.log"; then
+    rc=1; cat "$out/gitleaks-files.log" >&2; echo "::error::gitleaks could not scan the files (above)"
+  fi
+  while IFS=$'\t' read -r rule line file; do
+    b=$(git -C "$top" blame --porcelain -L "$line,$line" -- "$file" 2>/dev/null) || continue  # not in git
+    read -r sha at _ <<<"$b"
+    [[ $(git -C "$top" rev-list --parents -n1 "$sha" 2>/dev/null) == *' '*' '* ]] || continue
+    was=$(sed -n 's/^filename //p' <<<"$b")
+    ! grep -qsxF "$sha:$was:$rule:$at" "$top/.gitleaksignore" || continue
+    rc=1
+    jq --arg f "$was" --arg r "$rule" --arg c "$sha" --argjson l "$at" '.runs[0].results += [{ruleId: $r,
+      message: {text: "\($r) has detected a secret for file \($f) at merge commit \($c)."}, partialFingerprints: {commitSha: $c},
+      locations: [{physicalLocation: {artifactLocation: {uri: $f}, region: {startLine: $l}}}]}]' "$out/gitleaks.sarif" >"$out/merged.sarif" \
+      && mv "$out/merged.sarif" "$out/gitleaks.sarif"
+    echo "leak in the merge commit ${sha:0:12}: $rule in $was:$at" >&2
+  done < <(jq -r '.[]? | [.RuleID, .StartLine, .File] | @tsv' "$out/gitleaks-files.json" 2>/dev/null)
 else
-  run "$GITLEAKS_IMAGE" dir . "${gl[@]}" >"$out/gitleaks.sarif" 2>"$out/gitleaks.log" || rc=1
+  run "$GITLEAKS_IMAGE" dir . "${gl[@]}" --exit-code 1 >"$out/gitleaks.sarif" 2>"$out/gitleaks.log" || rc=1
 fi
 cat "$out/gitleaks.log" >&2
 # gitleaks logs an error and still exits 0 ("no leaks found") when it can't read the input, e.g. a failing git log.
@@ -69,7 +94,8 @@ jq -r '.runs[].results[] | .locations[0].physicalLocation as $l | "\($l.artifact
 echo "::endgroup::"
 
 for f in trivy gitleaks; do
-  if jq -e '.runs' "$out/$f.sarif" >/dev/null 2>&1; then echo "$f-sarif=$out/$f.sarif" >>"$GITHUB_OUTPUT"; fi
+  if jq -e '.runs' "$out/$f.sarif" >/dev/null 2>&1; then echo "$f-sarif=$out/$f.sarif" >>"$GITHUB_OUTPUT"
+  else rc=1; echo "::error::$f left no report: nothing shows that it scanned anything"; fi
 done
 [[ $rc == 0 ]] || echo "::error::vulnerability scan found issues (see trivy/gitleaks output above)"
 exit $rc

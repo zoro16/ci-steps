@@ -78,6 +78,13 @@ if asc MODE=upload FILE="$work/app.ipa" >"$work/a2.log" 2>&1 && grep -q '^::warn
   pass "app store: a re-run doesn't upload again"; else fail "app store: re-run: $(tail -3 "$work/a2.log")"; fi
 if asc MODE=submit RELEASE_TYPE=MANUAL >"$work/a3.log" 2>&1 && [[ $(state '.asc_versions.v1 | "\(.state) \(.build) \(.releaseType)"') == "WAITING_FOR_REVIEW b103 MANUAL" ]]; then
   pass "app store: submit 1.4.0 (103) for review"; else fail "app store: submit: $(tail -3 "$work/a3.log")"; fi
+# Run again after it was submitted, and after it was released: done. Another build or version can't go in meanwhile.
+versions() { curl -fsS -X POST -d "{\"asc_versions\": $1}" "$stub/_state"; }
+if asc MODE=submit >"$work/a3b.log" 2>&1 && grep -q '^::notice::.*build 103 is WAITING_FOR_REVIEW already' "$work/a3b.log" && versions '{"v1": {"version": "1.4.0", "state": "READY_FOR_DISTRIBUTION", "build": "b103"}}' \
+  && asc MODE=submit >"$work/a3b.log" 2>&1 && grep -q 'is READY_FOR_DISTRIBUTION already' "$work/a3b.log"; then pass "app store: a submission that is run again"; else fail "app store: run again: $(tail -3 "$work/a3b.log")"; fi
+versions '{"v1": {"version": "1.4.0", "state": "READY_FOR_DISTRIBUTION", "build": "b99"}}'
+expect_fail 'already READY_FOR_DISTRIBUTION: release a new version number' "app store: the version is out with another build" asc MODE=submit
+versions '{"v1": {"version": "1.4.0", "state": "PREPARE_FOR_SUBMISSION"}}'
 expect_fail 'already WAITING_FOR_REVIEW' "app store: a second submission while one is in review" asc MODE=submit
 # An open submission holds something else (an in-app event) and Apple refuses the version with a 409: nothing may be
 # submitted. Once it takes the version, both go; a version an earlier run added isn't added again.
@@ -89,6 +96,7 @@ if [[ $(submitted) == "READY_FOR_REVIEW event1" ]]; then pass "app store: ... an
 submission '["event1"]' false
 if asc MODE=submit >"$work/a4.log" 2>&1 && [[ $(submitted) == "WAITING_FOR_REVIEW event1,v1" ]]; then pass "app store: added to an open submission"; else fail "app store: open submission: $(submitted) $(tail -3 "$work/a4.log")"; fi
 submission '["v1"]' false
+versions '{"v1": {"version": "1.4.0", "state": "PREPARE_FOR_SUBMISSION"}}'
 if asc MODE=submit >"$work/a5.log" 2>&1 && grep -q 'already in the submission' "$work/a5.log" && [[ $(submitted) == "WAITING_FOR_REVIEW v1" ]]; then
   pass "app store: added by an earlier run"; else fail "app store: earlier run: $(submitted) $(tail -3 "$work/a5.log")"; fi
 # One version is open at a time: a new app's 1.0, or a rejected one. Apple takes no second, so it gets this number.
@@ -97,6 +105,10 @@ for s in PREPARE_FOR_SUBMISSION REJECTED; do
   if asc MODE=submit >"$work/a6.log" 2>&1 && grep -q '^::notice::App Store version 1.0 was open' "$work/a6.log" && [[ $(state '.asc_versions | "\(length) \(.v1.version) \(.v1.state) \(.v1.build) \(.v1.releaseType) \(.v0.version)"') == "2 1.4.0 WAITING_FOR_REVIEW b103 AFTER_APPROVAL 1.3.0" ]]; then
     pass "app store: the open version ($s) gets the number"; else fail "app store: open version: $(state '.asc_versions | tojson') $(tail -3 "$work/a6.log")"; fi
 done
+# What Apple leaves behind with a rejection: the submission stays, and only a person can send it again.
+curl -fsS -X POST -d '{"asc_versions": {"v1": {"version": "1.3.1", "state": "REJECTED"}}, "asc_submissions": {"s1": {"state": "UNRESOLVED_ISSUES", "items": ["v1"]}}}' "$stub/_state"
+expect_fail "press 'Resubmit to App Review'" "app store: a rejected submission: what a person has to do" asc MODE=submit
+if [[ $(state '.asc_versions.v1 | "\(.version) \(.build)"') == '1.4.0 b103' ]]; then pass "app store: ... with the new version and build in place"; else fail "app store: rejected: $(state '.asc_versions | tojson')"; fi
 curl -fsS -X POST -d '{"asc_versions": {"v0": {"version": "1.3.0", "state": "READY_FOR_DISTRIBUTION"}}, "asc_submissions": {}}' "$stub/_state"
 if asc MODE=submit >"$work/a7.log" 2>&1 && grep -q '^created App Store version 1.4.0' "$work/a7.log"; then pass "app store: none is open: a new one"; else fail "app store: new version: $(tail -3 "$work/a7.log")"; fi
 expect_fail 'has no build 1.4.0 (104)' "app store: submit a build that was never uploaded" asc MODE=submit BUILD_NUMBER=104

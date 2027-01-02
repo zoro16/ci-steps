@@ -32,6 +32,9 @@ if [[ ${ACTIONLINT:-true} == true ]]; then
   if (( ${#github[@]} + ${#forgejo[@]} == 0 )); then
     echo "no workflows in .github/workflows or .forgejo/workflows: actionlint skipped"
   fi
+  for f in .github/actionlint.yaml .github/actionlint.yml; do
+    if [[ -f $f ]]; then echo "::notice file=$f::actionlint reads $f, which can turn checks off for a path: review changes to it like code"; fi
+  done
   if (( ${#github[@]} > 0 )); then
     echo "::group::actionlint (${#github[@]} GitHub workflows)"
     tool CI_STEPS_ACTIONLINT "$ACTIONLINT_IMAGE" -color "${self_repo[@]}" "${github[@]}" || { rc=1; echo "::error::actionlint found problems (above)"; }
@@ -47,7 +50,7 @@ if [[ ${ACTIONLINT:-true} == true ]]; then
 fi
 
 if [[ ${ZIZMOR:-true} == true ]]; then
-  args=(--min-severity "$FAIL_ON")
+  args=(--min-severity "$FAIL_ON" --collect=all)  # all: also a committed workflow that .gitignore names
   if [[ -n ${CONFIG:-} ]]; then
     [[ -f $CONFIG ]] || die "zizmor config $CONFIG not found"
     args+=(--config "$CONFIG")

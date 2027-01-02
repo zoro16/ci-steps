@@ -43,7 +43,11 @@ case $METHOD in
     [[ -n $CLUSTER && -n $RESOURCE_GROUP ]] || die "method aks needs cluster and resource-group"
     az aks get-credentials --name "$CLUSTER" --resource-group "$RESOURCE_GROUP" --file "$kc" --overwrite-existing --only-show-errors
     # Entra ID clusters: use the az login session instead of the interactive device-code flow.
-    if command -v kubelogin >/dev/null; then KUBECONFIG=$kc kubelogin convert-kubeconfig -l azurecli; fi
+    # kubectl runs kubelogin for them, also in later steps, and GitHub's images don't have it.
+    if grep -q 'command: *"\{0,1\}kubelogin' "$kc"; then
+      command -v kubelogin >/dev/null || tool_install kubelogin
+      KUBECONFIG=$kc kubelogin convert-kubeconfig -l azurecli
+    fi
     ;;
   gke)
     # The cluster's endpoint and CA from the GKE API, and an access token from auth/gcp's credentials (lib/auth.sh).

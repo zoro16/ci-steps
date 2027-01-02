@@ -41,6 +41,18 @@ inputs:
       the npm standard pipeline to publish from a job that builds nothing.
     required: false
     default: ''
+  name:
+    description: >-
+      Name the tarball in package must have. Set it when another job packed it: that job ran the dependencies' code, and
+      the token may cover more than this package. Empty = not checked.
+    required: false
+    default: ''
+  staged:
+    description: >-
+      Stage the version (npm stage publish) instead of publishing it: a maintainer approves it with two-factor login, on
+      npmjs.com or with npm stage approve. It can create a package, and its token needs no right to bypass two-factor login.
+    required: false
+    default: 'false'
   dry-run:
     description: Pack and validate without publishing.
     required: false
@@ -64,5 +76,7 @@ runs:
         DRY_RUN: ${{ inputs.dry-run }}
         PACKAGE: ${{ inputs.package }}
         PROVENANCE: ${{ inputs.provenance }}
+        NAME: ${{ inputs.name }}
+        STAGED: ${{ inputs.staged }}
         REPO_PRIVATE: ${{ github.event.repository.private }}
       run: '"$GITHUB_ACTION_PATH/publish.sh"'

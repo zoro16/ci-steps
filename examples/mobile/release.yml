@@ -5,6 +5,9 @@
 # with "+semver: minor" in the commit message first.
 name: release
 on: {push: {tags: ['v*']}}
+# cd.yml's group: AppGallery has one draft per app, and an upload from main during the release would be submitted instead.
+# A tag pushed while CD still builds its commit waits for that build.
+concurrency: {group: mobile-cd, cancel-in-progress: false, queue: max}
 jobs:
   release:
     uses: zoro16/ci-steps/.github/workflows/mobile-release.yml@v1

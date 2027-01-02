@@ -86,7 +86,11 @@ on:
         type: string
         default: ''
       registry-username:
-        description: Registry username. Empty = automatic (ghcr.io job token, or the cloud session for ECR/ACR/GAR).
+        description: Registry username. Empty = automatic (ghcr.io job token, or the cloud session for ECR and Artifact Registry). Other registries, Azure's (ACR) too, need it with secret registry-password.
+        type: string
+        default: ''
+      artifact-name:
+        description: Added to the names of the artifacts (docker-image-<name>). Needed when two calls in one run build from the same context and file, e.g. with other build-args - two uploads may not have one name.
         type: string
         default: ''
       sign:
@@ -164,6 +168,7 @@ jobs:
       contents: read
     outputs:
       semver: ${{ steps.tag.outputs.semver || steps.v.outputs.semver }}
+      released: ${{ steps.released.outputs.released }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -190,6 +195,18 @@ jobs:
         uses: $/version
         with:
           config-file: ${{ inputs.version-config }}
+      # CD that is run again on a commit released since: GitVersion now says 1.4.0 where it said 1.4.0-3. This build must
+      # not take the release's image tags.
+      - id: released
+        if: github.ref_type != 'tag'
+        env:
+          SEMVER: ${{ steps.v.outputs.semver }}
+        run: |
+          for t in $(git tag --points-at HEAD); do
+            [[ $t == "$SEMVER" || $t == *[!0-9.]"$SEMVER" ]] || continue
+            echo "released=true" >>"$GITHUB_OUTPUT"
+            echo "this commit has the tag $t"
+          done
 
   lint:
     needs: [version]
@@ -226,9 +243,10 @@ jobs:
         env:
           CONTEXT: ${{ inputs.context }}
           FILE: ${{ inputs.file }}
+          NAME: ${{ inputs.artifact-name }}
         run: |
           s=''
-          for d in "$CONTEXT" "$FILE"; do d=${d#./}; d=${d%/}; [[ -z $d || $d == . ]] || s+="-${d//[^A-Za-z0-9._-]/-}"; done
+          for d in "$CONTEXT" "$FILE" "$NAME"; do d=${d#./}; d=${d%/}; [[ -z $d || $d == . ]] || s+="-${d//[^A-Za-z0-9._-]/-}"; done
           echo "suffix=$s" >>"$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -446,6 +464,7 @@ jobs:
           context: ${{ inputs.context }}
           file: ${{ inputs.file }}
           build-args: ${{ inputs.build-args }}
+          version-tags: ${{ inputs.github-release || needs.version.outputs.released != 'true' }}
           secret-files: |
             ${{ steps.secrets.outputs.files }}
             ${{ steps.deps.outputs.secret-files }}

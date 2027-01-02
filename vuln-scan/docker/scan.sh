@@ -48,9 +48,14 @@ for target in "${targets[@]}"; do
     echo "licences (application dependencies):"
     t --scanners license --pkg-types library --format table --exit-code 1 "$target" \
       || { rc=1; echo "::error::$target: licence check failed (see table; allow a licence in $TRIVYIGNORE)"; }
+    if [[ " ${args[*]} " == *' --ignorefile '* ]]; then  # the table names the vulnerabilities it hides, not the licences
+      t --scanners license --pkg-types library --format json --show-suppressed --quiet "$target" >"$out/trivy-image-ignored.json" || true
+      trivy_suppressed "$out/trivy-image-ignored.json" "$target"
+    fi
   fi
   [[ ${#targets[@]} == 1 ]] || echo "::endgroup::"
 done
 [[ $IGNORE_UNFIXED != true ]] || echo "unfixed=$UNFIXED" >>"$GITHUB_OUTPUT"
-if jq -e '.runs' "$out/trivy-image.sarif" >/dev/null 2>&1; then echo "sarif=$out/trivy-image.sarif" >>"$GITHUB_OUTPUT"; fi
+if jq -e '.runs' "$out/trivy-image.sarif" >/dev/null 2>&1; then echo "sarif=$out/trivy-image.sarif" >>"$GITHUB_OUTPUT"
+else rc=1; echo "::error::Trivy left no report of $IMAGE: nothing shows that it scanned anything"; fi
 exit $rc

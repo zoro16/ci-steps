@@ -42,7 +42,7 @@ GOPRIVATE=github.com/acme/*
 BUNDLE_GEMS__EXAMPLE__COM=ci-bot:Sh0rt!pass
 NuGetPackageSourceCredentials_acme=Username=ci;Password=0ther!pass
 GOPROXY=https://ci:g0proxy-pw@proxy.example.com,direct" \
-  && ! grep -qE '^::add-mask::(acme|true|github.com/acme/\*|ci|)$' "$t/job/log" && grep -qx acme "$t/job/env" \
+  && ! grep -qE '^::add-mask::(acme|true|github.com/acme/\*|ci)?$' "$t/job/log" && grep -qx acme "$t/job/env" \
   && grep -qx '::add-mask::Sh0rt!pass' "$t/job/log" && grep -qx '::add-mask::0ther!pass' "$t/job/log" && grep -qx '::add-mask::g0proxy-pw' "$t/job/log" \
   && ok "user names, true and Go's module patterns aren't masked; a short password inside a value is" || bad "masks"
 # The names and values next to those are secrets.
@@ -54,6 +54,13 @@ NEXUS_USER=ci:n3xus-pw
 PROXY_USER=$tok-as-a-user-name" \
   && for v in AIza-short gr-short 8675309 ci:n3xus-pw n3xus-pw "$tok-as-a-user-name"; do grep -qxF "::add-mask::$v" "$t/job/log" || { bad "not masked: $v"; break; }; done \
   && ok "GOOGLE_ and GORELEASER_ names, long numbers and a user name that holds a token are masked"
+# Long names in a URL without credentials and in Username= are no tokens; a token in the URL's path is one.
+new_job
+deps DEPENDENCIES_ENV="NPM_CONFIG_REGISTRY=https://nexus.example.com/repository/acme-engineering-platform/
+NuGetPackageSourceCredentials_acme=Username=acme-engineering-platform;Password=0ther!pass
+PIP_INDEX_URL=https://pypi.example.com/$tok/acme/" \
+  && ! grep -qxF '::add-mask::acme-engineering-platform' "$t/job/log" && grep -qx '::add-mask::0ther!pass' "$t/job/log" && grep -qxF "::add-mask::$tok" "$t/job/log" \
+  && ok "a long name in a plain URL or Username= isn't masked; a token in a URL's path is" || bad "names in URLs: $(grep add-mask "$t/job/log")"
 new_job
 deps DEPENDENCIES_ENV="GOPRIVATE=github.com/acme/*"
 run auth/cleanup/cleanup.sh && grep -qx 'GOPRIVATE=' "$t/job/env" && ok "cleanup blanks those too" || bad "cleanup: plain variables"

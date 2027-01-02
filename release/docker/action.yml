@@ -1,7 +1,7 @@
 name: ci-steps/release/docker
 description: >
   Build (from the shared cache) and push a multi-platform image with SBOM and SLSA provenance attestations, scan the
-  pushed digest on every platform, then tag it from the version and sign it with cosign keyless (needs id-token write).
+  pushed digest on every platform, then sign it with cosign keyless (needs id-token write) and tag it from the version.
   Nothing is tagged or signed unless the scan passes. Log in first with auth/registry.
 inputs:
   image:
@@ -49,6 +49,12 @@ inputs:
       content built before, e.g. a revert) is left on the earlier image, which release/docker-promote then finds.
     required: false
     default: 'false'
+  version-tags:
+    description: >-
+      'false' pushes only sha-* and tree-*, not the version's tags. For a build of a commit that is released already, such
+      as a CD run that is run again: it must not move the release's tags to another image.
+    required: false
+    default: 'true'
   sign:
     description: Sign with cosign keyless (Sigstore public good; the signature is recorded in the public Rekor log).
     required: false
@@ -93,6 +99,7 @@ runs:
         VERSION: ${{ inputs.version }}
         LATEST: ${{ inputs.latest }}
         IMMUTABLE: ${{ inputs.immutable-tags }}
+        VERSION_TAGS: ${{ inputs.version-tags }}
         SHA: ${{ github.sha }}
         SOURCE: ${{ github.server_url }}/${{ github.repository }}
       run: |
@@ -100,6 +107,7 @@ runs:
         read_lines tags < <(version_tags "$VERSION" "$LATEST" | sed "s|^|$IMAGE:|")
         [[ ${#tags[@]} -gt 0 ]] || die "not a semver: '$VERSION'"
         [[ $IMMUTABLE != true ]] || tags=("${tags[0]}")  # drop 1.2 / 1 / latest: they move with every release
+        [[ $VERSION_TAGS != false ]] || tags=()
         tags+=("$IMAGE:sha-${SHA:0:7}")
         # For release/docker-promote: find this image by its source tree.
         if git rev-parse --git-dir >/dev/null 2>&1; then
@@ -153,6 +161,18 @@ runs:
         source "$GITHUB_ACTION_PATH/../../lib/common.sh"
         "$GITHUB_ACTION_PATH/../../vuln-scan/docker/scan.sh" \
           || die "$IMAGE has vulnerabilities or licences at $SEVERITY (see the scan above): it was pushed by digest only, with no tag and no signature, so nothing deploys it"
+    # Before the tags: with tags that can't move, an image that got them without a signature could never be promoted.
+    - if: inputs.sign == 'true'
+      shell: bash
+      env:
+        REF: ${{ inputs.image }}@${{ steps.build.outputs.digest }}
+      run: |
+        source "$GITHUB_ACTION_PATH/../../lib/common.sh"
+        tool_install cosign  # checksum-verified, cached (lib/tools.txt)
+        # The source tree goes into the signed payload: release/docker-promote requires it to match what it releases,
+        # so a tree-* tag moved to another (older, also signed) image is refused.
+        a=(); if git rev-parse --git-dir >/dev/null 2>&1; then a=(-a "tree=$(git rev-parse 'HEAD^{tree}')"); fi
+        cosign sign --yes ${a[@]+"${a[@]}"} "$REF"
     - if: inputs.scan == 'true'
       shell: bash
       env:
@@ -169,17 +189,6 @@ runs:
           got=$(docker buildx imagetools inspect "$t" --format '{{json .Manifest}}' | jq -r .digest)
           [[ $got == "$DIGEST" ]] || die "$t is $got, expected $DIGEST"
         done
-    - if: inputs.sign == 'true'
-      shell: bash
-      env:
-        REF: ${{ inputs.image }}@${{ steps.build.outputs.digest }}
-      run: |
-        source "$GITHUB_ACTION_PATH/../../lib/common.sh"
-        tool_install cosign  # checksum-verified, cached (lib/tools.txt)
-        # The source tree goes into the signed payload: release/docker-promote requires it to match what it releases,
-        # so a tree-* tag moved to another (older, also signed) image is refused.
-        a=(); if git rev-parse --git-dir >/dev/null 2>&1; then a=(-a "tree=$(git rev-parse 'HEAD^{tree}')"); fi
-        cosign sign --yes ${a[@]+"${a[@]}"} "$REF"
     - shell: bash
       env:
         TAGS: ${{ steps.meta.outputs.tags }}

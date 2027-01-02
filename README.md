@@ -2,7 +2,7 @@
 
 Reusable GitHub Actions **composite actions**, one per CI step (they run on Forgejo Actions too, see [Forgejo](#forgejo)). You choose which steps run and in what order. See [PLAN.md](PLAN.md) for the full roadmap.
 
-> **Status: released as `v1`** (`v1.0.0` to `v1.13.1`; `v1` follows the newest). Names, inputs and outputs are fixed for `v1`: `test/compat.sh` fails CI on any breaking change against the last release, and `self-release.yml` moves `v1` only to a commit whose self-test run passed. Pin `@v1`, or a commit SHA with its version as a comment (`@<sha> # v1.6.0`) and let Dependabot or Renovate bump it.
+> **Status: released as `v1`** (`v1.0.0` to `v1.14.0`; `v1` follows the newest). Names, inputs and outputs are fixed for `v1`: `test/compat.sh` fails CI on any breaking change against the last release, and `self-release.yml` moves `v1` only to a commit whose self-test run passed. Pin `@v1`, or a commit SHA with its version as a comment (`@<sha> # v1.6.0`) and let Dependabot or Renovate bump it.
 >
 > **What has been tested where:**
 > - **The self-test, on GitHub-hosted runners and under [nektos/act](https://github.com/nektos/act):** every action except the cloud logins, against real servers where it matters: OpenBao, Vault, OpenLDAP, an MIT KDC, Keycloak, k3s, Argo CD, Flux, a registry and a NuGet feed.
@@ -12,7 +12,7 @@ Reusable GitHub Actions **composite actions**, one per CI step (they run on Forg
 >   - **Terraform stacks:** up to the AWS login, and the approval check refusing a merged pull request nobody approved.
 > - **Locally:** the Android actions (SDK, Gradle build with the CI version, signing, lint, unit tests) on a fixture app.
 > - **Against local stubs:** the store uploads (Google Play, AppGallery, App Store Connect) and Forgejo's release API. The stubs check request bodies and JWT signatures.
-> - **Not verified, for lack of an account:** the cloud logins past the provider's refusal (AWS, Azure, GCP) and everything behind them (EKS, AKS, GKE, `deploy-gce.yml`, a Terraform apply), npmjs.com, crates.io, rubygems.org and nuget.org, store uploads, Infracost, and iOS signing.
+> - **Not verified, for lack of an account:** the cloud logins past the provider's refusal (AWS, Azure, GCP) and everything behind them (EKS, AKS, GKE, `deploy-gce.yml`, `deploy/container`, a Terraform apply, the sandbox clean-up with `aws-reaper`), Oracle Cloud (`auth/oci`), npmjs.com, crates.io, rubygems.org and nuget.org, store uploads, Infracost, and iOS signing.
 > - **Not verified yet:** an approval by a second person that lets a Terraform apply through, the GitHub App token, real chat webhooks, and any Forgejo instance.
 
 ## Available
@@ -34,10 +34,10 @@ Reusable GitHub Actions **composite actions**, one per CI step (they run on Forg
 | `auth/ssh` | **SSH keys** (deploy keys or a user key) in an ssh-agent for private git dependencies or an ssh deploy, with the host keys pinned: GitHub's from its API, or yours. A deploy key named after its repository serves that repository only, so several work side by side |
 | `auth/oci` | **Oracle Cloud** for the OCI CLI, SDKs and Terraform: the job's GitHub OIDC token exchanged at an IAM identity domain for a one-hour session token (UPST) bound to a key made for the job, or an API signing key |
 | `auth/registry` | `docker login`: ECR/ACR/Artifact Registry use the cloud session, ghcr.io the job token, others username/password |
-| `auth/oidc-exchange` | **SSO / IdP** token: RFC 8693 exchange of the GitHub OIDC JWT (or any token), or client credentials with a secret or the GitHub JWT as client assertion (Entra ID federation). Okta, Entra ID, Keycloak, Auth0, Dex, Authentik |
+| `auth/oidc-exchange` | **SSO / IdP** token: RFC 8693 exchange of the GitHub OIDC JWT (or any token), or client credentials with a secret or the GitHub JWT as client assertion (Entra ID federation, with `github-audience: api://AzureADTokenExchange`). Okta, Entra ID, Auth0, Authentik; Dex with `extra-fields: connector_id=<connector>`. Keycloak exchanges its own tokens; GitHub's only with its older, disabled-by-default exchange and `extra-fields: subject_issuer=<alias>` |
 | `auth/ldap` | **OpenLDAP / AD** bind check over LDAPS or StartTLS (cleartext refused), then exports the bind credentials masked |
 | `auth/kerberos` | **Active Directory / Kerberos**: `kinit` from a keytab, exports `KRB5CCNAME`/`KRB5_CONFIG` for GSSAPI clients |
-| `auth/kubernetes` | kubeconfig from a secret, a server + token, or EKS/AKS/GKE via the cloud session; kept outside the workspace |
+| `auth/kubernetes` | kubeconfig from a secret, a server + token, or EKS/AKS/GKE via the cloud session; kept outside the workspace. AKS with Entra ID: installs `kubelogin` where it is missing |
 | `deploy/kubernetes` | Server-side `kubectl apply` (files or kustomize), then wait for every rollout |
 | `deploy/gce` | Compute Engine VMs without SSH: set instance metadata; the ci-steps agent on the VM pulls the image, runs `docker compose up` and reports back through guest attributes |
 | `deploy/container` | An image, pinned by digest, to **ECS** (a new revision of the service's task definition), **Cloud Run** or **Azure Container Apps** (a new revision), then wait until it runs with all the traffic; fails early with the platform's reason (circuit breaker rollback, revision not ready, activation failed) |
@@ -147,13 +147,13 @@ bao auth enable jwt
 bao write auth/jwt/config \
   oidc_discovery_url=https://token.actions.githubusercontent.com \
   bound_issuer=https://token.actions.githubusercontent.com
-bao write auth/jwt/role/ci-my-repo role_type=jwt user_claim=repository \
-  bound_audiences=https://github.com/your-org \
-  bound_claims='{"repository":"your-org/my-repo"}' \
-  token_policies=ci-my-repo token_ttl=15m
+bao write auth/jwt/role/ci-my-repo - <<'JSON'
+{"role_type": "jwt", "user_claim": "repository", "bound_audiences": ["https://github.com/your-org"],
+ "bound_claims": {"repository": "your-org/my-repo"}, "token_policies": ["ci-my-repo"], "token_ttl": "15m"}
+JSON
 ```
 
-For deploy roles, bind `environment` too (`bound_claims='{"repository":"your-org/my-repo","environment":"prod"}'`). `vault` takes the same commands.
+`bound_claims` is what ties the role to your repository: any workflow on GitHub can ask for a token with your audience. For deploy roles, bind the environment too (`"bound_claims": {"repository": "your-org/my-repo", "environment": "prod"}`) and [limit that environment](#who-can-release). `vault` takes the same commands. The role is JSON because neither command line takes a map like `bound_claims` as `key=value`.
 
 ### Active Directory / OpenLDAP
 
@@ -193,7 +193,7 @@ jobs:
     with:
       working-directory: packages/api
       release: ${{ github.ref_type == 'tag' }}   # on: {pull_request: {}, push: {tags: ['v*']}}: a release is a tag on main
-      environment: release            # optional; required reviewers on it need Enterprise in private repos
+      environment: release            # limit it to the tags v*, and keep the token in it (see "Who can release")
     secrets:
       npm-token: ${{ secrets.NPM_TOKEN }}   # omit for trusted publishing
 ```
@@ -227,7 +227,7 @@ Without a token the release jobs publish with GitHub's OIDC token. Each registry
 | RubyGems | `ruby.yml`, with *Workflow Repository Owner* `zoro16` and *Workflow Repository Name* `ci-steps` |
 | nuget.org | none works: it [accepts only a file of the package's own repository](https://github.com/NuGet/NuGetGallery/issues/11000). Use an API key, or the job below |
 
-If you set `environment`, enter it too. npm and crates.io add a trusted publisher only to a package that exists, so publish its first version with a token. RubyGems' own trusted publishing needs no `trusted-publisher-role`: leave it empty, and the API key too. (That input is for an OIDC API key role, `rg_oidc_akr_…`.)
+Set `environment` and enter it with the registry too; without one, any branch's `release.yml` may publish ([why](#who-can-release)). crates.io adds a trusted publisher only to a crate that exists, so publish its first version with a token; npm too, but there the first version can be [staged](#tokens-that-stop-working). RubyGems' own trusted publishing needs no `trusted-publisher-role`: leave it empty, and the API key too. (That input is for an OIDC API key role, `rg_oidc_akr_…`.)
 
 [npm](https://docs.npmjs.com/trusted-publishers) asks for three more things:
 - **Allow `npm publish`** under *Allowed actions*. A new configuration allows only `npm stage publish`, which waits for a person.
@@ -258,9 +258,33 @@ jobs:
         with: {version: '${{ steps.tag.outputs.semver }}'}
 ```
 
+#### Tokens that stop working
+
+- **npmjs.com:** npm [plans to end direct publishing with a token on 2027-02-28](https://github.blog/changelog/2026-12-14-npm-ending-bypass-2fa-direct-publishing-feb-28-2027-whats-next-ga), and every token that can do it expires that day. Two ways go on: trusted publishing (no token), or [staged publishing](https://docs.npmjs.com/staged-publishing): `staged: true` on `node.yml`, with a new stage-only token as `npm-token`. Staging uploads the version, and a maintainer approves it on npmjs.com with two-factor login; until then nobody can install it. It can also create a package, so a first version no longer needs a token that publishes. `release/npm` warns when it publishes to npmjs.com with a token. GitHub Packages and private registries aren't affected.
+- **nuget.org:** an API key [lasts 30 days at most](https://devblogs.microsoft.com/dotnet/strengthening-nuget-supply-chain-security-reducing-api-key-lifetime/). `dotnet.yml` can only publish there with such a key, so renew the secret before each release, or publish from a job of your own as above.
+- **Scope:** give every registry token the one package it is for (npm granular tokens, NuGet's glob pattern, crates.io's crate scope, RubyGems' gem scope). The release job compares the package's name with the repository's own before publishing, because the package comes from a job that ran dependencies; a narrow token is the second lock.
+
 Private packages: GitHub Packages takes a token that may write packages (a classic personal access token with `write:packages`), not the release job's own. Pass it as the language's secret, with `registry` (node), `gem-host` (ruby), `nuget-source` (dotnet). The first version of a scoped npm package from a private repository also needs `access`, `restricted` or `public`. Rust has no GitHub registry; `registry-index` names a private one.
 
-**npm packages that are built** (TypeScript, a bundle): build in the script `prepack`. The `package` job packs with `npm pack`, which runs `prepack` and `prepare` but not `prepublishOnly`; a package that has only that one is refused instead of published without its build output.
+**npm packages that are built** (TypeScript, a bundle): build in the script `prepack`. The `package` job packs with `npm pack`, which runs `prepack` and `prepare` but not `prepublishOnly`; when a file that `package.json` names (`main`, `module`, `types`, `bin`, `exports`) is missing from the package and there is a `prepublishOnly`, the release stops instead of publishing without the build output.
+
+### Who can release
+
+Everyone who can push a branch can run a workflow on it, with any content: their own `release.yml`, `environment: production`, `id-token: write`. ci-steps' checks are part of the workflow, so that person can leave them out. What they can't change is GitHub's settings, so the limits have to be there:
+
+1. **Limit every environment** that a cloud role, a trusted publisher or a secret depends on (*Settings → Environments → Deployment branches and tags*; private repositories need Pro or Team). GitHub allows every branch by default, and a workflow that names an environment that doesn't exist creates it without limits.
+
+   | Environment | Allow |
+   |---|---|
+   | `dev`, `staging`, `image-environment` of `cd.yml` | branch `main` |
+   | `production`, `release` | tags `v*` (`api/v*` in a monorepo) |
+   | `stores` (mobile) | branch `main` and tags `v*` |
+2. **Protect the tags** with a ruleset on `refs/tags/v*` (*Settings → Rules*), so that only release managers create them. An environment that allows `v*` is as open as those tags are.
+3. **Keep publishing secrets in the environment,** not in the repository: `NPM_TOKEN`, `MANIFESTS_APP_KEY`, store keys, `registry-password`. Every branch can read a repository secret. The caller passes it as before (`npm-token: ${{ secrets.NPM_TOKEN }}`): GitHub looks it up in the environment of the job that uses it, and a job outside that environment gets an empty value. So these have to stay repository secrets: `NOTIFY_WEBHOOKS`, those for [private dependencies](#private-dependencies), and the `registry-password` of `rescan.yml`, for which a read-only one is enough.
+4. **Trust the environment, not only the repository,** in cloud roles, the Vault role and at the registry: `:environment:production` at the end of `sub`. A role that trusts `:ref:refs/heads/main` is safe as it is, because only `main` gets that `sub`.
+5. **Separate the credential for production manifests.** `cd.yml` pushes to the manifests repository, so its key can also change the production overlay there, unless that is in a repository or branch of its own which requires a pull request. `release.yml` takes `manifests-repository` and `manifests-ref` for that; give it another App or token than `cd.yml`.
+
+Required reviewers add a person to this (Enterprise only, for private repositories). They don't replace the limits.
 
 ### Permissions a caller grants
 
@@ -373,7 +397,7 @@ RUN --mount=type=ssh GOPRIVATE=github.com/acme/* go mod download
 
 **Who can read them:** the jobs run the pull request's code and that of every dependency, so anyone who can push a branch can read these secrets. Give tokens that can only read packages. Pull requests from forks get no secrets, so they fail at the install; Dependabot's get only those you also store under *Settings → Secrets → Dependabot*.
 
-**What a cache keeps:** the caches of `main` hold the private packages themselves (npm's, Gradle's, Bundler's, image layers), and every pull request can read them, one from a fork too. A public repository with private dependencies gives them away like that. Never give Bundler a token for git addresses (`BUNDLE_GITHUB__COM`): git writes it into the cached clone. Use `ssh-key`.
+**What a cache keeps:** the caches of `main` hold the private packages themselves (npm's, Gradle's, Bundler's, image layers), and every pull request can read them, one from a fork too. A public repository with private dependencies gives them away like that. Cargo's cache can hold more than packages: build scripts and macros may write the job's environment into `target/`, which is cached, so a token from `dependencies-env` can end up there. So that token must be one that everyone who can open a pull request may have. Never give Bundler a token for git addresses (`BUNDLE_GITHUB__COM`): git writes it into the cached clone. Use `ssh-key`.
 
 ### Compute Engine VMs without SSH
 
@@ -383,6 +407,7 @@ RUN --mount=type=ssh GOPRIVATE=github.com/acme/* go mod download
    [`examples/gce-vm/cd.yml`](examples/gce-vm/cd.yml) is a caller: build, push to Artifact Registry, development, staging. The VM logs in to the registry with its own service account, so the image must be in a Google registry.
 2. It sets instance metadata `ci-steps-deploy-<service>` = `{id, service, image}` on each VM.
 3. The ci-steps agent on the VM (`deploy/gce/agent`, a systemd service) sees the change at once (metadata `wait_for_change`), refuses images not pinned by digest or outside its `ALLOWED_IMAGES` (registry host matched exactly, path on a `/` boundary) and services outside `SERVICES`, logs in to Artifact Registry as the VM's service account, pulls, writes `IMAGE_<SERVICE>=<image>` to the compose project's `.env`, runs `docker compose up -d <service>` and waits until the containers run that image and are healthy; without a healthcheck, until they have run for ten seconds without a restart (container logs stay in the VM journal, never in the report).
+   Two deploys at once would overwrite each other's metadata, so the caller needs a `concurrency` group with `queue: max`, as in the example.
 4. It reports `ok` or `failed: <reason>` in guest attribute `ci-steps/<service>`; the job waits for every VM and fails with the reason.
 
 VM setup (once): docker with compose, `jq`, the compose file with `image: ${IMAGE_DEVELOPMENT:-…}` per service, `/etc/ci-steps/agent.env` (`examples/gce-vm/agent.env`), `examples/gce-vm/install-agent.sh`, metadata `enable-guest-attributes=TRUE`, and the VM's service account allowed to read the registry. Because the VM pulls and the agent only accepts your registry, someone who can write the metadata still can't run an arbitrary image. Tested against a mock of the metadata server and GCE API (`deploy-gce` in the self-test), not yet on a real VM.
@@ -408,7 +433,7 @@ Write the exact prefix, not a wildcard for the ids (`repo:acme*/infra*:…` also
 
 Two ways into GCP from a workflow, both keyless:
 
-- **`auth/gcp`**: GitHub OIDC → Workload Identity → a service account (impersonation). Lock the provider to your organisation (`attribute_condition = "assertion.repository_owner_id == '<numeric id>'"`; the numeric id survives an org rename) and bind each service account to one repository **and GitHub Environment** (`principal://…/subject/repo:<org>@<org id>/<repo>@<repo id>:environment:<env>`, or `repo:<org>/<repo>:environment:<env>`: [two formats](#the-sub-claim-two-formats)). Only jobs that run in that environment can impersonate it, so pull requests and other branches can't; protect the environment (required reviewers, deployment branches and tags). Every ci-steps job that authenticates takes `environment` (`docker.yml`'s release job, `deploy-gce.yml`, `deploy.yml`).
+- **`auth/gcp`**: GitHub OIDC → Workload Identity → a service account (impersonation). Lock the provider to your organisation (`attribute_condition = "assertion.repository_owner_id == '<numeric id>'"`; the numeric id survives an org rename) and bind each service account to one repository **and GitHub Environment** (`principal://…/subject/repo:<org>@<org id>/<repo>@<repo id>:environment:<env>`, or `repo:<org>/<repo>:environment:<env>`: [two formats](#the-sub-claim-two-formats)). Only jobs that run in that environment can impersonate it. Any branch's workflow can name an environment, so [limit it](#who-can-release) to `main` or the release tags. Every ci-steps job that authenticates takes one: `docker.yml`'s release job (`environment`; `image-environment` in `cd.yml`), `deploy-gce.yml`, `deploy.yml`, `promote.yml`.
 - **`auth/gcp-ssh`** (after `auth/gcp`): SSH to VMs through **IAP with OS Login** as that service account. A fresh key is registered with OS Login for `ttl` and removed by `auth/cleanup`; host keys come from the VM's guest attributes. The service account needs `roles/iap.tunnelResourceAccessor` and `roles/compute.osAdminLogin` on the VMs it deploys to (not project-wide), `roles/compute.viewer`, and `roles/iam.serviceAccountUser` on each VM's own service account. `deploy-gce.yml` with `method: iap-ssh` and `compose-dir` deploys this way, with nothing installed on the VM; `method: agent` (below) needs access to the VMs' metadata instead of SSH.
 
 ### SSH keys for private git dependencies
@@ -433,7 +458,7 @@ A GitHub deploy key reads one repository, and the server only knows which once t
 `deploy/container` (after `auth/aws`, `auth/gcp` or `auth/azure`; the CLIs are on GitHub's runners) deploys an image pinned by digest and waits, `timeout` seconds at most, until the new version runs:
 
 - **`platform: ecs`** (`cluster`, `service`): the service's current task definition with the new image becomes a new revision (its other settings and tags kept), then `update-service`. Done when that deployment is PRIMARY and COMPLETED; it fails on FAILED (the circuit breaker's reason and the latest service events are shown), on a rollback, or when another deploy takes over. Services on the CodeDeploy (blue/green) controller are refused. Permissions: `ecs:DescribeServices`, `ecs:DescribeTaskDefinition`, `ecs:RegisterTaskDefinition`, `ecs:UpdateService`, `ecs:TagResource` when the task definition has tags, and `iam:PassRole` on its task and execution roles.
-- **`platform: cloud-run`** (`region`, optional `project`): `gcloud run services update --image --async`, then the service must be Ready on the new revision with all the traffic: a service that pins its traffic to an older revision fails with the command that moves it. Role: `roles/run.developer` and `roles/iam.serviceAccountUser` on the service's runtime account.
+- **`platform: cloud-run`** (`region`, optional `project`): `gcloud run services update --image --async`, then the service must be Ready on the new revision with all the traffic: a service that pins its traffic to an older revision fails with the command that moves it. Roles: `roles/run.developer`, `roles/iam.serviceAccountUser` on the service's runtime account, and `roles/artifactregistry.reader` on the image's repository.
 - **`platform: container-apps`** (`resource-group`): `az containerapp update --image`, then the new revision must be Provisioned, Running and not Unhealthy, with all the traffic (revision mode Multiple keeps it on the old one unless the traffic follows the latest). Role: Contributor on the app, or on its resource group.
 
 With sidecars, `container` names the one to update. The output `revision` is what now runs (the task definition ARN or the revision name), `url` the service's URL.
@@ -522,25 +547,28 @@ jobs:
       app-private-key: ${{ secrets.MANIFESTS_APP_KEY }}
 ```
 
-The `permissions` are the most any job inside asks for (GitHub checks that before running); the stage jobs themselves only get `contents: read` (plus `security-events: write` for SARIF), and secrets only reach the jobs that push, deploy or release. Each deploy runs in a GitHub Environment (`dev`, `staging`, `production`; renamable with `*-environment`): add required reviewers there to gate staging or production, and trust that environment in each AWS role. If you limit `production` to certain branches, allow the release tags too. `ci.yml`, `cd.yml` and `release.yml` are built from `<language>.yml`, `docker.yml`, `deploy.yml` and `promote.yml`, which you can also call yourself for a different shape.
+The `permissions` are the most any job inside asks for (GitHub checks that before running); the stage jobs themselves only get `contents: read` (plus `security-events: write` for SARIF), and secrets only reach the jobs that push, deploy or release. Each deploy runs in a GitHub Environment (`dev`, `staging`, `production`; renamable with `*-environment`): [limit each one](#who-can-release) to `main` or the release tags, trust that environment in its AWS role, and add required reviewers to gate staging or production. `ci.yml`, `cd.yml` and `release.yml` are built from `<language>.yml`, `docker.yml`, `deploy.yml` and `promote.yml`, which you can also call yourself for a different shape.
 
 The AWS roles and what each must trust and may do. `sub` starts with the repository's prefix, in one of [two formats](#the-sub-claim-two-formats), and `aud` is `sts.amazonaws.com`:
 
 | Role | `sub` ends with | Permissions |
 |---|---|---|
-| `push-aws-role` (`cd.yml`) | `:ref:refs/heads/main` | `ecr:GetAuthorizationToken`; on the image's repository `ecr:BatchCheckLayerAvailability`, `InitiateLayerUpload`, `UploadLayerPart`, `CompleteLayerUpload`, `PutImage`, `BatchGetImage`, `GetDownloadUrlForLayer` |
-| `promote-aws-role` (`release.yml`) | `:ref:refs/tags/v*` (with `StringLike`), or `:environment:<promote-environment>` if you set one | the same |
+| `push-aws-role` (`cd.yml`) | `:ref:refs/heads/main`, or `:environment:<image-environment>` if you set one | `ecr:GetAuthorizationToken`; on the image's repository `ecr:BatchCheckLayerAvailability`, `InitiateLayerUpload`, `UploadLayerPart`, `CompleteLayerUpload`, `PutImage`, `BatchGetImage`, `GetDownloadUrlForLayer` |
+| `promote-aws-role` (`release.yml`) | `:ref:refs/tags/v*` (with `StringLike`), or `:environment:<promote-environment>` if you set one; `:ref:refs/heads/production` where a production branch releases | the same |
 | `aws-role` (`rescan.yml`) | `:ref:refs/heads/main` (a schedule runs on the default branch) | `ecr:GetAuthorizationToken`; on the image's repository `ecr:BatchGetImage`, `GetDownloadUrlForLayer` |
 | `dev-`, `staging-`, `production-aws-role` | `:environment:dev`, `:environment:staging`, `:environment:production` | `eks:DescribeCluster`, and an EKS access entry whose Kubernetes role may get, list, watch, create and patch what the overlay contains (`apply: true`), or only read it (Flux, below) |
 
 A job in a GitHub Environment has the environment in `sub` and no branch, so a role that trusts `ref:refs/heads/main` refuses it, and the other way round.
 
+On Azure, with `auth/azure` and steps of your own: pushing to ACR needs `AcrPush` on the registry; `auth/kubernetes` with `method: aks` needs *Azure Kubernetes Service Cluster User Role* on the cluster, and rights inside it (*Azure Kubernetes Service RBAC Writer* on the namespace, or a Kubernetes RoleBinding). `docker.yml` has no Azure login: give it `registry-username` and the secret `registry-password`, as for any registry other than ECR, Artifact Registry and ghcr.io.
+
 How the pieces fit:
 - **Overlays pin the digest.** `deploy/manifests` sets `images: [{name: api, newName: <ECR repo>, newTag: <version>, digest: sha256:…}]` in the overlay's `kustomization.yaml`; kustomize then runs `<repo>@<digest>`, so a moved tag can't change what runs. `image-name` must be the name the manifests use: an entry for any other name changes nothing, so `deploy/manifests` warns when it adds one, and with `apply: true` the job fails when the digest isn't in what it applied. Dev and staging are pushed to the manifests repo (retrying if another deploy pushed first); production is a pull request.
-- **An older run can't undo a newer deploy.** When two merges overlap, or someone runs an old `cd.yml` run again, dev and staging keep the newer version, and the older run's deploy fails and says so; its image is still pushed and can be released. To roll back on purpose, call `deploy.yml` with the older version and digest, or change the overlay. Don't add a `concurrency` group to `cd.yml` instead: GitHub drops all but the newest waiting run, and a dropped commit has no image to release.
-- **Helm charts** (an Argo CD / Flux app with per-environment values files): point the overlay at the values file (`dev-overlay: apps/api/values-dev.yaml`) and set `image-name` to the image map's key (`image`, or `api.image` in an umbrella chart). `deploy/manifests` sets `repository`, `tag` and, if the chart has one, `digest`; otherwise the digest goes into the tag (`1.4.0@sha256:…`), which a `repository:tag` template renders as a pinned reference. `apply: true` needs a Kustomize overlay; Helm values are rendered by Argo CD / Flux.
-- **Production runs the image staging ran.** CD tags every image `tree-<git tree hash>`. For a release tag, `promote.yml` looks up the image for the tagged commit's source tree and adds the release tags (`1.4.0`, `1.4`, `1`, `latest`) to that digest without rebuilding. With a production branch instead, merge commits, squash merges and fast-forwards all keep the tree of `main`; a fix committed only on `production` doesn't, and the release fails rather than ship an image nobody tested (build it on `main` first). Before tagging, it checks the image's cosign signature: it must come from a workflow run of this repository on `main` (CD signs by default) and name this same source tree, so someone who can only push to the registry can neither plant a `tree-*` image nor point the tag at an older signed one.
+- **An older run can't undo a newer deploy.** When two merges overlap, or someone runs an old `cd.yml` run again, dev and staging keep the newer version, and the older run's deploy fails and says so; its image is still pushed and can be released. Production refuses an older version too with `production-mode: push` (`refuse-older`, on by default), for instance when a waiting release is approved after a newer one. To roll back on purpose, run that release with `refuse-older: false`, call `deploy.yml` with the older version and digest, or change the overlay. Don't add a `concurrency` group to `cd.yml` instead: GitHub drops all but the newest waiting run, and a dropped commit has no image to release.
+- **Helm charts** (an Argo CD / Flux app with per-environment values files): point the overlay at the values file (`dev-overlay: apps/api/values-dev.yaml`) and set `image-name` to the image map's key (`image`, or `api.image` in an umbrella chart). `deploy/manifests` sets `repository`, `tag` and, if the chart has one, `digest`; otherwise the digest goes into the tag (`1.4.0@sha256:…`), which a `repository:tag` template renders as a pinned reference. `apply: true` needs a Kustomize overlay; Helm values are rendered by Argo CD / Flux. **Flux with a chart in the git repository:** set `reconcileStrategy: Revision` in the HelmRelease's `chart.spec`. By default Flux builds the chart again only when its version changes, so a new digest in a values file would never roll out.
+- **Production runs the image staging ran.** CD tags every image `tree-<git tree hash>`. For a release tag, `promote.yml` looks up the image for the tagged commit's source tree and adds the release tags (`1.4.0`, `1.4`, `1`, `latest`) to that digest without rebuilding. With a production branch instead, merge commits, squash merges and fast-forwards all keep the tree of `main`; a fix committed only on `production` doesn't, and the release fails rather than ship an image nobody tested (build it on `main` first). Before tagging, it checks the image's cosign signature: it must come from a workflow run of this repository on `main` (CD signs by default) and name this same source tree, so someone who can only push to the registry can neither plant a `tree-*` image nor point the tag at an older signed one. `signed-ref` names another branch that CD runs on; `verify: false` promotes unsigned images and trusts the registry instead.
 - **Registries with immutable tags** (Artifact Registry immutable tags, ECR `IMMUTABLE`): set `immutable-tags: true` on `cd.yml` and `release.yml` (or `docker.yml` / `promote.yml`). The moving tags `1.2`, `1` and `latest` are skipped; the exact version, `sha-*` and `tree-*` still work, so promotion is unchanged. If a tree was built before (a revert back to earlier content), its `tree-*` tag stays on the first image and production promotes that one. A re-run of an image job that already pushed fails, because its version tag exists: re-run only the failed jobs.
+- **Running CD again on a released commit** doesn't touch the release. GitVersion then gives the commit the release's own version, so that build is pushed as `sha-*` and `tree-*` only, and `1.4.0` stays on the image production runs.
 - **Licences** are checked by default (`vuln-scanners: vuln,misconfig,license` on `ci.yml`, `cd.yml` and the language workflows) and fail at the same severities as vulnerabilities: Trivy rates forbidden licences (AGPL and the like) CRITICAL and restricted ones (GPL, LGPL) HIGH. The source scan reads them from lockfiles that record them (npm's) and installed packages; Go, Rust, Ruby and Python lockfiles don't, so for those the image scan is the check. The image scan covers application dependencies only: OS packages (GPL coreutils) would flag every distro image. To allow one, list its name (`LGPL-2.1-only`) in `.trivyignore` in the project directory (the Docker build context for the image); to turn the check off, drop `license` from `vuln-scanners`.
 - **Versions:** a release is the version of its tag. Builds on `main` get GitVersion's numbering, a pre-release of the next version (`1.4.1-3` after `v1.4.0`). With a production branch, give it a stable label in your `GitVersion.yml` (`calculation: {branches: {production: {regex: ^production$, label: '', increment: Patch, mode: ContinuousDeployment}}}`, GitVersion 7's layout; see `examples/GitVersion.yml`), or releases are tagged as pre-releases.
 - **Wait for Argo CD** (`argocd-server`, `dev-argocd-application`, `staging-argocd-application`, secret `argocd-token`): after pushing, each deploy job polls Argo CD's API until the app has synced this commit (or a later one) and is Synced and Healthy on the new digest, so staging only starts once dev runs, and the notification reports the rollout, not just the commit. It fails early when the app turns Degraded on this deploy, or the sync of this commit fails, and at once on a bad token. The token needs only `applications, get` (an Argo CD account with `apiKey`, policy `p, role:ci, applications, get, */*, allow`), and the runner must reach the API server: a self-hosted runner, or the API exposed with TLS. Production in `release.yml` is a pull request by default and can't be waited on; with `production-mode: push`, set `production-argocd-application`.
@@ -555,7 +583,7 @@ How the pieces fit:
     - {apiGroups: [helm.toolkit.fluxcd.io], resources: [helmreleases], verbs: [get]}
     - {apiGroups: [apps], resources: [deployments, statefulsets, daemonsets], verbs: [get, list]}
     # flux-reconcile: true also patches the Kustomization, the HelmRelease and the source:
-    # - {apiGroups: [source.toolkit.fluxcd.io], resources: [gitrepositories, ocirepositories, buckets], verbs: [patch]}
+    # - {apiGroups: [source.toolkit.fluxcd.io], resources: [gitrepositories, ocirepositories, buckets], verbs: [get, patch]}
     # and adds patch to the first two rules.
   ```
 - **Vulnerabilities after the build.** CD scans each image once, and new CVEs keep being published. `release.yml` scans the exact digest again before tagging it (`scan: true`): fixable HIGH/CRITICAL ones stop the release. `rescan.yml` (see `examples/image/rescan.yml`) scans the latest release's image on a schedule and posts to chat when it finds fixable ones. Every scan also lists the HIGH/CRITICAL vulnerabilities that have **no fix**: they don't fail anything (`ignore-unfixed`), but they appear as a warning and in the run summary, per package with Trivy's status. `will_not_fix` or `end_of_life` there means no fix is coming: replace the package or the base image. CVEs accepted in `.trivyignore` are listed too (`--show-suppressed`).
@@ -568,12 +596,13 @@ Releases follow GitHub Flow (trunk-based). Everything merges to `main`, CD deplo
 - **The tag is the version.** `v1.4.0` releases 1.4.0; `tag-prefix` sets the `v` (`api/v` in a monorepo).
 - **A version belongs to one commit.** Releasing a version whose tag or release is of another commit fails. In a monorepo (a `tag-prefix` with a `/`) it is a warning, because commits outside the project keep its version.
 - **The tag must be on a commit of `main`.** `version/tag` refuses any other tag, because CI and CD never ran on its commit. That is the default branch; where it is `develop` and releases are tagged on `main`, set `release-branch: main` on the language's workflow or `docker.yml`.
-- **An environment limited to `main` refuses the release,** because the job runs on the tag. Under the environment's *Deployment branches and tags*, allow the branch `main` and the tags `v*` (`api/v*` in a monorepo): `production`, `stores`, or whichever your release names.
+- **An environment limited to `main` refuses the release,** because the job runs on the tag: allow the tags `v*` ([table](#who-can-release)).
 - **What a tag releases:**
   - Images: the digest that staging ran is promoted, and production is a pull request in the manifests repository.
   - Packages: the stages run again on the tagged commit before publishing.
   - Mobile apps: the store builds CD uploaded for that commit are promoted.
-- **Protect `refs/tags/v*` with a ruleset**, so only release managers can create release tags.
+- **Protect `refs/tags/v*` with a ruleset**, so only release managers can create release tags. `version/tag` refuses a tag outside `main`, but it runs from the tagged commit's own workflow, which whoever wrote that commit can change: it catches mistakes, the ruleset stops people.
+- **A draft release** of that version stops a release that has files to attach, because a run that was killed while uploading leaves one: delete the draft and run the job again. Without files it is left alone, with a warning that it isn't published.
 - **A production branch still works**, for repositories that haven't moved: use `on: {push: {branches: [production]}}`, and copy `examples/GitVersion.yml` so its releases get plain versions.
 
 **A project that already has versions** needs a release tag before its first run. GitVersion counts from the newest one, and without any it starts at 0.0.1: `cd.yml` would then build 0.0.1-58 and refuse to deploy that over the 1.7.0 that is running, and the App Store doesn't take a version below the live one. So tag the commit that is live, `git tag v1.7.0 <commit>` (`api/v1.7.0` in a monorepo), and push the tag; the next build is 1.7.1-N. Use a commit from before `release.yml` was added: GitHub runs the workflows of the tagged commit, so nothing is released. Where the live commit is unknown, `next-version: 1.7.1` in `GitVersion.yml` does the same.
@@ -589,17 +618,19 @@ Releases follow GitHub Flow (trunk-based). Everything merges to `main`, CD deplo
 - **`release.yml`, on a tag `v1.4.0` on `main`.** Releases the builds CD uploaded for that commit, with no new build:
   - Play moves that versionCode to `production`, staged with `play-user-fraction` if you set it.
   - The App Store submits that TestFlight build for review.
-  - AppGallery gets the signed package CD kept (artifact `android-signed`, 90 days) and submits it.
+  - AppGallery gets the signed package CD kept (artifact `android-signed`, 90 days) and submits it. It has one draft per app, so `cd.yml` and `release.yml` share a `concurrency` group: an upload from `main` can't take the release's place.
   - The workflow then creates the tag's GitHub release.
+
+  It can be run again: a build that is in review or released already is no error. After a rejection Apple keeps the submission open, and only a person can send it again, in App Store Connect.
 
   The tag must be the X.Y.Z that CD built, because it is fixed inside the builds. CD records it, and a release with another number stops before any store. To go from 1.4.1 to 1.5.0, get CD to build 1.5.0 first: merge with `+semver: minor` in the commit message.
 
-Secrets reach only the job that uses them. The keystore goes to a signing job that checks out no code and builds nothing, and each store's key goes to its upload job; put them in the `stores` environment, with required reviewers where your plan has them. If you limit that environment, allow the branch `main` for CD and the tags `v*` for the release. The notify jobs run in no environment, so `NOTIFY_WEBHOOKS` must be a repository secret; the same goes for `BUILD_FILES` and the two secrets for private dependencies, which the checks read. iOS can't work that way, because Xcode signs while it builds. So on CD the iOS build job gets the certificate and profiles, while on pull requests it gets nothing and builds for the simulator. Expo apps build on the runner after `expo prebuild`, with no EAS account. Versions set in `app.json` or `build.gradle` are overridden by CI's values, and no project file is changed.
+Secrets reach only the job that uses them. The keystore goes to a signing job that checks out no code and builds nothing, and each store's key goes to its upload job; put them in the `stores` environment, with required reviewers where your plan has them. Limit that environment to the branch `main` (CD) and the tags `v*` (the release). The notify jobs run in no environment, so `NOTIFY_WEBHOOKS` must be a repository secret; the same goes for `BUILD_FILES` and the two secrets for private dependencies, which the checks read. iOS can't work that way, because Xcode signs while it builds. So on CD the iOS build job gets the certificate and profiles, while on pull requests it gets nothing and builds for the simulator. Expo apps build on the runner after `expo prebuild`, with no EAS account. Versions set in `app.json` or `build.gradle` are overridden by CI's values, and no project file is changed.
 
 What each store needs:
 - **Google Play:** a service account with release permissions in Play Console, and its JSON key. The API can't create an app, and it refuses uploads to one that is still a draft: upload the first build by hand and roll it out.
 - **AppGallery:** an AppGallery Connect API client (client ID and secret). If the app uses Google Play services, give it a `huawei` product flavor that uses HMS and set `huawei-flavor`. If that flavor has its own applicationId, give it to `mobile-release.yml` as `appgallery-package-name`. AAB uploads need AppGallery's app signing; otherwise set `appgallery-format: apk`.
-- **App Store:** an App Store Connect API key (key ID, issuer ID, `.p8`). For manual signing, also a distribution certificate (`.p12`) and the provisioning profiles. iOS jobs need a macOS runner; `runs-on-macos` picks it. TestFlight hands a build to nobody until it has the export compliance answer: put `ITSAppUsesNonExemptEncryption` in `Info.plist`, or set `uses-non-exempt-encryption`. An open version (a new app's 1.0, or a rejected one) gets the released number, because Apple keeps only one open.
+- **App Store:** an App Store Connect API key (key ID, issuer ID, `.p8`). For manual signing, also a distribution certificate (`.p12`) and the provisioning profiles. iOS jobs need a macOS runner; `runs-on-macos` picks it. Apple raises the oldest Xcode it accepts about once a year: `xcode-27` is GitHub's image with Xcode 27, and `macos-latest` still has Xcode 26. TestFlight hands a build to nobody until it has the export compliance answer: put `ITSAppUsesNonExemptEncryption` in `Info.plist`, or set `uses-non-exempt-encryption`. An open version (a new app's 1.0, or a rejected one) gets the released number, because Apple keeps only one open.
 
 One app per repository: two calls of `mobile.yml` in one run upload artifacts of the same names, and `mobile-release.yml` finds the signed build by name and commit.
 
@@ -670,6 +701,8 @@ Otherwise nothing is applied, and the run says to plan and apply by hand. This w
 
 **Self-hosted runners.** Plans of pull requests and applies must not share a machine that keeps its state between jobs: what a pull request's code leaves there runs again next to the apply role. Use runners that serve one job each (GitHub-hosted ones do). ci-steps keeps the driver away from the job's environment files, but that doesn't separate two jobs on one machine.
 
+**When an apply is stopped.** Cancelling the run sends Terraform one interrupt, and so does reaching `timeout-minutes`, five minutes before the end. Terraform then finishes the resource it is working on, writes the state and releases the lock. GitHub gives a cancelled job about ten seconds before it kills it, so a slow resource can still leave the lock behind: check that no apply is running, then `terraform force-unlock <id>` with the id from the next run's error, and plan again before anything else. Applies of one target wait for each other, all of them (`queue: max`).
+
 **Starting out:** merge the driver first, in a pull request of its own, then the workflow, and only then require `result`. Plans use the base branch's driver, so a pull request that brings both fails.
 
 **The driver** runs from the repository root, with `TF_REPO` set to it. On a pull request it is the base branch's copy (`driver-from-pr: true` runs the pull request's own), so the pull request can't change the script that lists the targets, computes the plan ids and writes the comments:
@@ -684,7 +717,7 @@ Otherwise nothing is applied, and the run says to plan and apply by hand. This w
 | `plan TARGET --report FILE -- ARGS` | plan; write a Markdown report to FILE, and `changed=true\|false`, `summary=…` and `plan_id=…` to `GITHUB_OUTPUT` |
 | `apply TARGET --plan-id ID --report FILE -- ARGS` | plan again, and apply only if the plan's id is still ID; the same outputs |
 
-A plan id is a fingerprint of the plan's changes, so the same changes give the same id. No plan file is kept between the plan and the apply: it holds secrets in plain text, and the apply plans again anyway. `tf-vars` (`TF_VAR_<name>=<value>` lines) reaches only the driver. For production, pin the workflow by commit (`terraform-stacks.yml@<sha> # v1.13.1`); the actions it calls are of that same commit, as in every standard pipeline. GitHub only: the plan comments and reviews have no Forgejo version yet.
+A plan id is a fingerprint of the plan's changes, so the same changes give the same id. No plan file is kept between the plan and the apply: it holds secrets in plain text, and the apply plans again anyway. `tf-vars` (`TF_VAR_<name>=<value>` lines) reaches only the driver. For production, pin the workflow by commit (`terraform-stacks.yml@<sha> # v1.14.0`); the actions it calls are of that same commit, as in every standard pipeline. GitHub only: the plan comments and reviews have no Forgejo version yet.
 
 Status: tested against a stub driver and stubs of the GitHub API, OIDC and STS, and locally against a real driver with a stub `terraform`. It hasn't signed in to AWS yet.
 
@@ -721,7 +754,7 @@ jobs:
 ```
 
 - **Before anything runs:** the session must be an assumed role in `account-id`, `account-id` must not be in `blocklist` (which must name at least one account), and every type in `keep` and `exclude` must be one aws-nuke knows. aws-nuke then checks again: the account must be the one in its config and have an account alias (`aws iam create-account-alias`) without `prod` in it.
-- **Kept:** the role the job runs as and its policies, the GitHub OIDC provider, anything tagged `ci-steps-keep=true` (`keep-tag`) with a tagged role's policies, and the `keep` lines (`<type> <name>`, `*` a wildcard; `aws-nuke resource-types` lists the types, and a dry run shows the names). Keep the Terraform state bucket and lock table, and whatever the account's baseline needs (Control Tower, SSO, Config roles), or exclude their types.
+- **Kept:** the role the job runs as and its policies, the account's own that are attached to it too (reading them needs `iam:ListAttachedRolePolicies`; without it there is a warning, so tag them), the GitHub OIDC provider, anything tagged `ci-steps-keep=true` (`keep-tag`) with a tagged role's policies, and the `keep` lines (`<type> <name>`, `*` a wildcard; `aws-nuke resource-types` lists the types, and a dry run shows the names). Keep the Terraform state bucket and lock table, and whatever the account's baseline needs (Control Tower, SSO, Config roles), or exclude their types.
 - **Regions:** `AWS_REGION` and `global` (IAM, CloudFront, Route 53) by default; `all` for every enabled region.
 - A dry run lists what would go in the job summary. The output `found` counts it, and `failed` counts what could not be removed, which fails the step. `unlisted` names the types aws-nuke could not list, with a warning: resources of these may be left. The reaper role needs to delete whatever the tests create; scope it to this account only, in a trust policy for the schedule's workflow on the default branch.
 
@@ -729,7 +762,7 @@ jobs:
 
 Code scanning (CodeQL, and SARIF uploaded by any scanner) is free on public repositories. Private repositories need GitHub Code Security, part of GitHub Advanced Security and paid per active committer. Nothing has to be set for either case:
 - **The check.** Each action that would use code scanning asks the repository's code scanning API whether it is available. If GitHub gives no answer (an outage, a rate limit), it asks again. After four tries a public repository runs CodeQL anyway; a private one skips it for that run, with a warning, and never fails for it.
-- **Where it isn't:** CodeQL and the SARIF upload are skipped with a warning. CodeQL's licence doesn't cover private code without Code Security, so it isn't run at all. The other scanners still run and still fail the build. Their findings appear on the run page as a table and as file and line annotations on the pull request, and the standard pipelines keep every SARIF file as a `sarif-<language>` artifact (`sarif-docker`, `sarif-mobile`, `sarif-mobile-lint`, `sarif-rescan-<image>-<tag>`; with a `working-directory`, its name at the end: `sarif-node-services-api`), which you can import into a self-hosted tool such as DefectDojo.
+- **Where it isn't:** CodeQL and the SARIF upload are skipped with a warning. CodeQL's licence doesn't cover private code without Code Security, so it isn't run at all. The other scanners still run and still fail the build. Their findings appear on the run page as a table and as file and line annotations on the pull request, and the standard pipelines keep every SARIF file as a `sarif-<language>` artifact (`sarif-docker`, `sarif-stacks`, `sarif-mobile`, `sarif-mobile-lint`, `sarif-rescan-<image>-<tag>`; with a `working-directory`, its name at the end: `sarif-node-services-api`; two calls in one run for the same directory need different `artifact-name`s), which you can import into a self-hosted tool such as DefectDojo.
 - **Public repositories,** and private ones with Code Security, keep uploading.
 
 `codeql: false` skips CodeQL and uploads without the check. On .NET, Ruby and Rust it also saves the runner of the static-analysis job, whose only tool is CodeQL.
@@ -741,13 +774,17 @@ Every pipeline with a `vuln-scan` stage searches the whole git history for secre
 1. Revoke the secret. Rewriting the history doesn't help once others have pulled it.
 2. Accept the old commit: add the line the error message gives (`<commit>:<file>:<rule>:<line>`) to `.gitleaksignore` at the repository root.
 
+Two places that `git log` leaves out are searched as well: files that `.gitattributes` marks as binary or `-diff`, and lines typed while a merge conflict was resolved (those still in the files today).
+
 As a step, `vuln-scan/common` needs `actions/checkout` with `fetch-depth: 0`, or `history: false` to scan only the files as they are now.
 
 ### Files that change what a scan reports
 
 A pull request can edit the files a scanner reads from the repository. Put them in CODEOWNERS, so that the people who own security review them:
-- `.trivyignore`, `.gitleaks.toml`, `.gitleaksignore`: accepted findings. The table lists what `.trivyignore` hides.
-- `.hadolint.yaml`, `.github/zizmor.yml` and the linters' own files: rules turned off.
+- `.trivyignore`, `.gitleaks.toml`, `.gitleaksignore`: accepted findings. What `.trivyignore` hides is listed: vulnerabilities in the table, misconfigurations and licences in a notice and the run summary.
+- `.hadolint.yaml`, `.github/zizmor.yml`, `.github/actionlint.yaml` and the linters' own files: rules turned off. `lint/workflows` says so when there is an `actionlint.yaml`.
+- `.yarnrc.yml`: what `yarn npm audit` ignores (`npmAuditIgnoreAdvisories`).
+- The workflow that calls ci-steps: `skip`, `codeql: false` and the severities. The required check passes when a stage is skipped.
 - `GitVersion.yml`: which version a commit gets.
 - `trivy.yaml` is not read. It can skip whole directories without a trace, so `vuln-scan/common` ignores it, with a warning. Use `.trivyignore` and the action's inputs.
 

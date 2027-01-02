@@ -15,6 +15,8 @@ else
   manifest=$(cat package.json)
 fi
 name=$(jq -r .name <<<"$manifest")
+# The tarball comes from a job that ran the dependencies' code, and the token may cover other packages too.
+[[ -z ${NAME:-} || $name == "$NAME" ]] || die "$PACKAGE is the package $name, not $NAME: nothing was published"
 tag=${DIST_TAG:-auto}
 if [[ $tag == auto ]]; then if [[ $VERSION == *-* ]]; then tag=next; else tag=latest; fi; fi
 if [[ -n ${TOKEN:-} ]]; then
@@ -23,9 +25,12 @@ if [[ -n ${TOKEN:-} ]]; then
   host=${REGISTRY#*://}
   echo "//${host%/}/:_authToken=\${NODE_AUTH_TOKEN}" >"$npmrc"
   export NPM_CONFIG_USERCONFIG=$npmrc NODE_AUTH_TOKEN=$TOKEN
-elif [[ ${DRY_RUN:-false} != true ]]; then
-  # Trusted publishing needs npm >= 11.5.1.
-  [[ $(printf '%s\n' 11.5.1 "$(npm -v)" | sort -t. -k1,1n -k2,2n -k3,3n | head -1) == 11.5.1 ]] || npm install -g --silent npm@11.21.3
+fi
+# Trusted publishing needs npm >= 11.5.1, and npm stage >= 11.15.0.
+least=''; if [[ ${STAGED:=false} == true ]]; then least=11.15.0; elif [[ -z ${TOKEN:-} && ${DRY_RUN:-false} != true ]]; then least=11.5.1; fi
+[[ -z $least || $(printf '%s\n' "$least" "$(npm -v)" | sort -t. -k1,1n -k2,2n -k3,3n | head -1) == "$least" ]] || npm install -g --silent npm@11.21.3
+if [[ -n ${TOKEN:-} && $STAGED != true && $REGISTRY == *://registry.npmjs.org* ]]; then
+  echo "::warning title=npm tokens::npm plans to end direct publishing with a token on 2027-02-28, when such tokens expire. Use trusted publishing (no token), or staged: 'true' with a stage-only token, where a maintainer approves each version (README, \"Tokens that stop working\")."
 fi
 
 # Who can see the package. npm's --access also changes a package that exists, so it is passed only when someone chose
@@ -41,7 +46,8 @@ elif [[ -z $access && -n ${TOKEN:-} ]]; then   # without a token it exists: trus
     access=public
   fi
 fi
-args=(publish ${PACKAGE:+"$PACKAGE"} --registry "$REGISTRY" ${access:+--access "$access"} --tag "$tag")
+args=(publish); [[ $STAGED != true ]] || args=(stage publish)
+args+=(${PACKAGE:+"$PACKAGE"} --registry "$REGISTRY" ${access:+--access "$access"} --tag "$tag")
 
 # Provenance: npm supports it only for public packages from public repositories. With trusted publishing npm decides
 # that itself, so auto adds the flag only when publishing with a token.
@@ -69,9 +75,16 @@ published() {
 }
 npm "${args[@]}" || {
   rc=$?
-  [[ ${DRY_RUN:-false} != true ]] && published || exit "$rc"
+  if ! { [[ ${DRY_RUN:-false} != true ]] && published; }; then
+    [[ $STAGED != true ]] || echo "::error::npm didn't stage $pkg. If an earlier run did, the version is taken: approve it, or reject it and run this again (npm stage list $name)."
+    exit "$rc"
+  fi
   already=' (published by an earlier run)'
   echo "::notice::$pkg is in the registry already, with the same contents: going on"
 }
 echo "package=$pkg" >>"$GITHUB_OUTPUT"
+if [[ $STAGED == true && -z $already && ${DRY_RUN:-false} != true ]]; then
+  already=' — staged: nobody can install it until a maintainer approves it, on npmjs.com or with npm stage approve'
+  echo "::notice title=npm::$pkg is staged and waits for a maintainer's approval (npmjs.com, or npm stage approve)"
+fi
 echo "### npm $pkg ($tag)$([[ ${DRY_RUN:-false} == true ]] && echo ' — dry run')$already" >>"$GITHUB_STEP_SUMMARY"

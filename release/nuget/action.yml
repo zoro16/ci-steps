@@ -27,6 +27,13 @@ inputs:
       Directory of prebuilt .nupkg files to push as is (no pack, no build). Used by the .NET standard pipeline.
     required: false
     default: ''
+  ids:
+    description: >-
+      Package IDs the files in package-dir may have, separated by spaces or newlines (* matches anything). Set it when
+      another job packed them: that job ran the dependencies' code, and the key may cover other packages too. Empty =
+      not checked.
+    required: false
+    default: ''
   dry-run:
     description: Pack without pushing.
     required: false
@@ -44,6 +51,7 @@ runs:
       env:
         VERSION: ${{ inputs.version }}
         PACKAGE_DIR: ${{ inputs.package-dir }}
+        IDS: ${{ inputs.ids }}
       run: |
         source "$GITHUB_ACTION_PATH/../../lib/common.sh"
         [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]] || die "not a semver: '$VERSION'"
@@ -55,6 +63,17 @@ runs:
         fi
         read_lines pkgs < <(find "$out" -name '*.nupkg' | sort)
         [[ ${#pkgs[@]} -gt 0 ]] || die "dotnet pack produced no packages (IsPackable=false everywhere?)"
+        if [[ -n ${IDS//[[:space:]]/} ]]; then
+          IFS=$' \t\n' read -rd '' -a ids < <(tr '[:upper:]' '[:lower:]' <<<"$IDS") || true
+          for p in "${pkgs[@]}"; do  # the .nuspec in the package: that decides what is pushed, not the file's name
+            is=$(unzip -p "$p" '*.nuspec' | tr -d '\r\n' | sed -nE 's/.*<id>[[:space:]]*([^<[:space:]]+)[[:space:]]*<\/id>.*/\1/p') || is=''
+            ok=''; for i in "${ids[@]}"; do
+              # shellcheck disable=SC2053 # a pattern
+              if [[ $(tr '[:upper:]' '[:lower:]' <<<"$is") == $i ]]; then ok=1; fi
+            done
+            [[ -n $is && -n $ok ]] || die "$(basename "$p") is the package '$is', which no project here builds (${IDS//$'\n'/ }): nothing was pushed"
+          done
+        fi
         # A project that sets PackageVersion itself (or a .nuspec) keeps its own version, and --skip-duplicate would
         # make pushing the old one again look like a release. The + part of a version isn't in the file name.
         v=$(tr '[:upper:]' '[:lower:]' <<<"${VERSION%%+*}") right=0 other=''

@@ -272,6 +272,7 @@ jobs:
           version: ${{ needs.version.outputs.semver }}
           working-directory: ${{ inputs.working-directory }}
           package: ${{ inputs.package }}
+          registry-index: ${{ inputs.registry-index }}
           dry-run: 'true'
 
   release:

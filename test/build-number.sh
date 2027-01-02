@@ -56,7 +56,8 @@ sha=$(git -C "$work/r1000" rev-parse HEAD)
 # cd_built NAMES...: the artifacts of the second of two runs on that commit.
 cd_built() {
   rm -rf "$work/api" && mkdir "$work/api"
-  echo '{"workflow_runs": [{"id": 1}, {"id": 2}]}' >"$work/api/runs_head_sha_${sha}_per_page_100"
+  local own='"head_repository": {"full_name": "o/r"}, "repository": {"full_name": "o/r"}'
+  echo "{\"workflow_runs\": [{\"id\": 1, \"event\": \"push\", \"head_branch\": \"main\", $own}, {\"id\": 2, \"event\": \"${EVENT:-push}\", \"head_branch\": \"${BRANCH:-main}\", $own}]}" >"$work/api/runs_head_sha_${sha}_per_page_100"
   echo '{"artifacts": [{"name": "sarif"}]}' >"$work/api/runs_1_artifacts_per_page_100"
   printf '%s\n' "$@" | jq -R '{name: .}' | jq -s '{artifacts: .}' >"$work/api/runs_2_artifacts_per_page_100"
 }
@@ -72,6 +73,12 @@ if v 1.4; then fail "1.4 passed as a version"; else pass "a version that isn't X
 cd_built android-signed
 if v 1.5.0 && grep -q '::warning::CD recorded no version' "$work/log"; then pass "no record (an older ci-steps built it): a warning"
 else fail "no record: $(cat "$work/log")"; fi
+# A pull request from main into another branch has main's commit as its head, and workflows of its own.
+for e in "pull_request main" "push other"; do
+  EVENT=${e% *} BRANCH=${e#* } cd_built mobile-version-1.5.0
+  if v 1.5.0 && grep -q '::warning::CD recorded no version' "$work/log"; then pass "the version of a $e run isn't CD's"; else fail "$e: $(cat "$work/log")"; fi
+done
+cd_built android-signed
 rm "$work/api/runs_2_artifacts_per_page_100"
 if v 1.4.0; then fail "artifacts that can't be listed: passed"; else pass "artifacts that can't be listed fail"; fi
 rm -r "$work/api"

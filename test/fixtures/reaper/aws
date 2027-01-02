@@ -1,5 +1,11 @@
 #!/bin/sh
-# Fake aws for test/reaper.sh: sts get-caller-identity prints IDENT (or fails when IDENT is "none").
+# Fake aws for test/reaper.sh: sts get-caller-identity prints IDENT (or fails when IDENT is "none"), and the role has an
+# AWS policy and one of the account (POLICIES=denied: it may not list them).
+if [ "$1 $2" = "iam list-attached-role-policies" ]; then
+  [ "$POLICIES" != denied ] || { echo "An error occurred (AccessDenied)" >&2; exit 254; }
+  [ "$4" = ci-sandbox-reaper ] && printf '%s\n' '{"AttachedPolicies": [{"PolicyArn": "arn:aws:iam::aws:policy/ReadOnlyAccess"}, {"PolicyArn": "arn:aws:iam::123456789012:policy/reaper"}]}'
+  exit
+fi
 [ "$1 $2" = "sts get-caller-identity" ] || { echo "fake aws: unexpected: $*" >&2; exit 2; }
 [ "$IDENT" != none ] || { echo "Unable to locate credentials." >&2; exit 255; }
 default='{"Account": "123456789012", "Arn": "arn:aws:sts::123456789012:assumed-role/ci-sandbox-reaper/gha-1"}'

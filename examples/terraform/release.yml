@@ -11,7 +11,7 @@ jobs:
     permissions: {contents: write, actions: read, security-events: write}
     with:
       release: true
-      environment: release       # optional: a GitHub Environment with required reviewers before publishing
+      environment: release       # a GitHub Environment: limit it to the tags v* and keep the tokens in it (README, "Who can release")
     secrets:
       # ssh-key, dependencies-env: as in ci.yml, when the dependencies are private
       notify-webhooks: ${{ secrets.NOTIFY_WEBHOOKS }}   # optional: Slack / Teams / Google Chat / Discord, one per line

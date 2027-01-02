@@ -435,6 +435,12 @@ jobs:
         with:
           fetch-depth: 0  # the secret scan reads every commit, not only the newest
           persist-credentials: false
+      # First: an install script of a dependency could replace docker or npm for the steps after it.
+      - uses: $/vuln-scan/common
+        with:
+          working-directory: ${{ inputs.working-directory }}
+          upload-sarif: ${{ inputs.codeql }}
+          scanners: ${{ inputs.vuln-scanners }}
       - uses: $/auth/dependencies
         with:
           ssh-key: ${{ secrets.ssh-key }}
@@ -447,11 +453,6 @@ jobs:
         uses: $/vuln-scan/node
         with:
           working-directory: ${{ inputs.working-directory }}
-      - uses: $/vuln-scan/common
-        with:
-          working-directory: ${{ inputs.working-directory }}
-          upload-sarif: ${{ inputs.codeql }}
-          scanners: ${{ inputs.vuln-scanners }}
       # Without code scanning (codeql: false) the reports are kept as an artifact, e.g. for DefectDojo.
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

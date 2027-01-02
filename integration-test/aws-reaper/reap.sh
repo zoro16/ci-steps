@@ -52,6 +52,13 @@ jq -n --arg role "$role" --arg tag "$KEEP_TAG" '{
   IAMRolePolicy: [{property: "role:RoleName", value: $role}, {property: "tag:role:\($tag)", value: "true"}],
   IAMRolePolicyAttachment: [{property: "RoleName", value: $role}, {property: "tag:role:\($tag)", value: "true"}],
   IAMOpenIDConnectProvider: [{type: "contains", value: "token.actions.githubusercontent.com"}]}' >"$tmp/filters.json"
+# Its customer-managed policies too: aws-nuke deletes a policy's old versions, and then AWS refuses the one in use.
+if attached=$(aws iam list-attached-role-policies --role-name "$role" --output json 2>&1); then
+  jq --argjson p "$(jq -c --arg a ":$ACCOUNT_ID:" '[.AttachedPolicies[]? | .PolicyArn | select(contains($a)) | {property: "ARN", value: .}]' <<<"$attached")" \
+    'if $p == [] then . else .IAMPolicy = $p end' "$tmp/filters.json" >"$tmp/f" && mv "$tmp/f" "$tmp/filters.json"
+else
+  echo "::warning::can't list the policies of role $role ($(head -c 200 <<<"$attached" | tr '\n' ' ')). If it has a managed policy of this account, tag that $KEEP_TAG=true, or the sweep fails on it."
+fi
 while IFS= read -r line; do
   [[ $line =~ ^[[:space:]]*(#.*)?$ ]] && continue
   [[ $line =~ ^[[:space:]]*([A-Za-z0-9]+)[[:space:]]+(.*[^[:space:]])[[:space:]]*$ ]] || die "keep: bad line '$line' (want: <resource type> <name>)"
