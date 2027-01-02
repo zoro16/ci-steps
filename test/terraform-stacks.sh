@@ -202,7 +202,7 @@ chmod +x "$repo/scripts/tf"
 cp "$repo/scripts/tf" "$work/tf.keep"
 printf '#!/bin/sh\n"%s/terraform"; echo "driver rc $?" >>"%s/stopped"; exit 4\n' "$work" "$work" >"$repo/scripts/tf"
 cat >"$work/terraform" <<'FAKE'
-#!/bin/bash
+#!/usr/bin/env bash
 d=$(dirname "$0") n=0
 trap 'n=$((n + 1))' INT
 echo up >"$d/up"

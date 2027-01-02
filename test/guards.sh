@@ -417,7 +417,7 @@ refused "mobile-release.yml: no store" 'stores is empty' stores ' , ' com.acme.a
 # ... and AppGallery gets the build of CD's run on main, not of a pull request with the same head commit
 step .github/workflows/mobile-release.yml '- id: run'
 cat >"$work/bin/gh" <<'FAKE'
-#!/bin/bash
+#!/usr/bin/env bash
 case "$*" in *actions/artifacts*) printf '%s\n' 333 222 111 ;; *actions/runs/*) for a; do case $a in repos/*) id=${a##*/} ;; esac; f=$a; done; "$REAL_JQ" -r --arg id "$id" ".[\$id] | $f" <<<"$RUNS" ;; esac
 FAKE
 chmod +x "$work/bin/gh"
