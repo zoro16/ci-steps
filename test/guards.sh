@@ -366,6 +366,15 @@ if stores 'google-play, appgallery' com.acme.app com.acme.app.huawei '' && store
 refused "mobile-release.yml: Google Play without its package name" 'store google-play needs package-name' stores google-play '' com.acme.app.huawei ''
 refused "mobile-release.yml: AppGallery without one" 'store appgallery needs package-name' stores appgallery '' '' ''
 refused "mobile-release.yml: no store" 'stores is empty' stores ' , ' com.acme.app '' ''
+# setup/dotnet: several SDKs, one per line for actions/setup-dotnet; global.json only without them
+mkdir -p "$work/net"; echo '{}' >"$work/net/global.json"
+net() { action setup/dotnet "$work/net" VERSION="$1"; }
+lines() { awk '/^version<</ { on = 1; next } /^CI_STEPS_END$/ { on = 0 } on' "$work/out" | tr '\n' ' '; }
+if net ' 9.0.x, 10.0.x
+11.0.100-rc.1 ' && [[ $(lines) == '9.0.x 10.0.x 11.0.100-rc.1 ' ]] && ! grep -q '^global-json=' "$work/out"; then pass "setup/dotnet: several SDKs"; else fail "setup/dotnet: $(cat "$work/out" "$work/log")"; fi
+if net '' && grep -q '^global-json=.*/net/global.json$' "$work/out" && [[ -z $(lines) ]] && rm "$work/net/global.json" && net '' && [[ $(lines) == '10.0.x ' ]]; then pass "setup/dotnet: global.json, else the default"; else fail "setup/dotnet default: $(cat "$work/out" "$work/log")"; fi
+refused "setup/dotnet: not a version" 'is not a version' net '9.0.x $(id)'
+
 # node.yml: a build in prepublishOnly, which npm pack doesn't run
 step .github/workflows/node.yml 'name: pack'
 printf '#!/bin/sh\necho "npm $*" >>"$CALLS"\n' >"$work/bin/npm"; chmod +x "$work/bin/npm"; mkdir -p "$work/npmpkg"

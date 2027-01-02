@@ -1,8 +1,10 @@
 name: ci-steps/setup/dotnet
-description: Install the .NET SDK (global.json unless given) and restore packages, cached when packages.lock.json files exist.
+description: Install the .NET SDK, or several (global.json unless given) and restore packages, cached when packages.lock.json files exist.
 inputs:
   dotnet-version:
-    description: SDK version, e.g. 10.0.x. Empty = global.json if present, else 10.0.x.
+    description: >-
+      SDK version, e.g. 10.0.x. Several, separated by spaces, commas or newlines, when tests run on older frameworks too:
+      9.0.x 10.0.x. They replace global.json, so name its version as well. Empty = global.json if present, else 10.0.x.
     required: false
     default: ''
   working-directory:
@@ -26,8 +28,13 @@ runs:
       env:
         VERSION: ${{ inputs.dotnet-version }}
       run: |
+        VERSION=$(tr -s ', \t\r\n' '\n' <<<"$VERSION" | sed '/^$/d')
         if [[ -z $VERSION && -f global.json ]]; then echo "global-json=$(pwd)/global.json" >>"$GITHUB_OUTPUT"
-        else echo "version=${VERSION:-10.0.x}" >>"$GITHUB_OUTPUT"; fi
+        else
+          VERSION=${VERSION:-10.0.x}
+          ! grep -vxE '[0-9A-Za-z.*-]+' <<<"$VERSION" || { echo "::error::dotnet-version: the line above is not a version"; exit 1; }
+          { echo 'version<<CI_STEPS_END'; echo "$VERSION"; echo CI_STEPS_END; } >>"$GITHUB_OUTPUT"
+        fi
         if [[ -n $(find . -name packages.lock.json -not -path '*/obj/*' -print -quit) ]]; then
           echo "lock=$(pwd)/**/packages.lock.json" >>"$GITHUB_OUTPUT"
         fi

@@ -7,7 +7,9 @@ inputs:
     description: Image under test; available to the compose file as ${IMAGE}.
     required: true
   command:
-    description: Test command run on the runner once the stack is healthy, e.g. curl -fsS localhost:8080/health
+    description: >-
+      Test command run on the runner once the stack is healthy, e.g. curl -fsS localhost:8080/health. For a command in
+      the stack, $COMPOSE is docker compose with this stack's file and project: $COMPOSE exec -T api bin/check
     required: true
   compose-file:
     description: Compose file.
@@ -38,9 +40,13 @@ runs:
       env:
         IMAGE: ${{ inputs.image }}
         COMMAND: ${{ inputs.command }}
-        COMPOSE_FILE: ${{ inputs.compose-file }}  # so that `docker compose exec api ...` in the command finds this stack
-        COMPOSE_PROJECT_NAME: ${{ steps.name.outputs.project }}
-      run: bash -euo pipefail -c "$COMMAND"
+        FILE: ${{ inputs.compose-file }}
+        PROJECT: ${{ steps.name.outputs.project }}
+      # Not as COMPOSE_FILE and COMPOSE_PROJECT_NAME: a command that starts Compose files of its own would get this one.
+      run: |
+        [[ $FILE == /* ]] || FILE=$PWD/$FILE
+        export COMPOSE="docker compose --project-name $PROJECT --file $FILE"
+        env -u FILE -u PROJECT bash -euo pipefail -c "$COMMAND"
     - if: failure()
       shell: bash
       env:
